@@ -403,6 +403,8 @@ class FractalManifold(GeometryObject):
     **kwargs
         Any other keyword goes to ``GeometryObject`` (material, name, ...).
 
+    Notes
+    -----
     ``channel(q)`` is the SDF in the local frame, for composing the manifold
     into other parts (a wall around it is ``max(d - t, -d)``).
     """

@@ -62,6 +62,12 @@ SUITE_TAGS = {"slow", "gpu", "needs_gpu", "macos", "timing"}
 
 SUITES: list[dict] = [
     {
+        "name":    "docs_site",
+        "file":    "test_docs_site.py",
+        "desc":    "Documentation site: the nav lists every manual page, the API reference covers fluidform.__all__, every public name has a docstring, links resolve (plus mkdocs build --strict when MkDocs is installed)",
+        "timeout": 120,
+    },
+    {
         "name":    "undo_stack",
         "file":    "test_undo_stack.py",
         "desc":    "Pure-Python UndoStack unit tests: push, eviction, undo/redo, can_undo/can_redo",

@@ -1,12 +1,12 @@
 # Custom SDFs
 
-When no combination of library shapes gives the geometry you need, write the distance function yourself by subclassing `CustomSDF`. The result is an ordinary `GeometryObject`: it goes into a scene, takes a material, and accepts every operator in [Boolean CSG and Transforms](Boolean-CSG-and-Transforms).
+When no combination of library shapes gives the geometry you need, write the distance function yourself by subclassing `CustomSDF`. The result is an ordinary `GeometryObject`: it goes into a scene, takes a material, and accepts every operator in [Boolean CSG and Transforms](Boolean-CSG-and-Transforms.md).
 
 Try composition first. A shape built from library primitives and operators needs no formula, and its bounds are worked out for you. A washer, for example, is `Cylinder(...).subtraction(Cylinder(...))`. Write a `CustomSDF` when the shape has a formula of its own.
 
 ## The idea: one formula, written twice
 
-FluidForm evaluates geometry in two places (see [Core Concepts](Core-Concepts)):
+FluidForm evaluates geometry in two places (see [Core Concepts](Core-Concepts.md)):
 
 | Where | Language | Used by |
 |---|---|---|

@@ -1,0 +1,9 @@
+# Builds the documentation site (mkdocs.yml): mkdocs build --strict
+# MkDocs 2 drops the plugin system mkdocstrings needs; pymdown-extensions 11
+# breaks mkdocstrings 1.0's code highlighting.
+mkdocs>=1.6,<2
+mkdocs-material>=9.5,<10
+mkdocstrings[python]>=0.26
+pymdown-extensions>=10.8,<11
+# mkdocstrings formats signatures with it
+ruff

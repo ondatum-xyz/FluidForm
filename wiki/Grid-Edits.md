@@ -1,6 +1,6 @@
 # Grid Edits
 
-Most modelling in FluidForm is done on objects: primitives combined with CSG (see [Boolean CSG and Transforms](Boolean-CSG-and-Transforms)). Grid edits are different. They act on the whole scene at once, after it has been sampled into a voxel grid of distances. They are the way to offset, hollow or round a finished shape whatever it was built from.
+Most modelling in FluidForm is done on objects: primitives combined with CSG (see [Boolean CSG and Transforms](Boolean-CSG-and-Transforms.md)). Grid edits are different. They act on the whole scene at once, after it has been sampled into a voxel grid of distances. They are the way to offset, hollow or round a finished shape whatever it was built from.
 
 ## The baked grid
 
@@ -103,7 +103,7 @@ hollow = MarchingCubes.mesh_scene(scene, resolution=48)
 print(f"solid {solid.volume:.0f} mm^3, shelled {hollow.volume:.0f} mm^3")
 ```
 
-See [Mesh Import and Export](Mesh-Import-and-Export).
+See [Mesh Import and Export](Mesh-Import-and-Export.md).
 
 ## Limits to know
 
@@ -178,9 +178,9 @@ Treat grid edits as the last step: finish the objects, apply the edits, then vie
 
 - Grid edits apply to the whole scene. To edit one part only, put it in its own scene, edit it there, and combine the scenes with `bool_add`.
 - An edited scene has no per-object identity inside the grid, so `printed = False` cannot leave an object out of an export once edits are pending. FluidForm warns when this applies.
-- Edits are not stored in scene files. See [Scene Files](Scene-Files).
+- Edits are not stored in scene files. See [Scene Files](Scene-Files.md).
 
 ## See also
 
 - `Examples/Basic/example_grid_edits.py`
-- [Performance](Performance)
+- [Performance](Performance.md)

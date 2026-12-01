@@ -1,0 +1,102 @@
+site_name: FluidForm
+site_description: GPU-accelerated implicit geometry (signed distance fields) for 3D printing and visualisation
+site_url: https://ondatum-xyz.github.io/FluidForm/
+repo_url: https://github.com/ondatum-xyz/FluidForm
+repo_name: ondatum-xyz/FluidForm
+edit_uri: edit/main/wiki/
+copyright: Apache-2.0
+
+# The manual lives in wiki/ (the folder name predates the site; Docs/ holds
+# the maintainers' notes and is not published).
+docs_dir: wiki
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue grey
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue grey
+      toggle: {icon: material/brightness-4, name: Light mode}
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.details
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [.]
+          options:
+            docstring_style: auto
+            docstring_options:
+              default: google
+              per_style_options:
+                google: {warn_missing_types: false}
+                numpy: {warn_missing_types: false}
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            members_order: source
+            filters: ["!^_"]
+            merge_init_into_class: true
+            show_signature_annotations: true
+            separate_signature: true
+            heading_level: 2
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation.md
+      - Quickstart.md
+      - Core-Concepts.md
+  - Geometry:
+      - Primitives.md
+      - Boolean-CSG-and-Transforms.md
+      - Infills-and-Lattices.md
+      - Pipes-and-Sweeps.md
+      - Custom-SDFs.md
+      - Materials.md
+  - Data in and out:
+      - Mesh-Import-and-Export.md
+      - Grid-Edits.md
+      - Printability.md
+      - Fields-and-Point-Clouds.md
+      - Fluid-Simulation.md
+      - Scene-Files.md
+  - Rendering:
+      - Rendering-Modes.md
+      - Controls-Panel.md
+      - Camera-and-Keyboard.md
+  - Reference:
+      - Examples.md
+      - Performance.md
+      - Architecture.md
+  - API reference:
+      - api/index.md
+      - api/scene.md
+      - api/geometry.md
+      - api/primitives.md
+      - api/infills.md
+      - api/meshes-fields.md
+      - api/generative.md
+      - api/export.md
+      - api/runtime.md

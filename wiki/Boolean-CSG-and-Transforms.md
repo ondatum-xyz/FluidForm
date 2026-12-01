@@ -222,6 +222,6 @@ Every method returns the object it was called on.
 
 ## See also
 
-- [Infills and Lattices](Infills-and-Lattices): lattices have further options of their own, such as cylindrical coordinates and field-driven thickness.
-- [Grid Edits](Grid-Edits): offset, shell, smoothing and fillets applied to the whole scene on a voxel grid.
+- [Infills and Lattices](Infills-and-Lattices.md): lattices have further options of their own, such as cylindrical coordinates and field-driven thickness.
+- [Grid Edits](Grid-Edits.md): offset, shell, smoothing and fillets applied to the whole scene on a voxel grid.
 - `Examples/Basic/example_booleans.py` and `Examples/Basic/example_transforms.py`.

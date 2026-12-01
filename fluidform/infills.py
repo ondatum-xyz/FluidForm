@@ -2,6 +2,17 @@ import math
 from .geometry_object import GeometryObject
 
 class Lattice(GeometryObject):
+    """Base class of the lattice infills. Not used directly.
+
+    A lattice fills all space; intersect it with a body to bound it.
+
+    Args:
+        lattice_type: ``'skeletal'`` (a wall along the surface, ``|f| < thickness``)
+            or ``'sheet'`` (one side of it filled solid, ``f < thickness``).
+        invert: Negate the level-set value, which selects the other of the
+            two channel networks.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     # TPMS periods finer than this (mm) cannot be resolved by the scene's
     # narrow-band bake grid, so they fall back to analytic evaluation.
     # Phase 10 raised it from 2.0 to 4.0 mm, keeping about ten 256³-grid voxels
@@ -72,6 +83,21 @@ class Lattice(GeometryObject):
 Infills = Lattice
 
 class Gyroid(Lattice):
+    """A gyroid lattice: ``sin x cos y + sin y cos z + sin z cos x``.
+
+    ``x, y, z`` are scaled by ``2π / period``. The lattice fills all space;
+    intersect it with a body to bound it.
+
+    Args:
+        period: Edge length of one unit cell.
+        thickness: Level-set offset that sets how much material there is,
+            compared with the surface function directly. It is not a wall
+            thickness in mm.
+        center: Centre in world space.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        lattice_type: ``'skeletal'`` or ``'sheet'``; see `Lattice`.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
@@ -80,6 +106,21 @@ class Gyroid(Lattice):
         self.orientation = orientation
 
 class SchwarzP(Lattice):
+    """A Schwarz P (primitive) lattice: ``cos x + cos y + cos z``.
+
+    ``x, y, z`` are scaled by ``2π / period``. The lattice fills all space;
+    intersect it with a body to bound it.
+
+    Args:
+        period: Edge length of one unit cell.
+        thickness: Level-set offset that sets how much material there is,
+            compared with the surface function directly. It is not a wall
+            thickness in mm.
+        center: Centre in world space.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        lattice_type: ``'skeletal'`` or ``'sheet'``; see `Lattice`.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
@@ -88,6 +129,22 @@ class SchwarzP(Lattice):
         self.orientation = orientation
 
 class SchwarzD(Lattice):
+    """A Schwarz D (diamond) lattice:
+    ``sin x sin y sin z + sin x cos y cos z + cos x sin y cos z + cos x cos y sin z``.
+
+    ``x, y, z`` are scaled by ``2π / period``. The lattice fills all space;
+    intersect it with a body to bound it.
+
+    Args:
+        period: Edge length of one unit cell.
+        thickness: Level-set offset that sets how much material there is,
+            compared with the surface function directly. It is not a wall
+            thickness in mm.
+        center: Centre in world space.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        lattice_type: ``'skeletal'`` or ``'sheet'``; see `Lattice`.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
@@ -116,6 +173,21 @@ class GridLattice(Lattice):
         elif grid_type == 'reinforced': self.grid_type_id = 2
 
 class Lidinoid(Lattice):
+    """A lidinoid lattice.
+
+    ``x, y, z`` are scaled by ``2π / period``. The lattice fills all space;
+    intersect it with a body to bound it.
+
+    Args:
+        period: Edge length of one unit cell.
+        thickness: Level-set offset that sets how much material there is,
+            compared with the surface function directly. It is not a wall
+            thickness in mm.
+        center: Centre in world space.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        lattice_type: ``'skeletal'`` or ``'sheet'``; see `Lattice`.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     # |grad val| reaches 2.42: 1 / 2.42 ~= 0.413 (the shared 0.5 overestimated
     # distance by up to 21%, #186).
     _norm_const = 0.41
@@ -128,6 +200,21 @@ class Lidinoid(Lattice):
         self.orientation = orientation
 
 class Neovius(Lattice):
+    """A Neovius lattice: ``3 (cos x + cos y + cos z) + 4 cos x cos y cos z``.
+
+    ``x, y, z`` are scaled by ``2π / period``. The lattice fills all space;
+    intersect it with a body to bound it.
+
+    Args:
+        period: Edge length of one unit cell.
+        thickness: Level-set offset that sets how much material there is,
+            compared with the surface function directly. It is not a wall
+            thickness in mm.
+        center: Centre in world space.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        lattice_type: ``'skeletal'`` or ``'sheet'``; see `Lattice`.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     # 3 (cos x + cos y + cos z) + 4 cos x cos y cos z: |grad| reaches 7 (at
     # x = pi/2, y = z = 0), so 1/7 ~= 0.143. The old 0.25 overestimated
     # distance by up to 75% and sphere tracing tunnelled (#186).

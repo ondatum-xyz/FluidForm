@@ -59,7 +59,7 @@ An object that cannot be saved is left out, with a `[SceneIO]` warning that name
 
 The Build tab's Export section has a Save Scene button. It writes `exports/<scene name>.json` in the working directory. The button appears when at least one object can be saved, and a note says how many objects the file will hold when some cannot.
 
-The panel has no Load button. Load a file with `load_scene`. See [Controls Panel](Controls-Panel).
+The panel has no Load button. Load a file with `load_scene`. See [Controls Panel](Controls-Panel.md).
 
 ## What a file holds
 

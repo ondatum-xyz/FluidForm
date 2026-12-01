@@ -22,7 +22,7 @@ scene = Scene(
 scene.start()
 ```
 
-`intersection` modifies `block` in place and returns it. `k` is the blend radius in millimetres; `k=0.0` gives a sharp cut where the lattice meets the box faces. See [Boolean CSG and Transforms](Boolean-CSG-and-Transforms).
+`intersection` modifies `block` in place and returns it. `k` is the blend radius in millimetres; `k=0.0` gives a sharp cut where the lattice meets the box faces. See [Boolean CSG and Transforms](Boolean-CSG-and-Transforms.md).
 
 ## TPMS lattices
 
@@ -166,7 +166,7 @@ scene.start()
 
 ## Field-driven lattices
 
-A `PointCloudField` attached to the scene can vary a TPMS lattice from place to place. See [Fields and Point Clouds](Fields-and-Point-Clouds) for how to build the field.
+A `PointCloudField` attached to the scene can vary a TPMS lattice from place to place. See [Fields and Point Clouds](Fields-and-Point-Clouds.md) for how to build the field.
 
 | Method | Effect |
 |---|---|
@@ -217,10 +217,10 @@ Points to know:
 
 ## Fine lattices and the baked grid
 
-A lattice with `period` below 4 mm sets its `bakeable` attribute to `False`. Such a lattice is left out of the scene's baked distance grid, because the grid cannot resolve it, and is evaluated directly instead. The practical effect is that grid edits do not act on it. See [Grid Edits](Grid-Edits).
+A lattice with `period` below 4 mm sets its `bakeable` attribute to `False`. Such a lattice is left out of the scene's baked distance grid, because the grid cannot resolve it, and is evaluated directly instead. The practical effect is that grid edits do not act on it. See [Grid Edits](Grid-Edits.md).
 
 ## See also
 
 - `Examples/Basic/example_lattices.py`: several lattice types side by side.
 - `Examples/Features/example_field_infill.py`: a field-driven infill.
-- [Printability](Printability) for checking wall thickness and overhangs of a lattice part.
+- [Printability](Printability.md) for checking wall thickness and overhangs of a lattice part.

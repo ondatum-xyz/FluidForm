@@ -174,6 +174,9 @@ Done:
 - `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue templates
   and a pull request template.
 - Fork pull requests no longer run on the self-hosted Mac (`ci.yml`).
+- The documentation site: the manual and an API reference generated from
+  the docstrings (MkDocs, mkdocstrings), built with `--strict` on every
+  pull request that touches it (Phase 4, item 2).
 - History checked for credentials and personal paths: none found.
 
 For the owner:
@@ -196,10 +199,11 @@ For the owner:
    of `Renders/cinematic_orbit.mp4` (57 MB and 20 MB) that are no longer
    in the tree. Removing them also means rewriting history; do it before
    going public or not at all.
-5. **Where the wiki is published.** `wiki/` uses GitHub-wiki links
-   (`[Installation](Installation)`), which only resolve on a GitHub wiki.
-   Either enable the wiki and push `wiki/` to it, or convert the links and
-   publish with MkDocs on GitHub Pages.
+5. **Turn on GitHub Pages.** Decided 2 December 2026: the manual and the
+   API reference are an MkDocs site (`mkdocs.yml`, source in `wiki/`) that
+   `docs.yml` publishes from main. Settings → Pages → Source: GitHub
+   Actions. Pages on a private repository needs a paid plan, so this may
+   have to wait until the repository is public.
 6. **Stale branches and issues.** Delete the merged remote branches;
    close #202 (done in bede1b1), and #210 and #235 if the branches they
    refer to are abandoned.

@@ -48,7 +48,7 @@ To use a tagged version from another project without keeping a clone:
 pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.1"
 ```
 
-One optional extra exists: `pip install -e ".[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing on this wiki needs it.
+One optional extra exists: `pip install -e ".[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing in this manual needs it.
 
 ## Verify the install
 
@@ -115,10 +115,10 @@ A window shows a gallery of the built-in shapes. Drag with the left mouse button
 | `RuntimeError: the WGSL renderer can't render this scene (no wgpu adapter)` | The same cause on a headless scene. The error appears at the first render, not at construction. |
 | Geometry works but nothing renders on a machine with no GPU | Expected. `evaluate`, voxelisation and export do not need a GPU. Rendering does. |
 | `ValueError` mentioning `backend='taichi'` | The script passes `backend="taichi"` to `Scene`. Remove the argument. The WGSL path tracer is the only renderer. |
-| `DirectSDFError` (a `TypeError`) when an object enters a scene | The class defines its own Taichi `SDF` method, which FluidForm can no longer evaluate. Rewrite it as described in [Custom SDFs](Custom-SDFs). |
+| `DirectSDFError` (a `TypeError`) when an object enters a scene | The class defines its own Taichi `SDF` method, which FluidForm can no longer evaluate. Rewrite it as described in [Custom SDFs](Custom-SDFs.md). |
 | `DeprecationWarning: 'fluidform.SceneRenderer' is deprecated` | The script imports a pre-0.2 module name. Import from the top-level package: `from fluidform import Scene`. |
 | `ModuleNotFoundError: No module named 'taichi'` | The script is written for a version before 0.4 and imports Taichi itself. Remove `import taichi`, `ti.init(...)` and `ti.Vector(...)`. Pass tuples for vectors, or use `fluidform.vec3`. |
 
 ## Next
 
-Go to the [Quickstart](Quickstart).
+Go to the [Quickstart](Quickstart.md).

@@ -200,10 +200,10 @@ The subclass must not replace the shape itself, only `get_material`.
 
 ## Editing materials in the window
 
-Create the scene with `material_selection=True`. Then `Ctrl`+click an object in the window to select it, and edit its material in the controls panel. See [Controls Panel](Controls-Panel).
+Create the scene with `material_selection=True`. Then `Ctrl`+click an object in the window to select it, and edit its material in the controls panel. See [Controls Panel](Controls-Panel.md).
 
 ## Related
 
-- `surface_roughen()` adds geometric texture to a surface. With a glass material it gives a frosted look. See [Boolean CSG and Transforms](Boolean-CSG-and-Transforms).
-- [Rendering Modes](Rendering-Modes) covers lighting, themes and HDRI environments.
+- `surface_roughen()` adds geometric texture to a surface. With a glass material it gives a frosted look. See [Boolean CSG and Transforms](Boolean-CSG-and-Transforms.md).
+- [Rendering Modes](Rendering-Modes.md) covers lighting, themes and HDRI environments.
 - `Examples/Basic/example_materials.py` shows the presets in one scene.

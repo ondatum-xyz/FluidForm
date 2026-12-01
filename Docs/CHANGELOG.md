@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
+  generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
+  `--strict` on pull requests and publishes to GitHub Pages from main (`pip install -r requirements-docs.txt`,
+  then `mkdocs serve`). The manual's links are now relative `.md` links (they were GitHub-wiki links),
+  `wiki/Home.md` is `wiki/index.md`, and the sidebar is the site's nav. The 22 public classes with no docstring
+  (`Scene`, `GeometryObject`, `Box`, `Gyroid`, `MeshObject`, `MarchingCubes` and others) have one, and nine
+  older docstrings were straightened so their parameter lists parse. The new `docs_site` suite checks that
+  the nav lists every page, that the reference covers `fluidform.__all__`, that every public name has a docstring,
+  and that the manual's links resolve.
 - **A low-resolution render mode for quick previews.** `scene.render_mode = "low"` (or `Scene(render_mode="low")`,
   or Look: Low on the Render tab) draws every surface opaque, non-metallic and without clearcoat, and ends each
   path at its first hit: direct light plus ambient, no glass, refraction or reflections. With no bounced light to

@@ -117,11 +117,11 @@ A user class that overrides `SDF` with its own Python formula has no builder and
 
 Scripts can change objects at any time. The viewer checks for edits every 0.25 s; `scene.sync_objects_to_gpu()` makes it check at the next frame.
 
-`wgsl_scene.py` also builds the bounding volume hierarchy over the objects whose trees have finite bounds. See [Performance](Performance).
+`wgsl_scene.py` also builds the bounding volume hierarchy over the objects whose trees have finite bounds. See [Performance](Performance.md).
 
 ### The path tracer
 
-`PathSession` owns the accumulation buffers and runs the kernels: camera rays, bounces, shadow rays, the convergence scan and the tone map. `progressive.py` decides what each frame does. See [Rendering](Rendering-Modes).
+`PathSession` owns the accumulation buffers and runs the kernels: camera rays, bounces, shadow rays, the convergence scan and the tone map. `progressive.py` decides what each frame does. See [Rendering](Rendering-Modes.md).
 
 ## The NumPy twin
 
@@ -217,7 +217,7 @@ scene = Scene(objects=[lens])
 scene.start()
 ```
 
-In the WGSL body, `p` is the point in the object's own frame and `k` is the tuple from `sdf_params()`. The body is pasted into a function whose arguments are `p` and `b`, so do not declare a local called `b`. See [Custom SDFs](Custom-SDFs).
+In the WGSL body, `p` is the point in the object's own frame and `k` is the tuple from `sdf_params()`. The body is pasted into a function whose arguments are `p` and `b`, so do not declare a local called `b`. See [Custom SDFs](Custom-SDFs.md).
 
 ### Inside the library
 

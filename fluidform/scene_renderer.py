@@ -561,6 +561,39 @@ def _announce_version():
 
 
 class Scene:
+    """A set of objects, with the camera, lights and build volume that show them.
+
+    A scene opens a window (``scene.run()``), renders images headless
+    (``Scene(headless=True)``, then ``save_image``) and is what the exporters
+    sample. It is drawn by the WGSL path tracer; with no GPU adapter the
+    geometry still evaluates and exports on NumPy.
+
+    Args:
+        name: Window title.
+        res: Window or image size, ``(width, height)``.
+        camera: A `Camera`. If omitted, one is placed to see the build volume.
+        build_volume: A `BuildVolume`, or None.
+        theme: Colours and lighting: ``"Classic"``, ``"Dark"`` or ``"Golden Hour"``.
+        lights: Up to three lights that replace the theme's, each a dict with
+            ``pos``, ``color`` and optionally ``intensity`` and ``type``
+            (``"point"`` or ``"directional"``).
+        background_color: An RGB colour that overrides the theme's background.
+        use_gradient: Draw the background as a gradient.
+        show_controls: Open the controls panel.
+        objects: The objects to draw.
+        field: A point-cloud field (`PointCloudField`).
+        headless: Create no window; for scripts that render images or export.
+        rt_enabled: Kept for old scripts; ignored.
+        material_selection: Allow Ctrl+click picking and material editing.
+        enable_slicing: Enable the slice planes.
+        sdf_cache: Render from a baked voxel grid of the scene.
+        grid_detail: Refinement factor of the baked grid's detail layer (1 is off).
+        cell_lists: Kept for old scripts; ignored.
+        verbose: Kept for old scripts; ignored.
+        backend: Kept for old scripts: ``"wgsl"`` is the only renderer.
+        render_mode: ``"low"`` (opaque, direct light only) or ``"full"``
+            (the path-traced look).
+    """
     def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=False, verbose=False, backend=None, render_mode="low"):
         # render_mode : "low" (the default: the low-resolution look, opaque,
         #               unreflective, direct light only) or "full" (the path-traced
@@ -1404,11 +1437,11 @@ class Scene:
         Returns
         -------
         dict with keys:
-          hit    : bool  — True if a surface was reached.
-          point  : tuple — (x, y, z) hit position.
-          normal : tuple — (nx, ny, nz) surface normal at hit.
-          obj_id : int   — index into self.objects (-1 if miss).
-          depth  : float — distance from origin to hit.
+            hit    : bool  — True if a surface was reached.
+            point  : tuple — (x, y, z) hit position.
+            normal : tuple — (nx, ny, nz) surface normal at hit.
+            obj_id : int   — index into self.objects (-1 if miss).
+            depth  : float — distance from origin to hit.
 
         Sphere-traced on the WGSL renderer's scene (it needs wgpu, like ``render_image``).
         """
@@ -1467,10 +1500,10 @@ class Scene:
         Returns
         -------
         dict with keys:
-          point  : tuple — (x, y, z) closest surface point.
-          normal : tuple — (nx, ny, nz) surface normal at that point.
-          dist   : float — signed distance from query to surface.
-          obj_id : int   — index into self.objects.
+            point  : tuple — (x, y, z) closest surface point.
+            normal : tuple — (nx, ny, nz) surface normal at that point.
+            dist   : float — signed distance from query to surface.
+            obj_id : int   — index into self.objects.
         """
         q = np.array([float(point[0]), float(point[1]), float(point[2])], np.float64)
         d, ids = scene_sampling.sample_points(self, q[None, :], backend="numpy", with_ids=True)

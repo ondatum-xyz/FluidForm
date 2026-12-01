@@ -1,6 +1,11 @@
 from ..geometry_object import Material
 
 class MaterialsLibrary:
+    """Ready-made materials, one property each: ``MaterialsLibrary().gold``.
+
+    Each property returns a new `Material`, so changing one doesn't change
+    the preset.
+    """
     def __init__(self):
         pass
 
