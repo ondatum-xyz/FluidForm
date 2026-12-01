@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The gearbox beats a cast housing that has fins too.** The cast-iron baseline in
+  `Examples/Advanced/example_mechanical_assembly.py` is now cast with fins, as a real one would be: plates that
+  wrap its sides, roof and end walls, 6.6 mm at the edge with 1 deg of draft per face, 25 mm tall on a 24 mm
+  pitch, a fin under each bore that doubles as the end wall's rib, written once in WGSL and once in NumPy like the
+  rest. Its heat model and seat stiffness count them (iron's k, the same channel and fin-efficiency model). The
+  duty is reframed as mass-critical (a carried electric drive, a robot joint, an eVTOL actuator's first stage).
+  The headline is now 3.4x lighter at the same 5.4 kW rated power, both housings limited by their input bearing;
+  the printed housing's thermal rating is 1.8x the finned casting's (it was 2.5x against the bare one).
+  `--render` is one path-traced three-quarter view, lid on, the quarter cut, the gears in colour. S10 of the
+  `example_mechanical_assembly` suite checks the new headline, and S13 the render setup.
+
 - **The hydraulic manifold states its fatigue rating, and renders.** `Examples/Advanced/example_manifold.py`
   now checks infinite life with the pressure cycled 0 -> 210 bar each shift (Goodman): the printed Y, Lame hoop
   stress times Kt 2.5 against AlSi10Mg's as-built endurance limit, reaches a factor of 0.75, so the part is rated

@@ -9,12 +9,18 @@ design numbers); the printed one is a 3 mm skin wrapped in vertical cooling
 fins, with keeled bearing bosses, bolt lugs on 47 deg wedges, a pointed roof
 and oil gutters that feed the bearings.
 
-Against the cast-iron housing (same internals, same 90 C oil limit):
-about 3x lighter, and about 2.5x the continuous (thermal) power rating. A
-small reducer like this is limited by heat, not by its gears: at the cast
-housing's thermal rating the case-hardened gears run at a contact safety
-factor of 2.4, so the printed housing's fins turn unused gear capacity into
-rated power. The example prints the comparison (`print_report`).
+The duty is mass-critical: the reduction stage of an electric drive that
+is carried rather than bolted to a floor (a mobile machine's wheel drive, a
+large robot joint or an eVTOL actuator's first stage), which is why it has
+case-carburised gears and rolling bearings sized for a 20,000 h life rather
+than the heaviest housing that will do.
+
+Against the cast-iron housing (same internals, same 90 C oil limit, and its
+own cast fins and ribs): about 3.4x lighter at the same rated power. Both
+housings are limited by their 6204 input bearing at 5.4 kW, not by heat:
+the cast one sheds enough for 7.5 kW, the printed one 13.4 kW (1.8x), so
+with bigger bearings the printed housing could carry about 2.4x more. The
+example prints the comparison (`print_report`).
 
 The parts
 ---------
@@ -80,7 +86,16 @@ Numbers and assumptions
               wall adds the fins under the bore. Checked against half the
               ISO 1328-1 class 7 helix tolerance
   materials   housing AlSi10Mg (2.67 g/cm^3, E 70 GPa) against EN-GJL-250
-              grey iron (7.2 g/cm^3, E 110 GPa, 6.6 mm minimum cast wall)
+              grey iron (7.2 g/cm^3, E 110 GPa, k 48 W/m K, 6.6 mm minimum
+              cast wall)
+  cast fins   the baseline is cast with fins, as a real one would be: plates
+              that wrap its sides, roof and end walls like the printed ones,
+              6.6 mm at the edge farthest from the parting line with 1 deg of
+              draft per face, 25 mm tall on a 24 mm pitch (a 15 mm gap keeps
+              the sand between them mouldable), a fin under each bore that
+              is also the end wall's rib out to the boss face, clear of the
+              flange bolts and the fill plug. The same heat and stiffness
+              models count them
   interfaces  bearing data, ISO 273 clearance holes, ISO 4762 heads, DIN 908
               plugs and tap drills are rounded catalogue values: check the
               standard (and the bearing maker's fit tables for an aluminium
@@ -101,7 +116,7 @@ Run:
     python Examples/Advanced/example_mechanical_assembly.py              # viewer
     python Examples/Advanced/example_mechanical_assembly.py --cast       # the cast-iron baseline
     python Examples/Advanced/example_mechanical_assembly.py --report     # the comparison only
-    python Examples/Advanced/example_mechanical_assembly.py --render out.png [--samples 256] [--width 1600] [--height 1000]
+    python Examples/Advanced/example_mechanical_assembly.py --render out.png [--quick] [--cast]
 """
 
 import math
@@ -175,6 +190,10 @@ GROOVE_W, GROOVE_D = 3.0, 3.0  # the groove along it (leaves a 3 mm lip)
 RHO_AL, E_AL, G_AL, K_AL = 2.67, 70e3, 26.3e3, 130.0       # g/cm^3, MPa, MPa, W/m K
 RHO_CI, E_CI, G_CI = 7.2, 110e3, 43.7e3
 CAST_WALL_MIN = 6.0          # mm, grey-iron sand casting minimum wall
+CAST_FIN_H = 25.0            # mm, cast fin height off the skin (about 3.5x its thickness)
+CAST_FIN_PITCH = 22.0        # mm target; a 15 mm gap leaves the sand between fins strong enough to mould
+CAST_DRAFT = 1.0             # deg per face on the fins, thicker toward the parting line
+K_CI = 48.0                  # W/m K, EN-GJL-250
 
 # Duty, thermal and gear rating constants.
 N_IN = 1450.0                # rpm
@@ -355,6 +374,27 @@ class _Design:
         self.drain_boss_r = self.plug_r + 5.0
         self.drain_len = 12.0                                       # spot face past the wall
         self.drain_y = self.floor_y + self.plug_r                   # cast: flush with the floor
+
+        # Cast fins: plates across the housing that wrap its sides, roof and
+        # end walls (stopping at the boss faces, so under each bore they are
+        # also the end wall's ribs), at sand-casting proportions: the cast
+        # wall thick at the edge farthest from the parting line, CAST_DRAFT
+        # per face thicker toward it, a fin under each bore. They stop clear
+        # of the flange bolts (a wrench-sized box) and the fill plug.
+        self.c_ft = self.wall
+        self.c_hf = CAST_FIN_H
+        self.c_tan = math.tan(math.radians(CAST_DRAFT))
+        self.c_inv = 1.0 / math.sqrt(1.0 + self.c_tan ** 2)
+        self.c_dh = max(self.ys, self.cav_r[1] + self.wall + self.c_hf)        # farthest fin edge from the split
+        self.c_hmax = 0.5 * self.c_ft + self.c_tan * self.c_dh                  # half-thickness at the split
+        self.c_pitch = a / max(1, round(a / CAST_FIN_PITCH))
+        k_lo = math.ceil((x_lo + self.c_hmax + 0.5 - self.x_p) / self.c_pitch)
+        k_hi = math.floor((x_hi - self.c_hmax - 0.5 - self.x_p) / self.c_pitch)
+        self.c_fins_x = [self.x_p + k * self.c_pitch for k in range(k_lo, k_hi + 1)]
+        self.c_fin_xlo = self.c_fins_x[0] - self.c_hmax - 0.25
+        self.c_fin_xhi = self.c_fins_x[-1] + self.c_hmax + 0.25
+        self.c_bolt_clear = self.head_s                                        # box half-side round each bolt
+        self.c_plug_clear = self.plug_collar_r + 3.0
 
         # ---- the printed housing --------------------------------------------
         t = SKIN
@@ -589,6 +629,10 @@ class GearboxPart(CustomSDF):
         self.base_t, self.base_x, self.base_hx, self.base_hz = g.base_t, g.base_x, g.base_hx, g.base_hz
         self.base_holes, self.base_hole_r = g.base_holes, g.base_hole_r
         self.plug_x, self.plug_top, self.plug_pad_r, self.plug_r = g.plug_x, g.plug_top, g.plug_pad_r, g.plug_r
+        self.c_ft, self.c_hf, self.c_tan, self.c_inv = g.c_ft, g.c_hf, g.c_tan, g.c_inv
+        self.c_dh, self.c_hmax, self.c_pitch = g.c_dh, g.c_hmax, g.c_pitch
+        self.c_fin_xlo, self.c_fin_xhi = g.c_fin_xlo, g.c_fin_xhi
+        self.c_bolt_clear, self.c_plug_clear = g.c_bolt_clear, g.c_plug_clear
         self.cutaway = 1 if g.cutaway else 0
         self.x_cut = g.x_p
         self.lift = g.explode
@@ -928,6 +972,15 @@ fn PFX_profile(x: f32, y: f32) -> f32 {{
     let sump = PFX_box2(x - {_f(sumpc[0])}, y - {_f(sumpc[1])}, {_f(sumph[0])}, {_f(sumph[1])});
     return min(PFX_smin(c0, c1, {_f(self.blend)}), sump);
 }}
+fn PFX_cskin(x: f32, y: f32, az: f32) -> f32 {{
+    return max(PFX_profile(x, y) - {_f(self.wall)}, az - {_f(self.zi + self.wall)});
+}}
+fn PFX_cfin(q: vec3<f32>, xk: f32) -> f32 {{
+    let az = abs(q.z);
+    let zone = max(max(PFX_cskin(xk, q.y, az) - {_f(self.c_hf)}, -q.y), az - {_f(self.boss_z)});
+    let half = {_f(0.5 * self.c_ft)} + {_f(self.c_tan)} * max({_f(self.c_dh)} - abs(q.y - {_f(self.ys)}), 0.0);
+    return max((abs(q.x - xk) - half) * {_f(self.c_inv)}, zone);
+}}
 fn PFX_casting(q: vec3<f32>) -> f32 {{
     let prof = PFX_profile(q.x, q.y);
     let az = abs(q.z);
@@ -953,6 +1006,18 @@ fn PFX_casting(q: vec3<f32>) -> f32 {{
         bores = min(bores, rr - {_f(self.bore_r[i])});
     }}
 """
+        p, x0 = self.c_pitch, self.sx[0]
+        out += f"""    let xk = {_f(x0)} + {_f(p)} * round((q.x - {_f(x0)}) / {_f(p)});
+    var fins = min(min(PFX_cfin(q, xk - {_f(p)}), PFX_cfin(q, xk)), PFX_cfin(q, xk + {_f(p)}));
+    fins = min(fins, ({_f(2.0 * p - self.c_hmax)} - abs(q.x - xk)) * {_f(self.c_inv)});
+    fins = max(fins, max({_f(self.c_fin_xlo)} - q.x, q.x - {_f(self.c_fin_xhi)}));
+"""
+        for bx, bz in self.bolts:
+            out += (f"    fins = max(fins, -PFX_box2(q.x - {_f(bx)}, q.z - {_f(bz)},"
+                    f" {_f(self.c_bolt_clear)}, {_f(self.c_bolt_clear)}));\n")
+        out += (f"    fins = max(fins, -max(length(vec2<f32>(q.x - {_f(self.plug_x)}, q.z)) - {_f(self.c_plug_clear)},"
+                f" {_f(self.ys)} - q.y));\n")
+        out += "    solid = PFX_smin(solid, fins, 2.0);\n"
         out += f"    var holes = max(length(vec2<f32>(q.x - {_f(self.plug_x)}, q.z)) - {_f(self.plug_r)}, {_f(self.ys)} - q.y);\n"
         out += (f"    holes = min(holes, max(length(vec2<f32>(q.y - {_f(g.drain_y)}, q.z)) - {_f(g.drain_r)},"
                 f" {_f(self.x_hi_cav - 1.0)} - q.x));\n")
@@ -994,8 +1059,42 @@ fn PFX_casting(q: vec3<f32>) -> f32 {{
         cavity = np.maximum(prof, az - self.zi)
         return np.minimum(np.minimum(cavity, bores), holes)
 
-    def _casting(self, x, y, z):
-        """The whole closed cast housing, before it is split into base and lid."""
+    def _c_skin(self, x, y, az):
+        """The cast housing's plain outer skin (no flange, bosses or fins)."""
+        return np.maximum(self._profile(x, y) - self.wall, az - (self.zi + self.wall))
+
+    def _c_fin(self, x, y, az, xk, fill=False):
+        """One cast fin plate on x = xk: the skin offset by c_hf at the fin's
+        own x, out to the boss faces, its half-thickness growing by the draft
+        toward the parting line (normalised, so still 1-Lipschitz). `fill`:
+        the envelope alone, no thickness."""
+        zone = np.maximum(np.maximum(self._c_skin(xk, y, az) - self.c_hf, -y), az - self.boss_z)
+        if fill:
+            return zone
+        half = 0.5 * self.c_ft + self.c_tan * np.maximum(self.c_dh - np.abs(y - self.ys), 0.0)
+        return np.maximum((np.abs(x - xk) - half) * self.c_inv, zone)
+
+    def _c_fins(self, x, y, z, fill=False):
+        az = np.abs(z)
+        if fill:
+            fin = self._c_fin(x, y, az, x, fill=True)
+        else:
+            # The three fins nearest x exactly, a lower bound for the rest
+            # (as the printed fins).
+            p, x0 = self.c_pitch, self.sx[0]
+            xk = x0 + p * np.round((x - x0) / p)
+            fin = np.minimum(np.minimum(self._c_fin(x, y, az, xk - p), self._c_fin(x, y, az, xk)),
+                             self._c_fin(x, y, az, xk + p))
+            fin = np.minimum(fin, (2.0 * p - self.c_hmax - np.abs(x - xk)) * self.c_inv)
+        fin = np.maximum(fin, np.maximum(self.c_fin_xlo - x, x - self.c_fin_xhi))
+        for bx, bz in self.bolts:
+            fin = np.maximum(fin, -_box2(x - bx, z - bz, self.c_bolt_clear, self.c_bolt_clear))
+        return np.maximum(fin, -np.maximum(_hyp(x - self.plug_x, z) - self.c_plug_clear, self.ys - y))
+
+    def _casting(self, x, y, z, fins="fins"):
+        """The whole closed cast housing, before it is split into base and
+        lid. `fins`: "fins" (the part), "none" or "fill" (the fin zone solid,
+        the envelope the thermal model radiates from)."""
         prof = self._profile(x, y)
         az = np.abs(z)
         body = np.maximum(prof - self.wall, az - (self.zi + self.wall))
@@ -1017,6 +1116,8 @@ fn PFX_casting(q: vec3<f32>) -> f32 {{
         for i in range(2):
             rr = _hyp(x - self.sx[i], y - self.ys)
             solid = _smin(solid, np.maximum(rr - self.boss_r[i], az - self.boss_z), 4.0)
+        if fins != "none":
+            solid = _smin(solid, self._c_fins(x, y, z, fill=fins == "fill"), 2.0)
         d = np.maximum(solid, -self._cast_air(x, y, z))
         if self.cutaway:
             # Keep everything except the quarter with x past the pinion axis
@@ -1268,7 +1369,7 @@ def _housing_boxes(g, cast):
     """Conservative world-space boxes (base, lid) for one housing."""
     zmax = max(g.base_hz, g.boss_z, g.p_zo + g.p_hf, max(abs(hz) for _, hz in g.base_holes) + FOOT_R) + 1.0
     if cast:
-        top = max(g.plug_top, g.ys + g.cav_r[1] + g.wall)
+        top = max(g.plug_top, g.ys + max(g.cav_r) + g.wall + g.c_hf + 0.5 * g.blend)
         xb = (min(g.base_x - g.base_hx, g.x_lo - g.flange_w) - 1.0,
               max(g.base_x + g.base_hx, g.x_hi + g.flange_w, g.x_hi + g.drain_len) + 1.0)
         return (((xb[0], -1.0, -zmax), (xb[1], g.ys + g.flange_t + 1.0, zmax)),
@@ -1519,7 +1620,7 @@ def heat_dissipation(baseline="printed", step=1.5, **params):
             return np.maximum(base._pcast(x, y, z, fins="fill"), -y)
     else:
         def env(x, y, z):
-            return np.maximum(base._casting(x, y, z), -y)
+            return np.maximum(base._casting(x, y, z, fins="fill"), -y)
     area, n, c = _outer_surface(base, env, lo, hi, step)
     dt = T_OIL - T_AMB
     height = (hi[1] - lo[1]) * 1e-3
@@ -1528,42 +1629,49 @@ def heat_dissipation(baseline="printed", step=1.5, **params):
     hr = h_radiation()
     up, down = n[:, 1] > 0.5, n[:, 1] < -0.5
     out = dict(height_m=height, h_rad=hr)
+    # Each housing's fins: (positions, pitch, mean thickness, height, k, the
+    # part with and without them, the skin they stand on, their x span).
     if printed:
-        body = base._p_body(*c.T)
-        tip = (np.abs(body - g.p_hf) < step) & (c[:, 0] > g.p_fin_xlo + 0.5) & (c[:, 0] < g.p_fin_xhi - 0.5)
-        # (fin tips radiate as their envelope; the channels between are below)
+        fins_x, pitch, t_fin, hf, k_fin = g.p_fins_x, g.p_pitch, FIN_T, g.p_hf, K_AL
+        part_fn, skin = base._pcast, base._p_body(*c.T)
+        span = (g.p_fin_xlo, g.p_fin_xhi)
     else:
-        tip = np.zeros(len(area), bool)
+        fins_x, pitch, hf, k_fin = g.c_fins_x, g.c_pitch, g.c_hf, K_CI
+        t_fin = g.c_ft + g.c_tan * g.c_dh            # mean of tip and root, near enough
+        part_fn = base._casting
+        skin = np.where(np.abs(c[:, 2]) < g.boss_z, base._c_skin(c[:, 0], c[:, 1], np.abs(c[:, 2])), -1e9)
+        span = (g.c_fin_xlo, g.c_fin_xhi)
+    # (fin tips radiate as their envelope; the channels between are below)
+    tip = (np.abs(skin - hf) < step) & (c[:, 0] > span[0] + 0.5) & (c[:, 0] < span[1] - 0.5)
     vert = ~up & ~down & ~tip
     a_v, a_up, a_dn, a_tip = area[vert].sum(), area[up & ~tip].sum(), area[down & ~tip].sum(), area[tip].sum()
     q = dt * ((h_vertical(height) + hr) * a_v + (h_up(l_plan) + hr) * a_up
               + (h_down(l_plan) + hr) * a_dn + hr * a_tip)
     out.update(a_vertical=a_v, a_up=a_up, a_down=a_dn, a_tip=a_tip, q_flat=q)
-    if printed:
-        # Fin side area from the part itself: each fin's slice, both faces.
-        s_tot, heights = 0.0, []
-        hs = 0.5
-        yy = np.arange(0.0, hi[1] + hs, hs)
-        zz = np.arange(lo[2], hi[2] + hs, hs)
-        Y, Z = np.meshgrid(yy, zz, indexing="ij")
-        for xf in g.p_fins_x:
-            X = np.full(Y.size, xf)
-            with_f = base._pcast(X, Y.ravel(), Z.ravel(), fins="fins") < 0.0
-            without = base._pcast(X, Y.ravel(), Z.ravel(), fins="none") < 0.0
-            s = np.count_nonzero(with_f & ~without) * hs * hs * 1e-6
-            s_tot += s
-            heights.append(s / (2.0 * g.p_hf * 1e-3))       # two end walls' worth
-        a_fin = 2.0 * s_tot
-        L = max(float(np.mean(heights)), 0.02)
-        gap = (g.p_pitch - FIN_T) * 1e-3
-        hc = h_channel(gap, L)
-        mfin = math.sqrt(2.0 * hc / (K_AL * FIN_T * 1e-3))
-        lc = (g.p_hf + 0.5 * FIN_T) * 1e-3
-        eta = math.tanh(mfin * lc) / (mfin * lc)
-        a_gap = a_tip * (1.0 - FIN_T / g.p_pitch)
-        q_fin = dt * hc * (eta * a_fin + a_gap)
-        out.update(a_fin=a_fin, h_channel=hc, fin_eff=eta, fin_height_m=L, q_fins=q_fin)
-        q += q_fin
+    # Fin side area from the part itself: each fin's slice, both faces.
+    s_tot, heights = 0.0, []
+    hs = 0.5
+    yy = np.arange(0.0, hi[1] + hs, hs)
+    zz = np.arange(lo[2], hi[2] + hs, hs)
+    Y, Z = np.meshgrid(yy, zz, indexing="ij")
+    for xf in fins_x:
+        X = np.full(Y.size, xf)
+        with_f = part_fn(X, Y.ravel(), Z.ravel(), fins="fins") < 0.0
+        without = part_fn(X, Y.ravel(), Z.ravel(), fins="none") < 0.0
+        s = np.count_nonzero(with_f & ~without) * hs * hs * 1e-6
+        s_tot += s
+        heights.append(s / (2.0 * hf * 1e-3))           # two end walls' worth
+    a_fin = 2.0 * s_tot
+    L = max(float(np.mean(heights)), 0.02)
+    gap = (pitch - t_fin) * 1e-3
+    hc = h_channel(gap, L)
+    mfin = math.sqrt(2.0 * hc / (k_fin * t_fin * 1e-3))
+    lc = (hf + 0.5 * t_fin) * 1e-3
+    eta = math.tanh(mfin * lc) / (mfin * lc)
+    a_gap = a_tip * (1.0 - t_fin / pitch)
+    q_fin = dt * hc * (eta * a_fin + a_gap)
+    out.update(a_fin=a_fin, h_channel=hc, fin_eff=eta, fin_height_m=L, q_fins=q_fin)
+    q += q_fin
     out["q"] = q
     return out
 
@@ -1587,7 +1695,10 @@ def seat_deflection(g, power_w, baseline="printed"):
         b = 2.0 * s["boss_r"] + h
         if baseline == "cast":
             t, E, G = g.wall, E_CI, G_CI
-            ky_extra = 0.0
+            # The fins under the bore are the end wall's ribs, over the depth
+            # they stand out from it (to the boss face).
+            n_fin = sum(1 for xf in g.c_fins_x if abs(xf - g.sx[i]) < 0.5 * b)
+            ky_extra = n_fin * E * g.c_ft * (g.boss_z - (g.zi + g.wall)) / h
         else:
             t, E, G = END_WALL, E_AL, G_AL
             n_fin = sum(1 for xf in g.p_fins_x if abs(xf - g.sx[i]) < 0.5 * b)
@@ -1681,8 +1792,9 @@ def print_report(c=None):
     ]
     for label, fn, fmt in rows:
         print(f"  {label:30s}" + fmt.format(fn("cast")) + fmt.format(fn("printed")))
-    print(f"  Printed: {c['mass_ratio']:.1f}x lighter, {c['heat_ratio']:.1f}x the heat shed, "
-          f"{c['thermal_ratio']:.1f}x the thermal rating.")
+    same = abs(c["printed"]["p_rated"] - c["cast"]["p_rated"]) < 1.0
+    print(f"  Printed: {c['mass_ratio']:.1f}x lighter" + (" at the same rated power" if same else "")
+          + f"; {c['heat_ratio']:.1f}x the heat shed, {c['thermal_ratio']:.1f}x the thermal rating.")
     print(f"  Seat deflection limit {0.5 * c['helix_tol_um']:.1f} um (half the ISO 1328-1 class 7 helix tolerance).")
     if c["printed"]["p_housing"] > c["p_bearings"]:
         print(f"  NOTE: past {c['p_bearings'] / 1e3:.1f} kW the {b0} input bearing is the limit, not the housing:"
@@ -1717,6 +1829,38 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, **params):
                  headless=headless, rt_enabled=False)
 
 
+def render(path, quick=False, baseline="printed"):
+    """A headless path-traced three-quarter view: lid on, the front-right
+    quarter cut away so the gears show, the gears in colour (a straw pinion,
+    a blue wheel, so the mesh reads), on a dark backdrop."""
+    from fluidform import Material
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
+    objects, g = build_gearbox_objects(explode=0.0, cutaway=True, baseline=baseline)
+    looks = {"Pinion": (0.82, 0.60, 0.26), "Wheel": (0.26, 0.44, 0.72)}
+    for o in objects:
+        if o.name in looks:
+            o.material = Material(color=looks[o.name], alpha=1.0, metallic=0.9, roughness=0.3, ior=1.5)
+        elif o.name in ("Housing", "Lid") and baseline != "cast":
+            # Bead-blasted aluminium reads near white under the sky at its
+            # catalogue albedo: a shade darker, a little less rough.
+            o.material = Material(color=(0.46, 0.48, 0.51), alpha=1.0, metallic=0.85, roughness=0.45, ior=1.5)
+    # Aim at the middle of the housing's box and frame it to fill the picture.
+    lo = np.min([o.bounds_min for o in objects[:2]], axis=0)
+    hi = np.max([o.bounds_max for o in objects[:2]], axis=0)
+    c, span = 0.5 * (lo + hi), hi[0] - lo[0]
+    camera = Camera(pos=(c[0] + 0.88 * span, c[1] + 0.66 * span, c[2] + 1.16 * span), target=tuple(c))
+    scene = Scene(name="Printed Gearbox" if baseline != "cast" else "Cast Gearbox", res=res, camera=camera,
+                  objects=objects, headless=True, build_volume=None, background_color=(0.02, 0.02, 0.03),
+                  use_gradient=False, rt_enabled=False)
+    scene.show_bbox = False
+    scene.show_floor = False
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.3)
+    scene.set_sun_lighting(direction=(0.5, 0.8, 0.6), color=(1.0, 0.97, 0.92), intensity=3.0)
+    scene.render_mode = "full"
+    scene.save_image(path, samples=spp, bounces=4)
+    print(f"  wrote {path}")
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
 
@@ -1727,9 +1871,6 @@ if __name__ == "__main__":
     if "--report" in args:
         print_report()
     elif "--render" in args:
-        sc = build_scene(headless=True, show_controls=False, baseline=baseline,
-                         res=(int(_opt("--width", 1600)), int(_opt("--height", 1000))))
-        sc.save_image(_opt("--render"), samples=int(_opt("--samples", 256)))
-        print(f"  wrote {_opt('--render')}")
+        render(_opt("--render"), quick="--quick" in args, baseline=baseline)
     else:
         build_scene(baseline=baseline).start()

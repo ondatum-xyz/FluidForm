@@ -690,7 +690,7 @@ SUITES: list[dict] = [
     {
         "name":    "example_mechanical_assembly",
         "file":    "test_example_mechanical_assembly.py",
-        "desc":    "Printed gearbox housing example: every part NumPy = WGSL, bounded and Lipschitz; gears mesh unshifted-undercut-free; no overlaps, split faces match, cap screws through clearance into blind taps; catalogue interfaces with machining stock; no overhang past 45 deg, no islands, no wall under 2 mm, no sealed pockets; >= 2x lighter and >= 2x the thermal rating of the cast-iron housing with the gears and bearing seats in limits",
+        "desc":    "Printed gearbox housing example: every part NumPy = WGSL, bounded and Lipschitz; gears mesh unshifted-undercut-free; no overlaps, split faces match, cap screws through clearance into blind taps; catalogue interfaces with machining stock; no overhang past 45 deg, no islands, no wall under 2 mm, no sealed pockets; >= 2x lighter at the same rated power than the finned cast-iron housing, with the gears and bearing seats in limits; --render full look",
         "timeout": 900,
     },
     {
