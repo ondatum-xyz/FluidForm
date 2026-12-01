@@ -6,6 +6,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The SCARA link is compared with one milled from plate, and says plainly what printing buys.**
+  `Examples/Advanced/example_am_showcase.py`'s baseline is now the link a machinist would make: 6061-T6 plate,
+  pocketed hubs, and the lightest I-section (3 mm walls) as stiff as the printed link in sag, twist and in-plane
+  bending, its twist by Vlasov with the hubs holding its ends against warping. Mass is a tie (475 g against 472 g)
+  and so is the inertia about the shoulder; the milled link, sized by twist, is stiffer in sag (first mode
+  148 Hz against 107). No fair milled baseline reaches 2x, because the hubs (237 g pocketed) are fixed by the
+  interfaces, so the docstring says so and makes the case on the closed section: the I-section keeps 3 % of its
+  twist stiffness if its hub joints let it warp (37x less than the printed link), it runs at eight times the
+  peak stress, and the cables can't run inside it. The report adds the inertia, the first mode and the
+  free-warping twist. `--render` path-traces the link in dark bronze anodising, cut away, with the actuators as
+  glass. S8 of the `example_am_showcase` suite checks the new headline, S11 the render setup.
+
 - **The gearbox beats a cast housing that has fins too.** The cast-iron baseline in
   `Examples/Advanced/example_mechanical_assembly.py` is now cast with fins, as a real one would be: plates that
   wrap its sides, roof and end walls, 6.6 mm at the edge with 1 deg of draft per face, 25 mm tall on a 24 mm

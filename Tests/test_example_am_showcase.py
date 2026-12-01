@@ -36,13 +36,16 @@ S7   Powder escape:
        - with the ports, every void in the part is connected to the outside
          (no sealed pocket)
        - without them, the cells are sealed: the check can fail
-S8   Against the stock-built link:
+S8   Against the link milled from plate:
        - the cantilever integrator reproduces the closed-form Timoshenko
-         cantilever, the box section its closed form, and a sampled section
-         of the shaft its thin-walled area
-       - at least 1.5x lighter, and at least as stiff in sag, twist and
-         in-plane bending
-       - at least 1.5x the sag stiffness per gram
+         cantilever, the box section its closed form, the I-section its
+         closed form (and Vlasov twist tends to St Venant for a long
+         member), and a sampled section of the shaft its thin-walled area
+       - the milled link is as stiff as the printed one in sag, twist and
+         in-plane bending, and no wall of it is thinner than MILL_MIN_WALL
+       - the stated headline holds: mass within 10 % either way (a tie);
+         the printed link's twist at least 10x the milled one's if the
+         hubs let the I-section warp; a lower peak stress printed
        - every structural check passes: yield safety >= 3, panel buckling
          over 10x the bending stress, screw head pressure under p_G
 S9   Each part's measured Lipschitz constant is at most its declared one
@@ -52,6 +55,8 @@ S10  Mounting, cutaway and references:
        - the references aren't printed; the as-built part has nothing
          mounted on it
        - every part is empty outside its bounds
+S11  --render sets the full look: path traced, no bed, box or floor, the
+     link anodised and cut away, the actuators translucent
 
 Run:
     python Tests/run_tests.py example_am_showcase
@@ -392,8 +397,8 @@ def test_powder():
             f"{n} sealed, {2 * vol / 1000:.1f} cm^3")
 
 
-def test_against_stock():
-    print("\nS8  Against the stock-built link")
+def test_against_milled():
+    print("\nS8  Against the milled link")
     E_, L = 70e3, 120.0
     sec = E.box_section(E_, 40.0, 20.0, 2.0)
     G = E_ / (2 * (1 + E.NU))
@@ -417,17 +422,31 @@ def test_against_stock():
     _assert(abs(sc.A / A - 1) < 0.01, "sampled section at mid-span = thin-walled shaft's area",
             f"{sc.A:.1f} vs {A:.1f} mm^2")
 
+    # I-section against its closed form, and Vlasov against St Venant.
+    i = E.i_section(E_, 56.0, 40.0, 4.0, 3.0)
+    _assert(abs(i.A - (2 * 40 * 4 + 48 * 3)) < 1e-9
+            and abs(i.I_v / ((40 * 56 ** 3 - 37 * 48 ** 3) / 12) - 1) < 1e-12
+            and abs(i.J / ((2 * 40 * 4 ** 3 + 48 * 3 ** 3) / 3) - 1) < 1e-12,
+            "I-section = closed form (area, I, St Venant J)")
+    long_ = E.open_twist(i, 1e5) / E.open_twist(i, 1e5, restrained=False)
+    short = E.open_twist(i, 138.0) / E.open_twist(i, 138.0, restrained=False)
+    _assert(abs(long_ - 1) < 0.01 and short > 5.0, "Vlasov twist -> St Venant when long, many times stiffer when short",
+            f"x{long_:.3f} at 100 m, x{short:.1f} at 138 mm")
+
     t0 = time.time()
     c = E.compare(samples=1_500_000 if WGSL else 400_000, backend=BACKEND)
     E.print_report(c)
     p, b = c["printed"], c["baseline"]
-    _assert(c["mass_ratio"] >= 1.5, "at least 1.5x lighter",
-            f"{p['mass_g']:.0f} g vs {b['mass_g']:.0f} g, {c['mass_ratio']:.2f}x ({time.time() - t0:.0f} s)")
-    _assert(min(c["k_v_ratio"], c["k_t_ratio"], c["k_h_ratio"]) >= 1.0,
-            "at least as stiff in sag, twist and in-plane bending",
-            f"{c['k_v_ratio']:.2f}x, {c['k_t_ratio']:.2f}x, {c['k_h_ratio']:.2f}x")
-    _assert(c["specific_ratio"] >= 1.5, "at least 1.5x the sag stiffness per gram", f"{c['specific_ratio']:.2f}x")
-    for r, tag in ((p, "printed"), (b, "stock")):
+    _assert(max(c["k_v_ratio"], c["k_t_ratio"], c["k_h_ratio"]) <= 1.0 + 1e-9
+            and min(b["dims"][1:]) >= E.MILL_MIN_WALL,
+            "milled link as stiff as the printed in sag, twist and in-plane, walls >= MILL_MIN_WALL",
+            f"printed/milled {c['k_v_ratio']:.2f}, {c['k_t_ratio']:.2f}, {c['k_h_ratio']:.2f}; dims {b['dims']}")
+    _assert(abs(c["mass_ratio"] - 1.0) <= 0.10, "mass a tie (within 10 %)",
+            f"{p['mass_g']:.0f} g vs {b['mass_g']:.0f} g ({time.time() - t0:.0f} s)")
+    _assert(c["twist_free_ratio"] >= 10.0, "printed twist >= 10x the milled one's if its hubs let it warp",
+            f"{c['twist_free_ratio']:.0f}x")
+    _assert(p["sigma"] < b["sigma"], "lower peak stress printed", f"{p['sigma']:.1f} vs {b['sigma']:.1f} MPa")
+    for r, tag in ((p, "printed"), (b, "milled")):
         _assert(r["safety_yield"] >= 3.0 and r["head_pressure"] < r["head_pressure_limit"],
                 f"{tag}: yield safety, screw head pressure",
                 f"{r['safety_yield']:.0f}, {r['head_pressure']:.0f} < {r['head_pressure_limit']:.0f} MPa")
@@ -482,10 +501,31 @@ def test_mount_cutaway_refs_bounds():
     _assert(ok, "every part empty outside its bounds")
 
 
+def test_render_setup():
+    print("\nS11 --render")
+    seen = {}
+
+    def fake_save(self, path, **kw):
+        seen.update(mode=self.render_mode, bbox=self.show_bbox, floor=self.show_floor, bv=self.build_volume,
+                    objs=list(self.objects), **kw)
+
+    orig = E.Scene.save_image
+    E.Scene.save_image = fake_save
+    try:
+        E.render("unused.png", quick=True)
+    finally:
+        E.Scene.save_image = orig
+    _assert(seen.get("mode") == "full" and not seen["bbox"] and not seen["floor"] and seen["bv"] is None,
+            "full look, no bed, bounding box or floor")
+    link, act = seen["objs"][0], seen["objs"][1]
+    _assert(link.material is E.ANODISED_LINK and link.spec.cutaway and act.material.alpha < 0.5,
+            "the link anodised and cut away, the actuators translucent")
+
+
 if __name__ == "__main__":
     print(f"backend: {BACKEND}")
     for t in (test_parity, test_interfaces, test_holes_refs, test_overhang, test_support, test_walls, test_powder,
-              test_against_stock, test_lipschitz, test_mount_cutaway_refs_bounds):
+              test_against_milled, test_lipschitz, test_mount_cutaway_refs_bounds, test_render_setup):
         t0 = time.time()
         t()
         print(f"  ({time.time() - t0:.1f} s)")
