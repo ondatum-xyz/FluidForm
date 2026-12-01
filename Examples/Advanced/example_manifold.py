@@ -19,15 +19,17 @@ How it is generated (after LEAP 71's ManyManifolds process)
 1. Setup     a bounding volume and pairs of ports; each channel starts as a
              straight line between its ports. A port holds its channel straight
              along the port axis for a lead-in (through the boss or the pad).
-2. Routing   differential growth: the channels are polylines of nodes 2 mm
-             apart. Each step, nodes of different nets that are closer than
-             r_a + r_b + web push apart; a tension term (shortens, so less
-             friction) and a bending term (keeps bends wide, at least
-             1.5 diameters, and leaves each lead-in tangentially) smooth them;
-             the curves are resampled so they grow and shrink freely; nodes
-             stay inside the volume and clear of the valve bolt holes. Channels
-             of one net (P to both stations, both stations to T) don't repel:
-             they share a trunk and branch in a smooth Y.
+2. Routing   an optimisation over the nodes of every channel (polylines
+             2 mm apart, the lead-ins fixed): L-BFGS-B minimises length (less
+             friction) plus bending (wide bends), with penalties for a bend
+             tighter than 1.5 diameters and for two nets closer than
+             r_a + r_b + web, the bores' teardrop crowns included. Nodes are
+             bounded inside the volume, and the valve bolt holes are fixed
+             obstacles. It runs in rounds: each stiffens the penalties 4x and
+             resamples the curves to the node spacing, so a channel lengthens
+             where it is pushed aside. Channels of one net (P to both stations,
+             both stations to T) don't repel: they share a trunk and branch in
+             a smooth Y.
 3. Shaping   the bore is round where the channel climbs at 45 deg or more and
              grows a teardrop crown where it runs flatter, just enough that
              its ceiling never overhangs more than 45 deg (prints without
@@ -65,6 +67,14 @@ Numbers and assumptions
     material    printed AlSi10Mg (2.67 g/cm^3), WALL = 2.5 mm: hoop stress
                 p r / t = 42 MPa at 210 bar in the 10 mm trunk, over 5x margin
                 on its yield; the drilled block 6061-T6 (2.70 g/cm^3).
+    fatigue     cycled 0 -> 210 bar every shift, Goodman for infinite life:
+                the printed Y (Lame hoop stress times Kt 2.5, against an
+                as-built endurance limit of 60 MPa) reaches 0.75, so the
+                printed part is rated for infinite life up to about 150 bar of
+                cycling and 210 bar static; the drilled cross-holes (Kt 3,
+                machined 6061-T6) take about 490 bar. Machining the bores
+                (abrasive flow) or a thicker trunk wall would lift it; the
+                report prints both pressures.
     ports       pad ports from ISO 4401-03, side ports ISO 6149-1 (P and T
                 M18x1.5, A and B M14x1.5) and M8 mounting holes, all drilled
                 and tapped after printing (check the standards before cutting
@@ -73,6 +83,7 @@ Numbers and assumptions
 Run:
     python Examples/Advanced/example_manifold.py
     python Examples/Advanced/example_manifold.py --part-only    # without the flow volume beside it
+    python Examples/Advanced/example_manifold.py --render out.png [--quick]   # glass body, oil inside
     python Examples/Advanced/example_manifold.py --stl manifold.stl
     python Examples/Advanced/example_manifold.py --batch 25 --stl-dir out/
 """
@@ -376,8 +387,9 @@ class Route:
 
 
 class Router:
-    """Differential-growth router: straight lines in, collision-free smooth
-    channels out."""
+    """Optimisation router: straight lines in, collision-free smooth channels
+    out (length + bending, with clearance and bend-radius penalties that
+    stiffen each round)."""
 
     def __init__(self, spec: ManifoldSpec, ds: float = DS, seed: int = 0):
         self.spec, self.ds = spec, ds
@@ -1483,6 +1495,49 @@ def drilled_block():
     return {"volume_cm3": vol, "mass_g": vol * RHO_BAR, "loss_bar": loss}
 
 
+# Fatigue: pressure cycled 0 -> P_CYCLE with every valve shift (R = 0).
+P_CYCLE = 210.0       # bar, the system pressure the block is sold for
+KT_Y = 2.5            # stress concentration at a printed, blended Y (cross-bore values, Peterson's
+                      # Stress Concentration Factors, Pilkey 3rd ed.; a blended Y sits at their low end)
+KT_CROSS = 3.0        # a drilled cross-hole meeting a gallery (same source)
+SE_PRINT = 60.0       # MPa, AlSi10Mg LPBF endurance at 1e7, as-built (unmachined) surface, stress-relieved
+                      # (Brandl et al., Mater. Des. 34 (2012) 159): the bores can't be machined
+SU_PRINT = 350.0      # MPa, AlSi10Mg stress-relieved UTS
+SE_BAR = 97.0         # MPa, 6061-T6 endurance at 5e8, machined (ASM Handbook vol. 2)
+SU_BAR = 310.0        # MPa, 6061-T6 UTS
+
+
+def _goodman(peak, se, su):
+    """Goodman safety factor for a stress cycled 0 -> peak (alternating and
+    mean are each half of it)."""
+    s = 0.5 * peak
+    return 1.0 / (s / se + s / su)
+
+
+def fatigue(routes=None, p_bar: float = P_CYCLE) -> dict:
+    """Infinite-life check at the worst junction, pressure cycled 0 -> p_bar.
+    Printed: the Y where the P and T trunks branch, a tube of the trunk's bore
+    and WALL, hoop stress by Lame (thick wall) times KT_Y, against the as-built
+    endurance limit. Drilled: a cross-hole into a gallery deep in the block
+    (hoop stress = p at the bore of a hole in a large block) times KT_CROSS,
+    against machined 6061-T6. Also the pressure each design can cycle for
+    infinite life at a factor of 1. The teardrop crowns are not in this
+    (the junctions run round in the trunk)."""
+    if routes is None:
+        r = 5.0
+    else:
+        r = max(float(rt.r.max()) for rt in routes if rt.channel.net in ("P", "T"))
+    ro = r + WALL
+    lame = (ro * ro + r * r) / (ro * ro - r * r)       # hoop stress at the bore / p
+    p = p_bar / 10.0                                    # MPa
+    printed = KT_Y * lame * p
+    drilled = KT_CROSS * 1.0 * p
+    n_p, n_d = _goodman(printed, SE_PRINT, SU_PRINT), _goodman(drilled, SE_BAR, SU_BAR)
+    return {"p_bar": p_bar, "bore_r": r, "printed_peak": printed, "printed_n": n_p,
+            "drilled_peak": drilled, "drilled_n": n_d,
+            "printed_p_inf": p_bar * n_p, "drilled_p_inf": p_bar * n_d}
+
+
 def _pad_port(rt):
     """The valve-side port name of a route ('1P', '2A', ...), or its b port."""
     ch = rt.channel
@@ -1541,6 +1596,11 @@ def print_report(m: Manifold, cmp: dict | None = None) -> None:
     print("  Pressure lost at 20 L/min per station (bar), drilled -> printed:")
     for p in sorted(cmp["loss_bar"]):
         print(f"    {p}: {d['loss_bar'][p]:.3f} -> {cmp['loss_bar'][p]:.3f}  ({cmp['loss_ratio'][p]:.1f}x)")
+    f = fatigue(m.routes)
+    print(f"  Fatigue, 0 -> {f['p_bar']:.0f} bar every shift (Goodman, infinite life): worst Y "
+          f"{f['printed_peak']:.0f} MPa peak, factor {f['printed_n']:.2f} (drilled cross-hole "
+          f"{f['drilled_peak']:.0f} MPa, {f['drilled_n']:.2f}); infinite life up to "
+          f"{f['printed_p_inf']:.0f} bar printed, {f['drilled_p_inf']:.0f} bar drilled")
 
 
 # ── Scene, export, batch ─────────────────────────────────────────────────────
@@ -1565,6 +1625,29 @@ def build_manifold_scene(*, res=(1280, 720), show_controls=False, headless=False
     camera = Camera(pos=(c[0] + 0.75 * d, hi[1] + 0.8 * d, lo[2] - 0.9 * d), target=(c[0], 0.3 * hi[1], c[2]))
     return Scene(name="Auto-routed Hydraulic Manifold", res=res, camera=camera, build_volume=build_volume,
                  theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False, headless=headless)
+
+
+def render(path, quick=False):
+    """A headless path-traced picture of the whole part from a little below
+    its valve pads: the body in smoky glass, the oil inside it opaque, so the
+    routed channels show end to end."""
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
+    m = build_manifold()
+    print_report(m)
+    m.material = Material(color=(0.62, 0.66, 0.72), alpha=0.25, metallic=0.2, roughness=0.05, ior=1.12)
+    oil = m.flow_volume()
+    lo, hi = map(np.asarray, m.sdf_bounds())
+    c = 0.5 * (lo + hi)
+    camera = Camera(pos=(c[0] - 95.0, c[1] + 22.0, lo[2] - 150.0), target=(c[0] + 4.0, c[1] - 2.0, c[2]))
+    scene = Scene(name="Auto-routed Hydraulic Manifold", res=res, camera=camera, objects=[m, oil], headless=True,
+                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False)
+    scene.show_bbox = False
+    scene.show_floor = False
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
+    scene.set_sun_lighting(direction=(-0.4, 0.8, -0.5), color=(1.0, 0.97, 0.92), intensity=3.0)
+    scene.render_mode = "full"            # glass and bounced light (the window opens in "low")
+    scene.save_image(path, samples=spp, bounces=6)
+    print(f"  wrote {path}")
 
 
 def export_stl(m: Manifold, path: str, step: float = 0.5, backend: str | None = None):
@@ -1621,6 +1704,8 @@ if __name__ == "__main__":
 
     if "--batch" in args:
         batch(int(_opt("--batch")), _opt("--stl-dir"))
+    elif "--render" in args:
+        render(_opt("--render"), quick="--quick" in args)
     elif "--stl" in args:
         m = build_manifold()
         print_report(m)

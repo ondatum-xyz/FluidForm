@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The hydraulic manifold states its fatigue rating, and renders.** `Examples/Advanced/example_manifold.py`
+  now checks infinite life with the pressure cycled 0 -> 210 bar each shift (Goodman): the printed Y, Lame hoop
+  stress times Kt 2.5 against AlSi10Mg's as-built endurance limit, reaches a factor of 0.75, so the part is rated
+  for infinite life to about 150 bar of cycling and 210 bar static; the drilled block's cross-holes take about
+  490 bar. The report prints both, and the docstring says what would lift the printed rating (machined bores or a
+  thicker trunk wall). The routing section of the docstring now describes the L-BFGS-B router it actually runs.
+  `--render` path-traces the body in smoky glass with the oil inside it opaque. New S10 and S11 in the
+  `manifold` suite.
+
 - **The conformal-cooling insert says what its lattice buys.** `compare()` also solves the insert with its core
   printed solid: the lattice costs no cooling (hottest surface 46.6 C and a 15.4 s cycle either way, since the
   heat goes from the skin straight into the spiral) and melts half the cavity's steel, 21 of 41 cm^3 less, about

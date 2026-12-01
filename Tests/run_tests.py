@@ -678,7 +678,7 @@ SUITES: list[dict] = [
         "name":    "manifold",
         "tags":    ["slow"],
         "file":    "test_manifold.py",
-        "desc":    "Auto-routed hydraulic manifold example: WGSL matches NumPy, a wall of metal between nets and clear of the bolt holes, bends >= 1.5 D and straight lead-ins, no bore ceiling face flatter than 45 deg, no islands, ports open and seal faces flat, >= 2x lighter and >= 2x less pressure lost than the drilled block, Lipschitz, random port sets route",
+        "desc":    "Auto-routed hydraulic manifold example: WGSL matches NumPy, a wall of metal between nets and clear of the bolt holes, bends >= 1.5 D and straight lead-ins, no bore ceiling face flatter than 45 deg, no islands, ports open and seal faces flat, >= 2x lighter and >= 2x less pressure lost than the drilled block, Lipschitz, random port sets route, fatigue rating (infinite life to 150 bar printed), --render full look",
         "timeout": 1200,  # 673 s seen under heavy parallel load
     },
     {
