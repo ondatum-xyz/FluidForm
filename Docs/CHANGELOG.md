@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The conformal-cooling insert says what its lattice buys.** `compare()` also solves the insert with its core
+  printed solid: the lattice costs no cooling (hottest surface 46.6 C and a 15.4 s cycle either way, since the
+  heat goes from the skin straight into the spiral) and melts half the cavity's steel, 21 of 41 cm^3 less, about
+  1.8 h of a single-laser machine and 0.17 kg. The docstring's new "Why the lattice" section says so, with the
+  residual-stress argument left qualitative; `--render` sets the full look. Two new checks in S8 of the
+  `conformal_cooling` suite.
+
 - **The heat exchanger goes back to its October design, and prints clean.** `Examples/Advanced/example_heat_exchanger.py`
   returns to the design before the 21 Nov rewrite (axial hot ports, tangential cold ports into pointed header
   collars, the cradle and plate), keeping the shell-and-tube report. The core is one gyroid at a single 7 mm cell:
