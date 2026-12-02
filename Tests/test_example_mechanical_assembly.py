@@ -30,7 +30,8 @@ S8  No wall thinner than T_MIN: a ball of diameter T_MIN fits through
 S9  No sealed pockets: every void in each part reaches the outside, so the
     powder comes out
 S10 Against the cast-iron housing with the same internals: at least 2x
-    lighter and at least 2x the thermal rating; at the printed housing's
+    lighter at the same rated power with the same bearings, and at least
+    2x the thermal rating; at the printed housing's
     limit the gears keep S_H >= S_Hmin and S_F >= S_Fmin and the bearing
     seats move no more than half the ISO 1328 class 7 helix tolerance
 S11 Each part's field is LIPSCHITZ-Lipschitz (the stock Thread primitives in
@@ -366,6 +367,8 @@ def test_against_cast():
     cast, pr = c["cast"], c["printed"]
     _assert(c["mass_ratio"] >= 2.0, "at least 2x lighter",
             f"{pr['mass_g'] / 1e3:.2f} kg vs {cast['mass_g'] / 1e3:.2f} kg, {c['mass_ratio']:.2f}x")
+    _assert(c["rated_ratio"] >= 0.98, "at the same rated power with the same bearings",
+            f"{pr['p_rated'] / 1e3:.2f} kW vs {cast['p_rated'] / 1e3:.2f} kW")
     _assert(c["thermal_ratio"] >= 2.0, "at least 2x the thermal rating",
             f"{pr['p_thermal'] / 1e3:.1f} kW vs {cast['p_thermal'] / 1e3:.1f} kW, {c['thermal_ratio']:.2f}x")
     g = pr["gears"]

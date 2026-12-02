@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-test_organic_mixer.py — the multilamination micromixer chip
+test_micromixer.py — the multilamination micromixer chip
 ===========================================================
-Example (Examples/Advanced/example_organic_mixer.py):
+Example (Examples/Advanced/example_micromixer.py):
 
 S1  Every part is a CustomSDF (it has an IR form); its WGSL and NumPy formulas
     agree (2e-5, no sign flips); it is positive outside the bounds it reports
 S2  Every port opens into its own fluid: each inlet seat into its stem, the
-    outlet's crowned pilot into the outlet bore; each inlet seat is a flat
-    resin ring; the outlet port is on the inlets' axis, in the bottom face
+    outlet's crowned port into the outlet bore; each inlet seat is a flat
+    resin ring; the outlet port is on the inlets' axis, in the bottom face.
+    Every port's thread is printed: right-hand, 28 tpi, the UN groove's
+    width, its full length
 S3  Each fluid reaches all its slots from its own port (voxel flood fill of
     that fluid alone), and every slot opens on the channel face, alternating
     sample and reagent with the reagent's half slots at the walls
@@ -17,9 +19,11 @@ S4  The circuits are sealed from each other: at least MIN_WALL of resin
     and resin between them (> 0) down to the channel face
 S5  Printable sizes: every tube at least MIN_CHANNEL across, every slot at
     least MIN_CHANNEL wide above its knife edge, at least CHIP_EDGE of resin
-    round the fluid at the chip's sides, every branch within SLOPE of vertical
+    round the fluid at the chip's sides, every branch within SLOPE of vertical,
+    at least MIN_WALL between the snake's legs
 S6  No ceiling overhangs more than 45 deg (sampled faces of the whole cavity:
-    fluid and port pilots). Creases (knife edges, the crotch of a fork, the
+    fluid and ports), except the threads' flanks, which are the UN form's
+    own 30 deg and no flatter. Creases (knife edges, the crotch of a fork, the
     bore meeting the channel) are lines, not area: excluded and counted
 S7  No islands: every layer of the chip stands on the layer below (within a
     45 deg step)
@@ -27,13 +31,14 @@ S8  No sealed pockets: every open voxel inside the chip connects to a port,
     so uncured resin drains and the chip can be flushed
 S9  The headline: at least 2x shorter to 99 % mixed than the PEEK tee and
     0.5 x 0.5 mm channel at the same flow (still 2x with every stripe 3x
-    thicker than modelled), and every stripe within 1 % of its share from
+    thicker than modelled), the snake long enough to mix with every stripe
+    STRIPE_MARGIN thicker, and every stripe within 1 % of its share from
     the tree networks (5 % printed 25 um fat)
 S10 Every part's field is LIPSCHITZ-Lipschitz, so the tracer can't tunnel
 
 Run:
-    python Tests/run_tests.py organic_mixer
-    python Tests/test_organic_mixer.py
+    python Tests/run_tests.py micromixer
+    python Tests/test_micromixer.py
 """
 
 import math
@@ -47,7 +52,7 @@ sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
 import numpy as np
 from scipy import ndimage
 
-import example_organic_mixer as E
+import example_micromixer as E
 from fluidform.custom_sdf import CustomSDF
 
 PASS = "\033[32mPASS\033[0m"
@@ -129,7 +134,7 @@ def test_ports():
         _assert(ev(other, below)[0] > E.MIN_WALL, f"{t.name} port is not the other fluid's")
         # the seat: a flat resin ring between the stem and the pilot wall, just under the seat plane
         th = RNG.random(4000) * 2 * math.pi
-        rr = t.stem_r + 0.1 + RNG.random(4000) * (E.PILOT_R - t.stem_r - 0.2)
+        rr = t.stem_r + 0.1 + RNG.random(4000) * (E.THREAD_R - t.stem_r - 0.2)
         P = np.stack([t.x + rr * np.cos(th), np.full_like(th, D.y_seat - 0.05), t.z_port + rr * np.sin(th)], 1)
         Pab = P + [0, 0.1, 0]
         _assert(bool((ev(CHIP, P) < 0).all() and (ev(CHIP, Pab) > 0).all()), f"{t.name} seat is a flat resin ring")
@@ -141,7 +146,7 @@ def test_ports():
     _assert(ev(M, np.array([[0.0, D.y_oseat - 0.2, 0.0]]))[0] < -0.2, "the bore reaches the port's finished floor")
     # resin round the bore just above the finished floor, so facing the floor flat leaves a seat
     th = RNG.random(4000) * 2 * math.pi
-    rr = E.OUT_BORE_R + 0.1 + RNG.random(4000) * (E.PILOT_R - E.OUT_BORE_R - 0.2)
+    rr = E.OUT_BORE_R + 0.1 + RNG.random(4000) * (E.THREAD_R - E.OUT_BORE_R - 0.2)
     P = np.stack([rr * np.cos(th), np.full_like(th, D.y_oseat + 0.05), rr * np.sin(th)], 1)
     _assert(bool((ev(CHIP, P) < 0).all()), "resin round the bore above the outlet's finished floor")
     # every port's pilot is open to the outside, and the outlet sits on the inlets' axis (between them)
@@ -150,6 +155,58 @@ def test_ports():
     _assert(ev(CHIP, np.array([[0.0, D.y_bot + 0.05, 0.0]]))[0] > 0, "outlet pilot opens on the bottom face")
     mid = 0.5 * np.array([D.A.x + D.B.x, D.A.z_port + D.B.z_port])
     _assert(bool(np.allclose(mid, 0.0)), "outlet on the inlets' axis", f"inlets centred on (x, z) = {mid}")
+    # the threads, read along a line at mid-flank in each port: groove runs one pitch apart, the UN groove's width
+    # there, from the face to the full length, and right-hand (a quarter turn on, a quarter pitch deeper)
+    r_mid = 0.5 * (E.THREAD_R + E.MAJOR_R)
+    want_w = 2 * (E.PITCH / 16 + (E.MAJOR_R - r_mid) * math.tan(math.radians(30))) \
+        + 2 * E.THREAD_CLR / math.cos(math.radians(30))
+    for name, frame, full in (("sample", _inlet_frame(D.A), E.THREAD_L), ("reagent", _inlet_frame(D.B), E.THREAD_L),
+                              ("outlet", _outlet_frame(), D.out_thread_l)):
+        a = np.linspace(0.05, full + 1.5, 20001)
+        runs = {}
+        for th in (0.0, 0.5 * math.pi):
+            open_ = cavity(frame(a, r_mid, th)) < 0
+            edges = np.flatnonzero(np.diff(open_.astype(np.int8)))
+            starts = [e for e in edges if not open_[e]]
+            ends = [e for e in edges if open_[e]]
+            pairs = []
+            k = 0
+            for s0 in starts:
+                while k < len(ends) and ends[k] <= s0:
+                    k += 1
+                if k < len(ends):
+                    pairs.append((a[s0], a[ends[k]]))
+            runs[th] = pairs
+        c0 = np.array([0.5 * (u + v) for u, v in runs[0.0]])
+        w0 = np.array([v - u for u, v in runs[0.0]])
+        c1 = np.array([0.5 * (u + v) for u, v in runs[0.5 * math.pi]])
+        sp = np.diff(c0[:-1])                                # the last groove is cut short by its end
+        last = (runs[0.0][-1][1] if runs[0.0] else 0.0)
+        _assert(len(sp) >= 2 and np.abs(sp - E.PITCH).max() < 0.01, f"{name}: thread 28 tpi",
+                f"{len(c0)} grooves, spacing {sp.min():.3f} to {sp.max():.3f} vs {E.PITCH:.3f} mm" if len(sp) else
+                "no grooves")
+        _assert(len(w0) and np.abs(w0[:-1] - want_w).max() < 0.02, f"{name}: the UN groove's width at mid-flank",
+                f"{w0[:-1].min():.3f} to {w0[:-1].max():.3f} vs {want_w:.3f} mm" if len(w0) > 1 else "")
+        shift = (c1[0] - c0[0]) % E.PITCH if len(c1) and len(c0) else -1
+        _assert(abs(shift - E.PITCH / 4) < 0.01, f"{name}: right-hand",
+                f"a quarter turn on, {shift:.3f} mm deeper (a quarter pitch is {E.PITCH / 4:.3f})")
+        _assert(last >= full - 0.1, f"{name}: {full:.1f} mm of full thread", f"grooves to {last:.2f} mm deep")
+
+
+def _inlet_frame(t):
+    """Points at depth a from an inlet's face, radius r and angle th right-handed about -y (the way it screws in)."""
+    def f(a, r, th):
+        a = np.asarray(a, float)
+        return np.stack([t.x + r * math.cos(th) + 0 * a, D.y_top - a, t.z_port + r * math.sin(th) + 0 * a], 1)
+    return f
+
+
+def _outlet_frame():
+    """The same for the outlet, right-handed about +y."""
+    def f(a, r, th):
+        a = np.asarray(a, float)
+        return np.stack([r * math.sin(th) + 0 * a, D.y_bot + a, r * math.cos(th) + 0 * a], 1)
+    return f
 
 
 def test_reach_and_slots():
@@ -228,8 +285,9 @@ def test_sizes():
         lo, hi = map(np.asarray, part.sdf_bounds())
         P = lo + RNG.random((1_000_000, 3)) * (hi - lo)
         P = P[ev(part, P) < 0]
-        side.append(min((E.CHIP_T - np.abs(P[:, 0])).min() if part is not M else 1e9,
-                        (D.chip_hz - np.abs(P[:, 2])).min()))
+        side.append(min((E.CHIP_T - np.abs(P[:, 0])).min(), (D.chip_hz - np.abs(P[:, 2])).min()))
+    r_port = E.MAJOR_R + E.THREAD_CLR
+    side.append(min(E.CHIP_T - (abs(t.x) + r_port) for t in (D.A, D.B)))
     _assert(min(side) >= E.CHIP_EDGE - 0.05, f"at least CHIP_EDGE ({E.CHIP_EDGE} mm) of resin at the sides",
             f"least {min(side):.2f} mm")
     tan = math.tan(math.radians(E.SLOPE)) + 1e-9
@@ -240,6 +298,36 @@ def test_sizes():
             f"branches {math.degrees(math.atan(worst)):.1f}, stems {math.degrees(math.atan(stem)):.1f} deg")
     _assert(slide <= math.tan(math.radians(E.OVERHANG)), "every leaf slides into the mixing plane within 45 deg",
             f"{math.degrees(math.atan(slide)):.1f} deg")
+    # the snake: resin between each leg's floor and the ridge of the gable under it, in columns either side of
+    # the flow axis (its legs run along z)
+    ys = [lg[0] for lg in D.legs]
+    walls = []
+    for zs in (-1.0, 1.0):
+        y = np.linspace(ys[-1] - 0.5, ys[0] + 1.0, 40001)
+        col = np.stack([np.zeros_like(y), y, np.full_like(y, zs)], 1)
+        open_ = ev(M, col) < 0
+        edges = np.flatnonzero(np.diff(open_.astype(np.int8)))
+        gaps = [y[e1] - y[e0] for e0, e1 in zip(edges[:-1], edges[1:]) if not open_[e0 + 1]]
+        walls += gaps
+    _assert(len(walls) >= len(ys) - 2 and min(walls) >= E.MIN_WALL, "at least MIN_WALL between the snake's legs",
+            f"{len(D.legs)} legs, least {min(walls):.3f} mm")
+    # and at the heart of each half bend, where its inner points come closest across the resin
+    hearts = []
+    for kind, zc, yc, R, side in D.bends:
+        if kind != "u":
+            continue
+        y = np.linspace(yc - R, yc + R, 20001)
+        col = np.stack([np.zeros_like(y), y, np.full_like(y, zc + 0.01 * side)], 1)   # just inside the bend
+        resin = ev(M, col) >= 0
+        i = len(y) // 2                                   # the resin run through the bend's centre
+        lo, hi = i, i
+        while lo > 0 and resin[lo - 1]:
+            lo -= 1
+        while hi < len(y) - 1 and resin[hi + 1]:
+            hi += 1
+        hearts.append(y[hi] - y[lo] if resin[i] and 0 < lo and hi < len(y) - 1 else 0.0)
+    _assert(len(hearts) == len(D.legs) - 1 and min(hearts) >= E.MIN_WALL,
+            "at least MIN_WALL at the heart of each bend", f"{len(hearts)} bends, least {min(hearts):.3f} mm")
 
 
 def _grad(P, h):
@@ -265,12 +353,31 @@ def test_overhang():
     # (where one face, or the edge itself, is nearest); on a face the two agree, scaled or not
     go = np.linalg.norm(_grad(S + 0.01 * n, 2.5e-4), axis=1)
     face = gm > 0.97 * go
-    n = n[face]
+    thr = _in_threads(S)
     limit = math.cos(math.radians(E.OVERHANG))
-    bad = n[:, 1] > limit + 0.01
-    _assert(bad.mean() < 0.001, "no ceiling face flatter than 45 deg",
-            f"worst n_y {n[:, 1].max():.3f} vs {limit:.3f}, {100 * bad.mean():.3f}% over, "
-            f"{len(S)} samples, {100 * (1 - face.mean()):.1f}% on creases")
+    m = face & ~thr
+    bad = n[m, 1] > limit + 0.01
+    _assert(bad.mean() < 0.001, "no ceiling face flatter than 45 deg (outside the threads)",
+            f"worst n_y {n[m, 1].max():.3f} vs {limit:.3f}, {100 * bad.mean():.3f}% over, "
+            f"{m.sum()} samples, {100 * (1 - face.mean()):.1f}% on creases")
+    m = face & thr
+    flank = math.cos(math.radians(30.0))
+    _assert(m.sum() > 200 and (n[m, 1] <= flank + 0.01).all(), "threads: no ceiling flatter than the UN flank (30 deg)",
+            f"worst n_y {n[m, 1].max():.3f} vs {flank:.3f}, {m.sum()} samples")
+
+
+def _in_threads(S):
+    """Points round any port's thread: from its face to its thread's end, out to past its major radius."""
+    out = np.zeros(len(S), bool)
+    r_hi = E.MAJOR_R + E.THREAD_CLR + 0.1
+    for t in (D.A, D.B):
+        r = np.hypot(S[:, 0] - t.x, S[:, 2] - t.z_port)
+        a = D.y_top - S[:, 1]
+        out |= (r > E._R_LO) & (r < r_hi) & (a < E.THREAD_L + 1.5)
+    r = np.hypot(S[:, 0], S[:, 2])
+    a = S[:, 1] - D.y_bot
+    out |= (r > E._R_LO) & (r < r_hi) & (a < D.out_thread_l + 1.5)
+    return out
 
 
 def test_islands():
@@ -301,15 +408,12 @@ def test_drain():
     lo, hi = map(np.asarray, CHIP.sdf_bounds())
     lo = lo - h
     hi = hi + h
-    # the open space round the channels, plus the faces of the chip where the ports open
-    sub_lo = np.array([-E.LAYER - 1.5, lo[1], lo[2]])
-    sub_hi = np.array([E.CHIP_T + h, hi[1], hi[2]])
-    P, shape, axes = grid(sub_lo, sub_hi, h)
+    P, shape, axes = grid(lo, hi, h)
     open_ = (ev(CHIP, P) > 0).reshape(shape)
     lab, n = ndimage.label(open_)
-    # the outside: every component touching the box's faces (top, bottom, +x, z sides)
+    # the outside: every component touching the box's faces
     edge = set(np.unique(np.concatenate([lab[:, -1, :].ravel(), lab[:, 0, :].ravel(), lab[-1].ravel(),
-                                         lab[:, :, 0].ravel(), lab[:, :, -1].ravel()])).tolist()) - {0}
+                                         lab[0].ravel(), lab[:, :, 0].ravel(), lab[:, :, -1].ravel()])).tolist()) - {0}
     pockets = [c for c in range(1, n + 1) if c not in edge]
     size = np.bincount(lab.ravel(), minlength=n + 1)
     _assert(not pockets, "every open voxel reaches a port", f"{len(pockets)} pockets "
@@ -325,6 +429,14 @@ def test_headline():
             f"break-even at {m['break_even_thickening']:.1f}x")
     _assert(D.L_N >= m["L99_narrow"], "the narrow channel is long enough to mix",
             f"{D.L_N:.0f} mm vs {m['L99_narrow']:.1f} mm needed")
+    _assert(D.L_N >= m["L_need"] and E.STRIPE_MARGIN >= 2.0,
+            f"the snake mixes with every stripe {E.STRIPE_MARGIN:.0f}x thicker than modelled",
+            f"{D.L_N:.1f} mm of channel vs {m['L_need']:.1f} mm needed, in {D.y_te - D.y_out:.1f} mm of chip")
+    # its length, measured along the snake's centreline: down the entry, along each leg, round each bend
+    path = E.G_ENTRY + sum(zb - za for _, za, zb in D.legs) \
+        + sum((math.pi if kind == "u" else math.pi / 2) * R for kind, _, _, R, _ in D.bends)
+    _assert(abs(path - D.L_N) < 0.3, "the snake is as long as the model says",
+            f"centreline {path:.1f} mm vs {D.L_N:.1f} mm")
     for k, v in m["shares"].items():
         _assert(v[0.0] < 0.01 and v[0.025] < 0.05, f"{k}: stripes within 1 % of their share (5 % printed fat)",
                 f"{100 * v[0.0]:.3f} %, {100 * v[0.025]:.2f} %")

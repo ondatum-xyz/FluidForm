@@ -4,9 +4,7 @@ Pipe Fittings
 Four pieces of pipework an engineer would recognise, sized from (abridged)
 standard tables and laid out in one row with their axes on the z = 0 plane.
 A slice plane at z = 0 removes the front half of the row, so every bore,
-wall, weld fillet and reinforcement pad is shown in section. (A fabricated
-DN50 header with welded tees, and the printed header that replaces it, are
-in Examples/Advanced/example_pipe_engineering.py.)
+wall, weld fillet and reinforcement pad is shown in section.
 
   Flanged spool DN50 pipe between two PN16 weld-neck flanges (EN 1092-1
                 Type 11 dimensions): raised face, tapered hub, four bolt
