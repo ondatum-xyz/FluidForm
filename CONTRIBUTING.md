@@ -67,7 +67,7 @@ including how to run the CI jobs locally.
 - **A distance function must never overstate the distance** to the
   surface, or the ray marcher steps through it. Understating is safe, only
   slower.
-- **Docstrings, examples and the wiki describe the code as it is.** If you
+- **Docstrings, examples and the manual (`wiki/`) describe the code as it is.** If you
   change a signature or a default, change them in the same pull request.
 - The project writes British English in documentation and user-facing
   text.

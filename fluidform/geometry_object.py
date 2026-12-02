@@ -90,6 +90,26 @@ def _same_state(a, b) -> bool:
 
 
 class GeometryObject:
+    """Base class of every shape: a signed distance field with a material.
+
+    Every keyword below is accepted by every shape's constructor, and sets the
+    object's `Material` and label. Shapes combine with ``union``,
+    ``subtraction`` and ``intersection`` (and their smooth forms), and take
+    operators such as ``shell``, ``twist`` and ``bend``; each returns the
+    object, so calls chain.
+
+    Args:
+        color: Base colour, RGB in 0 to 1.
+        alpha: Opacity. Below 0.99 the object renders as glass.
+        metallic: 0 for a non-metal, 1 for a metal.
+        roughness: Surface roughness, 0 (mirror) to 1 (matt).
+        ior: Index of refraction, used for glass.
+        diffusivity: Stored on the material.
+        emissivity: Strength of emitted light.
+        radiance: Colour of emitted light.
+        name: A label shown when the object is picked. Defaults to the class name.
+        info: A dict of your own data, returned by ``describe()``.
+    """
 
     # True for the library classes whose box comes from a grid or table of
     # their own (references, point clouds, sections, the fractal manifold);
@@ -537,6 +557,8 @@ class GeometryObject:
         k : float — curvature (1/radius of the bend); 0 leaves the shape flat.
             Keep the object's half-length along X below pi/|k|.
 
+        Notes
+        -----
         Warp pivot: like twist/shear, bend is about the object's own `center`
         (when it has one) using world-aligned axes, so moving the object moves
         its bend; objects without a `center` warp about the world origin.

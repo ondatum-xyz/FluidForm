@@ -1,6 +1,6 @@
 # Quickstart
 
-This page builds one part, shows it in a window, animates it, and renders it to an image file without a window. It assumes FluidForm is installed (see [Installation](Installation)).
+This page builds one part, shows it in a window, animates it, and renders it to an image file without a window. It assumes FluidForm is installed (see [Installation](Installation.md)).
 
 ## A minimal scene
 
@@ -34,7 +34,7 @@ What each line does:
 
 Vectors (`center`, `bounds`, `size`, colours) accept any sequence of three numbers: a tuple, a list or a NumPy array. Y is up. Lengths are in scene units. The thread tables and the examples treat one unit as one millimetre.
 
-In the window: drag with the left mouse button to orbit, hold `Shift` and drag (or use the middle button) to pan, and use the wheel or drag with the right button to zoom. `Esc` quits. See [Camera and Keyboard](Camera-and-Keyboard) for the full list.
+In the window: drag with the left mouse button to orbit, hold `Shift` and drag (or use the middle button) to pan, and use the wheel or drag with the right button to zoom. `Esc` quits. See [Camera and Keyboard](Camera-and-Keyboard.md) for the full list.
 
 ## What `scene.start()` does
 
@@ -136,12 +136,12 @@ print(frame.shape)
 
 ## Next steps
 
-- [Core Concepts](Core-Concepts): what an SDF is and how objects, materials and scenes fit together.
-- [Primitives](Primitives): every built-in shape.
-- [Boolean CSG and Transforms](Boolean-CSG-and-Transforms): combining and deforming shapes.
-- [Infills and Lattices](Infills-and-Lattices): the other lattice types and their options.
-- [Materials](Materials): the material model and the built-in presets.
-- [Custom SDFs](Custom-SDFs): writing a shape of your own.
-- [Mesh Import and Export](Mesh-Import-and-Export): bringing in an STL and writing one out.
-- [Controls Panel](Controls-Panel): what the panel opened by `show_controls=True` contains.
-- [Examples](Examples): the scripts in `Examples/`.
+- [Core Concepts](Core-Concepts.md): what an SDF is and how objects, materials and scenes fit together.
+- [Primitives](Primitives.md): every built-in shape.
+- [Boolean CSG and Transforms](Boolean-CSG-and-Transforms.md): combining and deforming shapes.
+- [Infills and Lattices](Infills-and-Lattices.md): the other lattice types and their options.
+- [Materials](Materials.md): the material model and the built-in presets.
+- [Custom SDFs](Custom-SDFs.md): writing a shape of your own.
+- [Mesh Import and Export](Mesh-Import-and-Export.md): bringing in an STL and writing one out.
+- [Controls Panel](Controls-Panel.md): what the panel opened by `show_controls=True` contains.
+- [Examples](Examples.md): the scripts in `Examples/`.

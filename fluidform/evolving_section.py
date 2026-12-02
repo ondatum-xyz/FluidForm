@@ -198,13 +198,13 @@ class SplittingSection:
         Re-merge in mirror image over ``1 - s_end .. 1 - s_start``, so both
         ends are one round channel (needs ``s_end <= 0.5``).
 
-    Printing axis-up: 2-way splits (pointed) print without support. 3- and
-    4-way splits don't: with round children, the centre of a cluster is
-    the point farthest from all of them, so it opens before the gaps
-    between them, and the wall round it starts as an island in mid-air.
-    (Simultaneous splits also pass briefly through a ring of children
-    round a pocket of the outer fluid; it's open at one end, a blind
-    dimple, unless the finished channels end too close together.)
+        Printing axis-up: 2-way splits (pointed) print without support. 3- and
+        4-way splits don't: with round children, the centre of a cluster is
+        the point farthest from all of them, so it opens before the gaps
+        between them, and the wall round it starts as an island in mid-air.
+        (Simultaneous splits also pass briefly through a ring of children
+        round a pocket of the outer fluid; it's open at one end, a blind
+        dimple, unless the finished channels end too close together.)
     overlap : float, 0..1
         How much each split's stretch overlaps the next one's.
     blend : float
@@ -940,6 +940,8 @@ class FingeringSection:
         Resolution of the bake: grid cells across the disc, and stations
         along the axis.
 
+    Notes
+    -----
     The defaults suit a 48 mm disc with 0.8 mm walls: the interface grows
     about 6x longer mid-way, and once a wall is carved round it, each fluid
     is still one piece at every station. Twist harder (more ``swirl``,
@@ -1117,6 +1119,8 @@ class EvolvingSection(_BandMixin, GeometryObject):
         Rotate the section by this many radians over the length (stored as
         ``section_twist``: ``twist`` is the ``GeometryObject`` warp method).
 
+    Notes
+    -----
     For a section view, use the scene's slice planes (``scene.slices``):
     a plane across the axis, dragged along it, shows the section evolving.
     """

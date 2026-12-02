@@ -6,10 +6,20 @@ from typing import Optional
 from .vec import Vec
 
 class Primitives(GeometryObject):
+    """Base class of the built-in shapes. Not used directly.
+    """
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
 class Box(Primitives):
+    """A box.
+
+    Args:
+        center: Centre in world space.
+        bounds: Half-extents ``(hx, hy, hz)``; the box measures twice that on each axis.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, center, bounds, orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center = center
@@ -22,6 +32,13 @@ class Box(Primitives):
                 (float(b[0]), float(b[1]), float(b[2])))
 
 class Sphere(Primitives):
+    """A sphere.
+
+    Args:
+        center: Centre in world space.
+        radius: Radius.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, center, radius, **kwargs):
         super().__init__(**kwargs)
         self.center = center
@@ -32,6 +49,15 @@ class Sphere(Primitives):
         return ((-r, -r, -r), (r, r, r))
 
 class Torus(Primitives):
+    """A torus whose ring lies in the local XZ plane.
+
+    Args:
+        center: Centre in world space.
+        tx: Ring radius, from the centre of the torus to the centre of the tube.
+        ty: Tube radius.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, center, tx, ty, orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center = center
@@ -45,6 +71,15 @@ class Torus(Primitives):
         return ((-rr, -ty, -rr), (rr, ty, rr))
 
 class Cylinder(Primitives):
+    """A solid cylinder along the local Y axis.
+
+    Args:
+        radius: Radius.
+        height: Full length along Y.
+        center: Centre in world space.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, radius, height, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.radius = radius
@@ -58,6 +93,16 @@ class Cylinder(Primitives):
         return ((-r, -hh, -r), (r, hh, r))
 
 class Pipe(Primitives):
+    """A hollow tube along the local Y axis.
+
+    Args:
+        height: Full length along Y.
+        radius: Mid-wall radius; the outer radius is ``radius + thickness / 2``.
+        thickness: Wall thickness.
+        center: Centre in world space.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, height, radius, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.height = height
@@ -93,6 +138,16 @@ def Capsule(height, radius, center=(0.0, 0.0, 0.0),
                       orientation=orientation, **kwargs)
 
 class Cone(Primitives):
+    """A truncated cone with flat ends, along the local Y axis.
+
+    Args:
+        radius_1: Radius at the bottom (``y = -height / 2``), stored as ``r1``.
+        radius_2: Radius at the top, stored as ``r2``.
+        height: Full length along Y, stored as ``h``.
+        center: Centre in world space.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, radius_1, radius_2, height, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.r1 = radius_1
@@ -107,6 +162,17 @@ class Cone(Primitives):
         return ((-rr, -hh, -rr), (rr, hh, rr))
 
 class Helix(Primitives):
+    """A coil of round wire around the local Y axis.
+
+    Args:
+        radius: Coil radius.
+        height: Full length along Y.
+        pitch: Rise per turn.
+        thickness: Radius of the wire.
+        center: Centre in world space.
+        orientation: Rotation as a unit quaternion ``(x, y, z, w)``.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, radius, height, pitch, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.radius = radius
@@ -343,6 +409,22 @@ def _gpu_capsules(obj, r_a, r_b):
     return run
 
 class Spline(Primitives):
+    """A round tube along a Catmull-Rom curve through ``points``.
+
+    The tube is converted to a distance grid at construction.
+
+    Args:
+        points: Control points, world space.
+        radius: Tube radius.
+        radii: One tube radius per point; overrides ``radius``.
+        closed: Close the curve. None closes it when the first and last
+            points coincide.
+        subdivisions: Straight pieces per span.
+        grid_res: Cells per axis of the distance grid.
+        adaptive: Subdivide each span to ``tolerance`` instead.
+        tolerance: Largest deviation from the curve when ``adaptive``.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, points, radius=0.1, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=False, tolerance=0.01, **kwargs):
         super().__init__(**kwargs)
         
@@ -572,6 +654,23 @@ class Spline(Primitives):
 
 
 class Sweep(Spline):
+    """A cross-section swept along a Catmull-Rom curve.
+
+    The section is the slice of ``primitive`` through its local XY plane, so
+    place the primitive at the origin.
+
+    Args:
+        path_points: Control points of the path, world space.
+        primitive: The shape whose XY slice is swept.
+        radii: One scale factor per point.
+        closed: Close the path. None closes it when the first and last
+            points coincide.
+        subdivisions: Straight pieces per span.
+        grid_res: Cells per axis of the distance grid.
+        adaptive: Subdivide each span to ``tolerance``.
+        tolerance: Largest deviation from the path when ``adaptive``.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     def __init__(self, path_points, primitive, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=True, tolerance=0.05, **kwargs):
         self.primitive = primitive
         
@@ -1343,6 +1442,8 @@ class RoundedCylinder(Primitives):
     height      : float  — total height (including the rounding)
     orientation : quaternion (xyzw)
 
+    Notes
+    -----
     Issue #171: this used IQ's sdRoundedCylinder verbatim, whose outer
     radius is ``2*ra`` and whose height grows by ``2*rb`` -- a part came out
     twice as wide and ``2*rounding`` taller than documented. The rounding is

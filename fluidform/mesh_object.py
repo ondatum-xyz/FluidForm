@@ -220,6 +220,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 """
 
 class MeshObject(GeometryObject):
+    """A mesh file (STL, OBJ, 3MF, ...) as a signed distance field.
+
+    The mesh is converted once, at construction, to a distance grid over its
+    bounding box plus a margin; the renderer and every export read that grid.
+
+    Args:
+        mesh_path: Path of any file trimesh loads.
+        grid_res: Cells per axis of the distance grid; at least 2.
+        up_axis: ``'y'`` or ``'z'``. ``'z'`` turns a Z-up file so its +Z is +Y.
+        place_on_floor: Centre the mesh on X and Z and rest it on ``y = 0``.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+
+    Raises:
+        ValueError: ``grid_res`` is below 2.
+    """
     def __init__(self, mesh_path, grid_res=64, up_axis='y', place_on_floor=False, **kwargs):
         material = kwargs.pop('material', None)
         super().__init__(**kwargs)

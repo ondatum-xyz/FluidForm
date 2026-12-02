@@ -56,7 +56,7 @@ Things to know:
 - **Watertightness.** Inside and outside are decided from the mesh surface, so use a closed (watertight) mesh. Repair a mesh with holes before importing it.
 - **Dependencies.** Conversion needs SciPy. Without it, a slower fallback is used that needs the `rtree` package.
 - **Errors.** A missing file raises trimesh's `ValueError` ("string is not a file"), not `FileNotFoundError`. A bad `grid_res` or `up_axis`, or a mesh with no extent, raises `ValueError`.
-- **Grid edits.** An imported mesh is not baked into the scene grid (`bakeable` is `False`), so [Grid Edits](Grid-Edits) do not act on it.
+- **Grid edits.** An imported mesh is not baked into the scene grid (`bakeable` is `False`), so [Grid Edits](Grid-Edits.md) do not act on it.
 
 | Attribute or method | Meaning |
 |---|---|
@@ -202,7 +202,7 @@ preview.save("voxels.png")
 
 ## Exports and grid edits
 
-When a scene holds [Grid Edits](Grid-Edits) (offset, shell, smoothen, grid booleans), `MarchingCubes`, `export_step` and `SceneVoxelizer` read the edited grid, so the export matches what is on screen. In that case:
+When a scene holds [Grid Edits](Grid-Edits.md) (offset, shell, smoothen, grid booleans), `MarchingCubes`, `export_step` and `SceneVoxelizer` read the edited grid, so the export matches what is on screen. In that case:
 
 - The export box is the grid's box, not the build volume.
 - `export_step` always uses the tessellated mode.
@@ -210,11 +210,11 @@ When a scene holds [Grid Edits](Grid-Edits) (offset, shell, smoothen, grid boole
 
 ## Freezing a fluid
 
-`scene.freeze_fluid(fluid_system, filename=None, resolution=128, bounds=None)` meshes the current surface of a `FluidSystem` and optionally writes it to a file. See [Fluid Simulation](Fluid-Simulation).
+`scene.freeze_fluid(fluid_system, filename=None, resolution=128, bounds=None)` meshes the current surface of a `FluidSystem` and optionally writes it to a file. See [Fluid Simulation](Fluid-Simulation.md).
 
 ## See also
 
 - `Examples/Basic/example_mesh_import.py`
 - `Examples/Basic/example_export.py`
 - `Examples/Features/example_voxelizer.py`
-- [Printability](Printability) for checks to run before exporting a part for printing.
+- [Printability](Printability.md) for checks to run before exporting a part for printing.

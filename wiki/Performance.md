@@ -48,7 +48,7 @@ For an animation, change parameters and call `scene.sync_objects_to_gpu()`. Do n
 
 ### The frame budget
 
-While the camera moves, the window draws a one-bounce preview and aims to keep each frame under 14 ms. When a full frame would take longer, it draws every 2nd, 3rd or 4th pixel instead. Once the camera stops, it refines at full resolution and stops working when the image has converged. See [Rendering](Rendering-Modes).
+While the camera moves, the window draws a one-bounce preview and aims to keep each frame under 14 ms. When a full frame would take longer, it draws every 2nd, 3rd or 4th pixel instead. Once the camera stops, it refines at full resolution and stops working when the image has converged. See [Rendering](Rendering-Modes.md).
 
 `Docs/SDF_IR.md` reports 93 to 97 frames per second while moving and 40 for the three-bounce refinement frames, at 1920 x 1080 over 64 objects on Metal with other work running.
 
@@ -89,7 +89,7 @@ Trade-offs:
 
 Use it for a still scene made of many overlapping, expensive shapes. Leave it off for scenes that are already fast, for close-up renders with sharp edges, and while animating.
 
-The grid edits (`offset`, `shell`, `smoothen`, `fillet` and the grid booleans) work on this grid and switch the cache on. Switching it off discards them. See [Grid Edits](Grid-Edits).
+The grid edits (`offset`, `shell`, `smoothen`, `fillet` and the grid booleans) work on this grid and switch the cache on. Switching it off discards them. See [Grid Edits](Grid-Edits.md).
 
 ### Finer where the surface is: `grid_detail`
 

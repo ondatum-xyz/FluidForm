@@ -44,6 +44,16 @@ def _rows(values) -> np.ndarray:
 
 
 class PointCloud(GeometryObject):
+    """A set of points drawn as spheres of one radius.
+
+    Args:
+        max_points: Capacity. ``add_points`` and ``load_from_numpy`` keep as
+            many points as fit and drop the rest.
+        center: Offset added to points as they are added.
+        theme_color: Colour of points added without one (same as ``color=``).
+        radius: Radius of each point's sphere.
+        **kwargs: Material and label keywords; see `GeometryObject`.
+    """
     # The scene box reads this class's bounds_min/bounds_max (see
     # GeometryObject.direct_sdf); the distance is the IR's PointSet.
     direct_sdf = True

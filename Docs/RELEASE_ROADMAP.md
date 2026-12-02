@@ -179,6 +179,9 @@ Done:
 - `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue templates and
   a pull request template.
 - Fork pull requests no longer run on the self-hosted Mac (`ci.yml`).
+- The documentation site: the manual and an API reference generated from
+  the docstrings (MkDocs, mkdocstrings), built with `--strict` on every
+  pull request that touches it (Phase 4, item 2).
 - History checked for credentials and personal paths: none found.
 - History rewritten on 28 November 2026: author and committer emails are
   `noreply@ondatum.xyz`, and the two old `Renders/cinematic_orbit.mp4` blobs
@@ -214,10 +217,11 @@ For the owner:
    collaborators, then start the runners again.
 4. **Private vulnerability reporting.** Settings → Code security: turn it
    on; `SECURITY.md` sends reporters there.
-5. **Where the wiki is published.** `wiki/` uses GitHub-wiki links
-   (`[Installation](Installation)`), which only resolve on a GitHub wiki.
-   Either enable the wiki and push `wiki/` to it, or convert the links and
-   publish with MkDocs on GitHub Pages.
+5. **Turn on GitHub Pages.** Decided 2 December 2026: the manual and the
+   API reference are an MkDocs site (`mkdocs.yml`, source in `wiki/`) that
+   `docs.yml` publishes from main. Settings → Pages → Source: GitHub
+   Actions. Pages on a private repository needs a paid plan, so this may
+   have to wait until the repository is public.
 6. **Description and topics** on the repository page.
 7. **Open issues.** #114, #221: keep as the public roadmap or close.
 

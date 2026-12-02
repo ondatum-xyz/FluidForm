@@ -1,6 +1,6 @@
 # Primitives
 
-The built-in shapes. All of them are imported from the top-level package and are `GeometryObject`s (see [Core Concepts](Core-Concepts)).
+The built-in shapes. All of them are imported from the top-level package and are `GeometryObject`s (see [Core Concepts](Core-Concepts.md)).
 
 ```python
 from fluidform import Box, Camera, Cylinder, Scene, Sphere, Torus
@@ -95,7 +95,7 @@ These shapes are sampled into a distance grid when they are constructed. `grid_r
 | `Polyhedron` | `points, center=(0, 0, 0), orientation=(0, 0, 0, 1), grid_res=32` | The convex hull of `points`. The points are relative to `center`. |
 | `RevolutionSolid` | `profile, center=None, grid_res=64, orientation=None` | A closed polygon revolved about the Y axis. `profile` is a list of `(r, z)` pairs with `r >= 0`: `r` is the distance from the axis and `z` the height along it. The last point joins the first. |
 
-See [Pipes and Sweeps](Pipes-and-Sweeps) for routing pipework with these.
+See [Pipes and Sweeps](Pipes-and-Sweeps.md) for routing pipework with these.
 
 ```python
 import numpy as np
@@ -219,14 +219,14 @@ These are also exported from `fluidform` and have their own pages or examples:
 
 | Classes | Where to read |
 |---|---|
-| `Gyroid`, `SchwarzP`, `SchwarzD`, `GridLattice`, `Lidinoid`, `Neovius`, `FischerKoch`, `SplitP`, `GyroidShell`, `CircularGyroid`, `SphericalGyroid`, `BlendedGyroid` | [Infills and Lattices](Infills-and-Lattices) |
-| `MeshObject` | [Mesh Import and Export](Mesh-Import-and-Export) |
-| `PipeNetworkBuilder` | [Pipes and Sweeps](Pipes-and-Sweeps) |
-| `PointCloud`, `PointCloudField` | [Fields and Point Clouds](Fields-and-Point-Clouds) |
-| `FluidSystem` | [Fluid Simulation](Fluid-Simulation) |
-| `CustomSDF` | [Custom SDFs](Custom-SDFs) |
-| `FractalManifold`, `PlanarFractal`, `EvolvingSection` and its section generators | [Examples](Examples) |
+| `Gyroid`, `SchwarzP`, `SchwarzD`, `GridLattice`, `Lidinoid`, `Neovius`, `FischerKoch`, `SplitP`, `GyroidShell`, `CircularGyroid`, `SphericalGyroid`, `BlendedGyroid` | [Infills and Lattices](Infills-and-Lattices.md) |
+| `MeshObject` | [Mesh Import and Export](Mesh-Import-and-Export.md) |
+| `PipeNetworkBuilder` | [Pipes and Sweeps](Pipes-and-Sweeps.md) |
+| `PointCloud`, `PointCloudField` | [Fields and Point Clouds](Fields-and-Point-Clouds.md) |
+| `FluidSystem` | [Fluid Simulation](Fluid-Simulation.md) |
+| `CustomSDF` | [Custom SDFs](Custom-SDFs.md) |
+| `FractalManifold`, `PlanarFractal`, `EvolvingSection` and its section generators | [Examples](Examples.md) |
 
 ## Next
 
-Combine and deform these shapes with the operators in [Boolean CSG and Transforms](Boolean-CSG-and-Transforms).
+Combine and deform these shapes with the operators in [Boolean CSG and Transforms](Boolean-CSG-and-Transforms.md).

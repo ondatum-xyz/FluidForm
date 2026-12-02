@@ -103,9 +103,9 @@ scene.start()
 
 The step is the real time since the last frame, limited to 1/30 s, times `fluid_speed`.
 
-With `show_controls=True` the controls panel has a Fluid tab: Paused, Step, Speed, a Spawn group (Count, Height, Size) and Reset. See [Controls Panel](Controls-Panel).
+With `show_controls=True` the controls panel has a Fluid tab: Paused, Step, Speed, a Spawn group (Count, Height, Size) and Reset. See [Controls Panel](Controls-Panel.md).
 
-The fluid is never baked into the scene's distance grid, so [Grid Edits](Grid-Edits) do not act on it.
+The fluid is never baked into the scene's distance grid, so [Grid Edits](Grid-Edits.md) do not act on it.
 
 ## Freezing the surface to a mesh
 
@@ -137,4 +137,4 @@ print(len(mesh.faces), "triangles")
 ## See also
 
 - `Examples/Features/example_fluid_gyroid.py`: particles falling through a gyroid filter. It shows how to wrap several parts in one obstacle.
-- [Mesh Import and Export](Mesh-Import-and-Export)
+- [Mesh Import and Export](Mesh-Import-and-Export.md)

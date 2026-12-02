@@ -6,6 +6,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
+  generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
+  `--strict` on pull requests and publishes to GitHub Pages from main (`pip install -r requirements-docs.txt`,
+  then `mkdocs serve`). The manual's links are now relative `.md` links (they were GitHub-wiki links),
+  `wiki/Home.md` is `wiki/index.md`, and the sidebar is the site's nav. The 22 public classes with no docstring
+  (`Scene`, `GeometryObject`, `Box`, `Gyroid`, `MeshObject`, `MarchingCubes` and others) have one, and nine
+  older docstrings were straightened so their parameter lists parse. The new `docs_site` suite checks that
+  the nav lists every page, that the reference covers `fluidform.__all__`, that every public name has a docstring,
+  and that the manual's links resolve.
+
 - **The nine advanced examples render as a set, on one contact sheet.** Every `Examples/Advanced` script now has
   `render(path, quick=False)` behind `--render PATH [--quick]`, staged alike: 1600 x 1000 at 256 samples (800 x 500
   at 24 with `--quick`), the path tracer in full mode, a dark backdrop with no floor, grid or build-volume box, the

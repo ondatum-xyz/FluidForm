@@ -138,7 +138,7 @@ The nine advanced examples above are one contact sheet, `Renders/advanced_exampl
 
 Start from the script closest to what you want. The usual shape of a script:
 
-1. Build objects from [Primitives](Primitives) and [Infills & Lattices](Infills-and-Lattices).
-2. Combine them. See [Boolean CSG & Transforms](Boolean-CSG-and-Transforms).
-3. Give them [Materials](Materials).
-4. Put them in a `Scene` with a `BuildVolume` and call `scene.start()`. See [Quickstart](Quickstart).
+1. Build objects from [Primitives](Primitives.md) and [Infills & Lattices](Infills-and-Lattices.md).
+2. Combine them. See [Boolean CSG & Transforms](Boolean-CSG-and-Transforms.md).
+3. Give them [Materials](Materials.md).
+4. Put them in a `Scene` with a `BuildVolume` and call `scene.start()`. See [Quickstart](Quickstart.md).

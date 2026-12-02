@@ -19,3 +19,4 @@ imgui.ini
 
 # Written by Examples/Features/example_voxelizer.py in older versions (it now writes under exports/)
 voxelizer_output.csv
+site/

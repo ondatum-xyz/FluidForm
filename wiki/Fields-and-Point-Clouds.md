@@ -57,7 +57,7 @@ How it renders:
 
 - The surface is the smooth union of one sphere per point, with a blend radius of half the point radius. Points closer together than about one diameter merge into a continuous shape.
 - The whole cloud is drawn in the object's material colour. Per-point colours are stored but the renderer does not use them.
-- A point cloud is never baked into the scene's distance grid (`bakeable` is `False`), so [Grid Edits](Grid-Edits) do not act on it.
+- A point cloud is never baked into the scene's distance grid (`bakeable` is `False`), so [Grid Edits](Grid-Edits.md) do not act on it.
 - `cloud.evaluate(points)` on NumPy sums over every point of the cloud for every query point. Keep clouds small when sampling on the CPU.
 
 `add_points`, `load_from_numpy` and `clear` each increase `cloud.version`. The viewer compares that number every frame and redraws the cloud when it changes.
@@ -147,7 +147,7 @@ for strength in (1.0, 0.3):
     print(f"strength {strength}: volume {mesh.volume:.0f} mm^3")
 ```
 
-The lattice is thicker where the field is higher. The rules, the scene attributes and the limits are listed under field-driven lattices in [Infills and Lattices](Infills-and-Lattices).
+The lattice is thicker where the field is higher. The rules, the scene attributes and the limits are listed under field-driven lattices in [Infills and Lattices](Infills-and-Lattices.md).
 
 To see the field itself in the viewport, set `scene.show_field_volumetric = 1`. `scene.field_viz_density` (default `0.2`) sets how dense the glow is.
 

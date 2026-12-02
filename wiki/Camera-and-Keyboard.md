@@ -33,7 +33,7 @@ The camera ignores the mouse while the pointer is over the controls panel.
 Notes:
 
 - Letter keys are not case sensitive.
-- `Z` and `Y` step through states that the script recorded with `scene.push_undo_state()`. Nothing is recorded automatically. See [Scene Files](Scene-Files).
+- `Z` and `Y` step through states that the script recorded with `scene.push_undo_state()`. Nothing is recorded automatically. See [Scene Files](Scene-Files.md).
 - `L` and `P` have no visible effect without a build volume.
 - Some examples add keys of their own. Their docstrings list them.
 
@@ -46,7 +46,7 @@ Notes:
 | Click a slider's number | Type a value. Enter accepts, Esc cancels. Every key goes to the panel until then, so `Esc` does not close the window. |
 | Up / Down with the pointer over the panel | Scroll the panel. |
 
-See [Controls Panel](Controls-Panel).
+See [Controls Panel](Controls-Panel.md).
 
 ## The Camera object
 
@@ -85,7 +85,7 @@ scene.start()
 
 The scene is Y-up. The build plate is the bottom face of the build volume.
 
-Moving the camera restarts the image. See [Rendering](Rendering-Modes) for what is drawn while it moves.
+Moving the camera restarts the image. See [Rendering](Rendering-Modes.md) for what is drawn while it moves.
 
 ## Adding your own keys
 

@@ -231,7 +231,7 @@ Build the wall and the channels as two objects from the same generator. Set `pri
 
 `SectionStrip(section, count=6, s_first=0.0, s_last=1.0, ...)` is a companion object for inspection: it lays `count` thin slices of a section side by side along X, like a filmstrip, so you can see how the section changes.
 
-Only the generators above are supported. For a cross-section of your own, write the whole solid as a [Custom SDF](Custom-SDFs).
+Only the generators above are supported. For a cross-section of your own, write the whole solid as a [Custom SDF](Custom-SDFs.md).
 
 ### Example
 
@@ -265,5 +265,5 @@ scene.start()
 - `Examples/Basic/example_pipes.py`
 - `Examples/Basic/example_fractal_manifold.py`
 - `Examples/Basic/example_evolving_section.py`
-- [Primitives](Primitives) for the other solid shapes.
-- [Printability](Printability) for checking wall thickness and overhangs of channel parts.
+- [Primitives](Primitives.md) for the other solid shapes.
+- [Printability](Printability.md) for checking wall thickness and overhangs of channel parts.

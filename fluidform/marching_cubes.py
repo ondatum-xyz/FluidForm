@@ -77,6 +77,13 @@ def _to_mesh(grid, origin, step):
 
 
 class MarchingCubes:
+    """Meshes a scene's surface by marching cubes. Its methods are called on the class.
+
+    Example:
+        ```python
+        MarchingCubes.export_sdf_to_stl(scene, "part.stl", resolution=256)
+        ```
+    """
     @staticmethod
     def mesh_scene(scene, resolution=128, printed_only=False):
         """The Scene's isosurface as a ``trimesh.Trimesh`` (outward normals),
@@ -103,12 +110,16 @@ class MarchingCubes:
         printed_only : bool — leave out objects with ``printed = False``
                              (see ``Scene.printed_only``), e.g. fluids.
 
+        Returns
+        -------
+        trimesh.Trimesh or None
+            The mesh written, or None if the scene has no surface in its bounds.
+
+        Notes
+        -----
         Grid edits (``Scene.shell``, ``offset``, ``bool_*``, filters) are
         exported: while any are pending the mesh comes from the baked grid,
         as rendered, rather than the objects (issue #99).
-
-        Returns the ``trimesh.Trimesh`` written, or None if the scene has no
-        surface in its bounds.
         """
         log.info(f"[MarchingCubes] Exporting '{filename}' at resolution={resolution} …")
         mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only)
@@ -138,6 +149,8 @@ class MarchingCubes:
                                 cubic voxels.
         printed_only  : bool  — leave out objects with ``printed = False``.
 
+        Notes
+        -----
         With grid edits pending, each group gets the part of the edited grid
         nearer its objects than any other group's (the edits aren't per
         object, so they're shared out by distance).

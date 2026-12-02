@@ -131,7 +131,7 @@ Other light sources:
 | `scene.set_skylight(color=None, intensity=None, enabled=None)` | Ambient light from all directions. On by default; the theme sets its colour and strength. Arguments left as `None` are not changed. |
 | `scene.set_sun_lighting(direction=(-0.5, 0.8, 0.5), color=(1.0, 0.92, 0.85), intensity=4.5)` | Outdoor preset. Light 0 becomes a directional sun, light 1 a sky fill and light 2 a ground bounce. |
 | `scene.set_light_env(scale)` | How much the backdrop colour lights the scene. `0` gives none. The theme sets the default. |
-| A material with `emissivity` above 0 | The object glows and lights its neighbours. See [Materials](Materials). |
+| A material with `emissivity` above 0 | The object glows and lights its neighbours. See [Materials](Materials.md). |
 
 ```python
 from fluidform import Scene, Sphere
@@ -259,6 +259,6 @@ A scene that changes every frame never accumulates, so it stays at preview quali
 
 ## See also
 
-- [Controls Panel](Controls-Panel) for the same settings in the window.
-- [Camera & Keyboard](Camera-and-Keyboard) for navigation.
-- [Performance](Performance) for what makes a frame slow.
+- [Controls Panel](Controls-Panel.md) for the same settings in the window.
+- [Camera & Keyboard](Camera-and-Keyboard.md) for navigation.
+- [Performance](Performance.md) for what makes a frame slow.

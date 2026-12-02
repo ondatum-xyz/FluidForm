@@ -1,14 +1,16 @@
 name: CI
 
 on:
+  # The docs site (mkdocs.yml, docs.yml) has its own workflow; a change to it
+  # alone starts no package, smoke or test job here.
   push:
     branches: ["main"]
-    paths-ignore: ["**.md", "Docs/**", "wiki/**", "Renders/**", "LICENSE"]
+    paths-ignore: ["**.md", "Docs/**", "wiki/**", "Renders/**", "LICENSE", "mkdocs.yml", "requirements-docs.txt", ".github/workflows/docs.yml"]
   pull_request:
     # ready_for_review: draft PRs skip the test suites (see the tests job), so
     # they start when the PR leaves draft.
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: ["**.md", "Docs/**", "wiki/**", "Renders/**", "LICENSE"]
+    paths-ignore: ["**.md", "Docs/**", "wiki/**", "Renders/**", "LICENSE", "mkdocs.yml", "requirements-docs.txt", ".github/workflows/docs.yml"]
 
 permissions:
   contents: read

@@ -1,6 +1,6 @@
 # Core Concepts
 
-This page explains the ideas the rest of the wiki relies on: signed distance fields, and the five classes you use in almost every script (`GeometryObject`, `Material`, `Scene`, `BuildVolume`, `Camera`).
+This page explains the ideas the rest of the manual relies on: signed distance fields, and the five classes you use in almost every script (`GeometryObject`, `Material`, `Scene`, `BuildVolume`, `Camera`).
 
 ## Signed distance fields
 
@@ -10,7 +10,7 @@ This representation makes some operations simple that are hard on meshes. The un
 
 ## `GeometryObject`
 
-Every shape is a `GeometryObject`: the primitives ([Primitives](Primitives)), the lattices ([Infills and Lattices](Infills-and-Lattices)), imported meshes, and shapes you write yourself ([Custom SDFs](Custom-SDFs)).
+Every shape is a `GeometryObject`: the primitives ([Primitives](Primitives.md)), the lattices ([Infills and Lattices](Infills-and-Lattices.md)), imported meshes, and shapes you write yourself ([Custom SDFs](Custom-SDFs.md)).
 
 Every constructor passes extra keyword arguments to `GeometryObject.__init__`:
 
@@ -21,7 +21,7 @@ Every constructor passes extra keyword arguments to `GeometryObject.__init__`:
 | `metallic` | `0.0` | 0 for a non-metal, 1 for a metal |
 | `roughness` | `0.5` | Surface roughness, 0 (mirror) to 1 (matt) |
 | `ior` | `1.45` | Index of refraction, used for glass |
-| `diffusivity` | `1.0` | Stored on the material; see [Materials](Materials) |
+| `diffusivity` | `1.0` | Stored on the material; see [Materials](Materials.md) |
 | `emissivity` | `0.0` | Strength of emitted light |
 | `radiance` | `(0, 0, 0)` | Colour of emitted light |
 | `name` | `None` | A label shown when the object is picked in the window. Defaults to the class name. |
@@ -37,7 +37,7 @@ The material arguments build the object's `material`. The object also has:
 | `enabled`, `enable()`, `disable()` | Hide or show the object without removing it from the scene |
 | `evaluate(points)`, `sample(p)` | Query the signed distance; see [Querying distances](#querying-distances) |
 | `to_ir()` | The shape as a tree of IR nodes; see [How an object reaches the renderer](#how-an-object-reaches-the-renderer) |
-| `union`, `subtraction`, `intersection`, `apply_twist`, `tile`, `thicken`, ... | Operators; see [Boolean CSG and Transforms](Boolean-CSG-and-Transforms) |
+| `union`, `subtraction`, `intersection`, `apply_twist`, `tile`, `thicken`, ... | Operators; see [Boolean CSG and Transforms](Boolean-CSG-and-Transforms.md) |
 
 ```python
 import math
@@ -95,7 +95,7 @@ c.material = Material(color=(0.9, 0.9, 0.9), alpha=1.0, roughness=0.8, ior=1.45)
 c.material.roughness = 0.4                                                           # fields can be edited
 ```
 
-[Materials](Materials) lists every field and every preset.
+[Materials](Materials.md) lists every field and every preset.
 
 ## `Scene`
 
@@ -118,13 +118,13 @@ Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None,
 | `lights` | `None` | Up to three lights that replace the theme's. Each is a dictionary with `pos`, `color`, and optionally `intensity` (default 1.0) and `type` (`"point"`, the default, or `"directional"`). |
 | `background_color` | `None` | An RGB colour that overrides the theme's background |
 | `use_gradient` | `True` | Draw the background as a gradient between the theme's background and sky colours |
-| `show_controls` | `False` | Open the [Controls Panel](Controls-Panel) |
+| `show_controls` | `False` | Open the [Controls Panel](Controls-Panel.md) |
 | `objects` | `None` | The list of objects to draw |
-| `field` | `None` | A point-cloud field; see [Fields and Point Clouds](Fields-and-Point-Clouds) |
+| `field` | `None` | A point-cloud field; see [Fields and Point Clouds](Fields-and-Point-Clouds.md) |
 | `headless` | `False` | Create no window. Use this for scripts that only render images or export. |
 | `material_selection` | `False` | Allow `Ctrl`+click picking of objects and editing of their materials in the panel |
-| `enable_slicing` | `True` | Enable the slice planes; see [Rendering Modes](Rendering-Modes) |
-| `sdf_cache` | `False` | Render from a baked voxel grid of the scene; see [Performance](Performance) |
+| `enable_slicing` | `True` | Enable the slice planes; see [Rendering Modes](Rendering-Modes.md) |
+| `sdf_cache` | `False` | Render from a baked voxel grid of the scene; see [Performance](Performance.md) |
 
 The constructor also accepts `rt_enabled`, `cell_lists`, `verbose` and `backend`. They are kept so that older scripts still run and have no effect in this version (`backend` accepts only `"wgsl"`).
 
@@ -140,7 +140,7 @@ The methods used most often:
 | `sync_objects_to_gpu()` | Tell the scene that objects' attributes changed |
 | `closest_point(point)`, `surface_normal(point)`, `ray_cast(origin, direction)` | Query the whole scene; see below |
 
-[Quickstart](Quickstart) shows `start()`, the manual loop and `render_image` in use.
+[Quickstart](Quickstart.md) shows `start()`, the manual loop and `render_image` in use.
 
 A complete scene with its own camera and lights:
 
@@ -164,7 +164,7 @@ scene.start()
 
 ## `BuildVolume`
 
-A `BuildVolume` describes the working volume of a printer. The scene draws it as a frame and a floor, uses it to place the default camera, and marks geometry that lies outside it. The printability checks ([Printability](Printability)) read its build direction, overhang angle and layer height.
+A `BuildVolume` describes the working volume of a printer. The scene draws it as a frame and a floor, uses it to place the default camera, and marks geometry that lies outside it. The printability checks ([Printability](Printability.md)) read its build direction, overhang angle and layer height.
 
 | Argument | Default | Meaning |
 |---|---|---|
@@ -199,7 +199,7 @@ print(sorted(Camera.VIEWS))
 print(cam.pos, cam.target)
 ```
 
-[Camera and Keyboard](Camera-and-Keyboard) lists the mouse and key bindings.
+[Camera and Keyboard](Camera-and-Keyboard.md) lists the mouse and key bindings.
 
 ## How an object reaches the renderer
 
@@ -212,8 +212,8 @@ You do not need this section to use the library, but it explains some of its beh
 
 Two practical consequences follow:
 
-- **Every object in a scene must have an IR form.** All library classes do. A class of your own must be a `CustomSDF` or be composed from library objects; see [Custom SDFs](Custom-SDFs). Anything else raises `DirectSDFError` when it enters a scene.
-- **A lattice is infinite.** Intersect it with a bounded shape to make a part, as the [Quickstart](Quickstart) does.
+- **Every object in a scene must have an IR form.** All library classes do. A class of your own must be a `CustomSDF` or be composed from library objects; see [Custom SDFs](Custom-SDFs.md). Anything else raises `DirectSDFError` when it enters a scene.
+- **A lattice is infinite.** Intersect it with a bounded shape to make a part, as the [Quickstart](Quickstart.md) does.
 
 ```python
 from fluidform import Box, Sphere

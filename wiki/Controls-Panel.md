@@ -62,14 +62,14 @@ The camera does not move while the pointer is over the panel.
 
 | Section | Control | Notes |
 |---|---|---|
-| Render Quality | Look | Full or Low. Sets `scene.render_mode`; see [Rendering](Rendering-Modes#low-resolution-mode). |
+| Render Quality | Look | Full or Low. Sets `scene.render_mode`; see [Rendering](Rendering-Modes.md#low-resolution-mode). |
 | | Samples | Read-out of the samples per pixel so far. |
 | | Bounces | 1 to 8. Sets `scene.rt_max_bounces`. Hidden while the look is Low. |
 | OOB & Visibility | Mode: Clip / Red / On | How geometry outside the build volume is drawn. Clip hides it, Red tints it, On draws it normally. Same as the `B` key. |
 | | Show BBox | Build volume outline. No effect without a build volume. |
 | | Show Floor | Build plate. No effect without a build volume. |
 | | Show References | Reference geometry (gizmos, datum planes, construction lines). |
-| SDF Cache (collapsed) | Enabled | Sets `scene.sdf_cache`. See [Performance](Performance). |
+| SDF Cache (collapsed) | Enabled | Sets `scene.sdf_cache`. See [Performance](Performance.md). |
 | Camera | Front, Back, Left, Right, Top, Bottom, Iso | Preset views. |
 | | Auto-Orbit | Same as the `O` key. |
 | | Reset Camera | Same as the `R` key. |
@@ -77,7 +77,7 @@ The camera does not move while the pointer is over the panel.
 
 ### Build
 
-The printability tools need a build volume. See [Printability](Printability) for what the numbers mean.
+The printability tools need a build volume. See [Printability](Printability.md) for what the numbers mean.
 
 | Section | Control | Notes |
 |---|---|---|
@@ -108,7 +108,7 @@ Files go to an `exports/` folder in the working directory. They are named from t
 | Exposure | 0.1 to 4.0 | `scene.exposure`. |
 | HDRI | Enabled, Exposure (0 to 4) | Shown only after `scene.load_hdri()`. |
 
-See [Rendering](Rendering-Modes) for the Python calls behind these.
+See [Rendering](Rendering-Modes.md) for the Python calls behind these.
 
 ### Slicing
 
@@ -152,7 +152,7 @@ Controls for the window overlay loaded with `scene.import_reference_image(path)`
 | Geometry Influence | Enabled | on / off |
 | | Strength | 0 to 2 |
 
-See [Fields & Point Clouds](Fields-and-Point-Clouds).
+See [Fields & Point Clouds](Fields-and-Point-Clouds.md).
 
 ### Material
 
@@ -168,7 +168,7 @@ Edits the material of the picked object. Pick with Ctrl+click in the view or by 
 | Emissivity | 0 to 1 |
 | Radiance | RGB |
 
-The tab has no clear coat controls; a material's `coat` and `coat_roughness` are kept when you edit its other fields here. See [Materials](Materials).
+The tab has no clear coat controls; a material's `coat` and `coat_roughness` are kept when you edit its other fields here. See [Materials](Materials.md).
 
 ### Fluid
 
@@ -183,7 +183,7 @@ The tab has no clear coat controls; a material's `coat` and `coat_roughness` are
 | | Spawn Particles | |
 | | Reset Particles | |
 
-See [Fluid Simulation](Fluid-Simulation).
+See [Fluid Simulation](Fluid-Simulation.md).
 
 ## The selection card
 
@@ -222,4 +222,4 @@ Build tab, Export section, Save Scene. It writes `exports/<name>.json` with `sav
 - When some objects cannot be saved, a note under the button says how many of them the file will hold.
 - The panel has no Load button. Load a file from Python with `load_scene`.
 
-[Scene Files](Scene-Files) lists what a file holds and what it leaves out.
+[Scene Files](Scene-Files.md) lists what a file holds and what it leaves out.
