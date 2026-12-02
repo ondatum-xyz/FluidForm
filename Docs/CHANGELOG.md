@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+## 0.4.2 (30 November 2026)
+
+A patch release after 0.4.1. Scene files now keep every operator and record their format (format 2; format 1 files
+still load), `Scene.grid_detail` sharpens the SDF cache where the surface is, and a batch of load, import and UI
+fixes from the release review. One default changes: scenes open in the new low-resolution render mode
+(`render_mode="low"`); pass `render_mode="full"` for the path-traced look. The AM showcase is now a printed SCARA
+arm link, the advanced examples were reviewed (the micromixer gains printed threads, a snaking outlet
+channel and wider fork blends), and the repository has the files outside contributors need.
+
 - **Advanced examples: fixes from a critical review.**
   - **Headless renders keep their glass again.** Since the low-resolution mode became the default, every example's
     `--render` drew transparent parts opaque: the micromixer came out as a blank white slab. The `--render` paths of
@@ -60,9 +69,8 @@ Most recent work at the top. Dates are approximate (derived from git log).
   1.07x the twist and 1.31x the in-plane stiffness. The actuators and the cable bundle are unprinted references
   on the finished part. `Tests/test_example_am_showcase.py` is S1-S10 (parity, bores and stock, drilled holes,
   overhang, layer support, walls, powder, the comparison, Lipschitz, mounting, cutaway and bounds).
-- **Examples.** The multilamination micromixer (`example_organic_mixer.py`): the outlet port moves from the chip's side to its bottom
-  face, on the inlets' axis, so the chip sits inline (the outlet bore and the upward-facing pilot are crowned with
-  45 deg cones, and the chip is 3 mm thinner); the forks blend over 2.5x the parent branch's radius, up from 1x.
+- **Examples.** The multilamination micromixer (now `example_micromixer.py`): the outlet port moves from the chip's
+  side to its bottom face, on the inlets' axis, so the chip sits inline (its threads, snake and fork blends are above).
   `example_fractal_mixer.py` and its suite are removed: the organic mixer covers the same ground. The scan-to-mould
   example (`example_mesh_lattice_mould.py`) pours the bunny upside down: the open 55 x 82 mm riser on its back is now
   a blind, dome-topped 45 mm riser in an insulating sleeve, with a printed pencil core, standing on the base face
@@ -655,7 +663,7 @@ WGSL is the only renderer. Breaking for code that reached into Taichi's renderer
 
 ## 0.2.0 (12 November 2026)
 
-`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.2.0"`.
+`pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.2.0"`.
 
 The window renders with WGSL on wgpu: a progressive path tracer that compiles in about a second, with
 the controls panel, picking, the build volume and slices, HDRI, fluids and point clouds. Fluids
@@ -1303,7 +1311,7 @@ material conditions without a version bump).
 
 ## 0.1.1 (10 October 2026)
 
-`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.1"`.
+`pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.1.1"`.
 
 - **`fluidform.api` re-exports `MaterialsLibrary` and `Material`.** The
   material presets (aluminum, the glasses, ...) and the material struct were
@@ -1577,7 +1585,7 @@ propulsion analysis it carried is gone.
 ## 0.1.0 (2 October 2026, first tagged version)
 
 The first version other projects can install from a tag:
-`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.0"`.
+`pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.1.0"`.
 
 - **Packaging:** the version is set once, in `fluidform/__init__.py`
   (`fluidform.__version__`). `setup.cfg` now lists every runtime dependency

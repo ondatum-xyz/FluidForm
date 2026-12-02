@@ -12,7 +12,7 @@ python Examples/<Basic|Advanced|Features>/<example_name>.py
 | `Advanced/` | Engineering-scale scenes: several coordinated parts, derived geometry, presentation-quality rendering. |
 | `Features/` | Short demos of one subsystem (point clouds, voxeliser, volume meshing, …). |
 | `Benchmark/` | Performance-regression scenes; not written as user examples. |
-| `Models/` | Sample mesh assets (`Stanford_Bunny_sample.stl`). |
+| `Models/` | Sample mesh assets (`Stanford_Bunny_sample.stl`: the Stanford Bunny, courtesy of the [Stanford 3D Scanning Repository](https://graphics.stanford.edu/data/3Dscanrep/)). |
 
 **Startup times.** There is no kernel cache to warm: the render shaders
 compile in a second or two on every start, so first and later runs take
