@@ -16,6 +16,89 @@ Most recent work at the top. Dates are approximate (derived from git log).
   the nav lists every page, that the reference covers `fluidform.__all__`, that every public name has a docstring,
   and that the manual's links resolve.
 
+- **The nine advanced examples render as a set, on one contact sheet.** Every `Examples/Advanced` script now has
+  `render(path, quick=False)` behind `--render PATH [--quick]`, staged alike: 1600 x 1000 at 256 samples (800 x 500
+  at 24 with `--quick`), the path tracer in full mode, a dark backdrop with no floor, grid or build-volume box, the
+  part's own material colours and one cutaway. The coral injector is restaged: the head cut lengthwise through its
+  middle row of tips, turned to lie along the frame's diagonal, flange to face. The micromixer lies flat, landscape,
+  inlets on the left; the conformal-cooling insert's steel is a shade darker so its cut face and lattice separate.
+  `Renders/generate_advanced_gallery.py` renders all nine, one process each, and tiles
+  `Renders/advanced_examples.jpg`, now in the README and the wiki's Examples page. A new `advanced_renders` suite
+  checks the sheet lists every advanced example and each `render()` stages its scene the same way (nothing traced).
+
+- **The scan-to-mould example is now one story: scan to casting.** `example_mesh_lattice_mould.py` is renamed
+  `Examples/Advanced/example_scan_to_casting.py`, with its suite `example_scan_to_casting`, and drops the SLS lattice
+  bunny: it was under 2x per gram against the wrong baseline, and the midsole shows grading better. The bunny stays
+  as the part, a scan with no drawings. Its base is faced 1 mm in to a flat datum face (A), and the casting carries
+  2 mm of machining stock over exactly that face's outline (the scan read at the point projected onto the face's
+  plane, so the field stays as Lipschitz as the scan's); the riser stands on the stock and comes off with it. The
+  riser is sized for 1.2x the feed metal it needs, not 1.0x: still 45 mm, now 78 cm^3 against 59 needed, where it
+  held 60. `--render [--quick]` path-traces the mould opened: the drag on the plate, the cope turned over beside it
+  (`orientation`), both cut through the gating, and the as-poured casting lifted out, in sand and aluminium on a dark
+  backdrop. The suite drops the lattice sections and adds the datum face (S3) and the render setup (S6).
+
+- **The SCARA link is compared with one milled from plate, and says plainly what printing buys.**
+  `Examples/Advanced/example_am_showcase.py`'s baseline is now the link a machinist would make: 6061-T6 plate,
+  pocketed hubs, and the lightest I-section (3 mm walls) as stiff as the printed link in sag, twist and in-plane
+  bending, its twist by Vlasov with the hubs holding its ends against warping. Mass is a tie (475 g against 472 g)
+  and so is the inertia about the shoulder; the milled link, sized by twist, is stiffer in sag (first mode
+  148 Hz against 107). No fair milled baseline reaches 2x, because the hubs (237 g pocketed) are fixed by the
+  interfaces, so the docstring says so and makes the case on the closed section: the I-section keeps 3 % of its
+  twist stiffness if its hub joints let it warp (37x less than the printed link), it runs at eight times the
+  peak stress, and the cables can't run inside it. The report adds the inertia, the first mode and the
+  free-warping twist. `--render` path-traces the link in dark bronze anodising, cut away, with the actuators as
+  glass. S8 of the `example_am_showcase` suite checks the new headline, S11 the render setup.
+
+- **The gearbox beats a cast housing that has fins too.** The cast-iron baseline in
+  `Examples/Advanced/example_mechanical_assembly.py` is now cast with fins, as a real one would be: plates that
+  wrap its sides, roof and end walls, 6.6 mm at the edge with 1 deg of draft per face, 25 mm tall on a 24 mm
+  pitch, a fin under each bore that doubles as the end wall's rib, written once in WGSL and once in NumPy like the
+  rest. Its heat model and seat stiffness count them (iron's k, the same channel and fin-efficiency model). The
+  duty is reframed as mass-critical (a carried electric drive, a robot joint, an eVTOL actuator's first stage).
+  The headline is now 3.4x lighter at the same 5.4 kW rated power, both housings limited by their input bearing;
+  the printed housing's thermal rating is 1.8x the finned casting's (it was 2.5x against the bare one).
+  `--render` is one path-traced three-quarter view, lid on, the quarter cut, the gears in colour. S10 of the
+  `example_mechanical_assembly` suite checks the new headline, and S13 the render setup.
+
+- **The hydraulic manifold states its fatigue rating, and renders.** `Examples/Advanced/example_manifold.py`
+  now checks infinite life with the pressure cycled 0 -> 210 bar each shift (Goodman): the printed Y, Lame hoop
+  stress times Kt 2.5 against AlSi10Mg's as-built endurance limit, reaches a factor of 0.75, so the part is rated
+  for infinite life to about 150 bar of cycling and 210 bar static; the drilled block's cross-holes take about
+  490 bar. The report prints both, and the docstring says what would lift the printed rating (machined bores or a
+  thicker trunk wall). The routing section of the docstring now describes the L-BFGS-B router it actually runs.
+  `--render` path-traces the body in smoky glass with the oil inside it opaque. New S10 and S11 in the
+  `manifold` suite.
+
+- **The conformal-cooling insert says what its lattice buys.** `compare()` also solves the insert with its core
+  printed solid: the lattice costs no cooling (hottest surface 46.6 C and a 15.4 s cycle either way, since the
+  heat goes from the skin straight into the spiral) and melts half the cavity's steel, 21 of 41 cm^3 less, about
+  1.8 h of a single-laser machine and 0.17 kg. The docstring's new "Why the lattice" section says so, with the
+  residual-stress argument left qualitative; `--render` sets the full look. Two new checks in S8 of the
+  `conformal_cooling` suite.
+
+- **The heat exchanger goes back to its October design, and prints clean.** `Examples/Advanced/example_heat_exchanger.py`
+  returns to the design before the 21 Nov rewrite (axial hot ports, tangential cold ports into pointed header
+  collars, the cradle and plate), keeping the shell-and-tube report. The core is one gyroid at a single 7 mm cell:
+  the cell-doubling round the cold headers is gone, and so is the ownership bias, which swept the field through
+  the gyroid's extrema and left blobs of wall floating in the stream. Each port's zone is now capped: its own
+  fluid fills it and a 0.8 mm wall shell closes the other fluid's channels where they meet it. The full-hot zone
+  is a steep-norm ball with 50 deg cones, each cold header's zone dips into the core as a 60 deg V roof, and the
+  hot channels lean wider towards the hot ports without pinching off. A new builder pass, `_relieve_islands`,
+  finds any patch of wall that would start in mid-air and fills a print-angle ball round it with the fluid round
+  it (only where one fluid fills the ball, so the circuits can't join); the seal plugs reach 0.6 mm past their
+  pockets. The `heat_exchanger` suite passes all 50 checks: wall at least 0.40 mm, overhangs within 3.36 mm of
+  support, no islands, no void over 8 voxels, and 2.39x the shell-and-tube's UA at the duty (1.20x pessimistic).
+  The plug slots carry the erasers (sign +-2), so the WGSL and NumPy still come from one formula.
+
+- **The midsole is compared with the soles it replaces.** `Examples/Advanced/example_midsole.py --compare` sets
+  the graded TPU lattice beside three soles of the same outline and stack under the same pressure map: a uniform
+  lattice of the same mass compresses 3.6x as much where the foot presses hardest and bottoms out over 8 % of the
+  plan; a uniform lattice stiff enough there is 1.5x the mass (289 g against 197 g); and an EVA sole tuned for
+  the same peak compression is lighter (114 g) but sinks 3.9x unevenly, where the graded sole sinks 30 %
+  everywhere the foot loads it. `--pressure grid.csv` grades the sole from a measured pressure-plate grid,
+  fitted with the shader's Gaussians, and `--render` draws the medial half cut heel to toe on a dark backdrop.
+  Checks S10-S12 of the `midsole` suite.
+
 ## 0.4.2 (30 November 2026)
 
 A patch release after 0.4.1. Scene files now keep every operator and record their format (format 2; format 1 files

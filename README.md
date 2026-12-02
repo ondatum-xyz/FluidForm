@@ -92,6 +92,19 @@ For everything else (the full primitive and lattice catalogue, materials, mesh i
 
 See the [documentation](https://ondatum-xyz.github.io/FluidForm/) for a full tour and the [API reference](https://ondatum-xyz.github.io/FluidForm/api/), or jump straight to [Examples](Examples/README.md) for 35+ runnable scenes.
 
+## Advanced examples
+
+<p align="center">
+  <img width="100%" alt="Nine path-traced parts, each cut away: a gyroid heat exchanger, a graded lattice midsole, a coral fuel-gas injector, a routed hydraulic manifold, a micromixer chip, a conformal-cooled core insert, a printed gearbox housing, a sand mould opened round its casting, and a SCARA arm link" src="Renders/advanced_examples.jpg" />
+</p>
+
+Nine parts in [Examples/Advanced](Examples/Advanced), each designed against the conventional way to make it, with a
+report whose headline the tests check: a heat exchanger with more heat transfer for its ports and footprint, a midsole graded
+from a pressure map, a fuel injector that mixes in less length, a manifold whose channels are routed by a solver, a
+micromixer chip, a mould insert cooled by a conformal spiral, a gearbox housing lighter than a cast one, a sand mould
+for a part known only from a scan, and an arm link printed as a closed bone. Each runs headless with `--render PATH`;
+[Renders/generate_advanced_gallery.py](Renders/generate_advanced_gallery.py) renders all nine and tiles this sheet.
+
 ---
 
 ## Controls
