@@ -1,45 +1,39 @@
 #!/usr/bin/env python3
 """
-test_example_mesh_lattice_mould.py — scan to SLS lattice part and printed sand mould
-===================================================================================
-Examples/Advanced/example_mesh_lattice_mould.py, on NumPy or WGSL (no Taichi):
+test_example_scan_to_casting.py — scan to an A356 casting through a printed sand mould
+=====================================================================================
+Examples/Advanced/example_scan_to_casting.py, on NumPy or WGSL (no Taichi):
 
 S1  Every part is a CustomSDF reading the bunny as an input,
     its NumPy and WGSL forms agree, and it is positive outside its bounds
 S2  Every part's field is LIPSCHITZ-Lipschitz (measured), so the tracer can't
     tunnel; this also catches a non-monotonic import field
-S3  Powder escape (lattice): no sealed void pocket anywhere in the part, on
-    two voxel grids; the void is one labyrinth and the two escape holes are
-    its only way out (plug them and it is exactly one sealed pocket)
-S4  Printable (lattice): one solid, no islands; the thinnest strut at least
-    MIN_FEATURE (skeleton of the densest and sparsest strut levels); the skin
-    at least SKIN thick; the insert holes in solid bosses with at least 2 mm
-    of wall
-S5  Against the same bunny sintered solid: at least 2x lighter, and at least
-    as stiff per gram in bending (both ways) and compression
-S6  The casting: the cavity holds the scan grown by the shrinkage, upside
-    down, with the machining stock on the base; the metal is one body from basin to
-    cavity, riser and vents; each ingate runs from the runner into the
-    cavity; the filter seat fits the standard filter with its clearance and a
-    ledge under it
-S7  Printable (mould): drag and cope are each one solid; every cavity and
+S3  The casting: the cavity holds the scan grown by the shrinkage, upside
+    down; the datum face is the scan's full section DATUM_CUT above its base,
+    with STOCK of machining stock under it over exactly that outline; the
+    metal is one body from basin to cavity, riser and vents; each ingate runs
+    from the runner into the cavity; the filter seat fits the standard filter
+    with its clearance and a ledge under it
+S4  Printable (mould): drag and cope are each one solid; every cavity and
     channel in each opens to the outside, so loose sand drains; at least
     SAND_WALL of sand from any cavity or channel to the sides and bottom; the
     locating cones clear their sockets
-S8  Against the conventional top-poured mould: metal enters the cavity under
+S5  Against the conventional top-poured mould: metal enters the cavity under
     Campbell's 0.5 m/s (from the choke and ingate areas measured off the
     field), the baseline's falling stream is over it, and at least 2x faster;
     the sleeved riser out-lasts the casting (modulus at least 1.2x, from its
-    measured diameter) and holds the feed metal it needs; it stands wholly on
-    the base face over the hot spot (the mould is poured upside down), its
-    sleeve clears the casting and it stays inside the cope
+    measured diameter) and holds FEED_MARGIN x the feed metal it needs; it
+    stands wholly on the stock face over the hot spot (the mould is poured
+    upside down), its sleeve clears the casting and it stays inside the cope
+S6  --render: the full look on a dark backdrop, no bed, box or floor; the cope
+    turned over beside the drag, both cut through the gating, the casting
+    lifted clear of the drag's cones, sand and metal in their own colours
 
 Run:
-    python Tests/run_tests.py example_mesh_lattice_mould
-    python Tests/test_example_mesh_lattice_mould.py
+    python Tests/run_tests.py example_scan_to_casting
+    python Tests/test_example_scan_to_casting.py
 """
 
-import copy
 import math
 import os
 import sys
@@ -52,7 +46,7 @@ os.chdir(ROOT)   # the example reads its STL by a repo-relative path
 import numpy as np
 from scipy import ndimage
 
-import example_mesh_lattice_mould as E
+import example_scan_to_casting as E
 from fluidform.custom_sdf import CustomSDF
 
 PASS = "\033[32mPASS\033[0m"
@@ -80,7 +74,7 @@ BACKEND = _backend()
 G = E.build_design()
 OBJS, _ = E.build_objects(cutaway=False, design=G)
 PART = {o.part: o for o in OBJS}
-NAMES = {E.LATTICE: "lattice", E.CASTING: "casting", E.DRAG: "drag", E.COPE: "cope"}
+NAMES = {E.CASTING: "casting", E.DRAG: "drag", E.COPE: "cope"}
 RNG = np.random.default_rng(3)
 
 
@@ -90,47 +84,23 @@ def _grid(lo, hi, h, offset=0.0):
     return ax, P, tuple(len(a) for a in ax)
 
 
-# What the process can resolve. A sintering laser spot is about 0.4-0.5 mm, so a sealed void
-# thinner than MIN_GAP everywhere (its field never above MIN_GAP / 2) is fused shut rather than
-# a pocket of loose powder, and a loose piece thinner than MIN_FEATURE everywhere never prints.
-# The voxel scans only count what is at least that thick: near-tangent contacts otherwise show
-# up as one-voxel "pockets" and "islands" a few microns thick that come and go with the grid.
-MIN_GAP = 0.5
-
-
 def _field(part, P):
     return part.local(P, backend=BACKEND)
 
 
 def _sealed(f, h):
-    """Void components (field > 0) that don't reach the edge of the grid and are at least
-    MIN_GAP thick somewhere: their volumes (mm^3), and how many thinner ones were left out."""
+    """Void components (field > 0) that don't reach the edge of the grid: their volumes
+    (mm^3) where they are at least half a voxel thick somewhere, and how many thinner
+    ones there were."""
     lab, n = ndimage.label(f > 0)
     edge = set(np.unique(np.concatenate([lab[0].ravel(), lab[-1].ravel(), lab[:, 0].ravel(), lab[:, -1].ravel(),
                                          lab[:, :, 0].ravel(), lab[:, :, -1].ravel()]))) - {0}
     ids = [i for i in range(1, n + 1) if i not in edge]
     if not ids:
         return [], 0
-    thick = np.asarray(ndimage.maximum(f, lab, ids)) >= 0.5 * MIN_GAP
+    thick = np.asarray(ndimage.maximum(f, lab, ids)) >= 0.5 * h
     vols = np.asarray(ndimage.sum(np.ones_like(lab), lab, ids)) * h ** 3
     return list(vols[thick]), int((~thick).sum())
-
-
-def _pieces(f, h):
-    """Solid components (field < 0) besides the largest that are at least MIN_FEATURE thick
-    somewhere: their volumes (mm^3), and how many thinner ones were left out."""
-    lab, n = ndimage.label(f < 0)
-    if n <= 1:
-        return [], 0
-    ids = np.arange(1, n + 1)
-    vols = np.asarray(ndimage.sum(np.ones_like(lab), lab, ids)) * h ** 3
-    keep = ids != ids[np.argmax(vols)]
-    thick = np.asarray(ndimage.maximum(-f, lab, ids)) >= 0.5 * E.MIN_FEATURE
-    return list(vols[keep & thick]), int((keep & ~thick).sum())
-
-
-def _thin_note(n_thin, what):
-    return f"; {n_thin} sub-resolution {what} ignored" if n_thin else ""
 
 
 def test_parity():
@@ -157,93 +127,11 @@ def test_lipschitz():
     for key, o in PART.items():
         lo, hi = map(np.asarray, o.sdf_bounds())
         P = lo + RNG.random((300_000, 3)) * (hi - lo)
-        if key == E.LATTICE:      # crowd the samples into the part, where the input matters
-            P = np.concatenate([P, G.lo + RNG.random((300_000, 3)) * (G.hi - G.lo)])
         D = RNG.normal(size=P.shape)
         D /= np.linalg.norm(D, axis=1)[:, None]
         h = 0.05
         r = np.abs(o.local(P + h * D, "numpy") - o.local(P, "numpy")) / h
         _assert(r.max() <= o.LIPSCHITZ + 1e-3, f"{NAMES[key]}: |grad| <= {o.LIPSCHITZ}", f"max {r.max():.3f}")
-
-
-def test_powder():
-    print("\nS3  Powder escape (lattice)")
-    lat = PART[E.LATTICE]
-    for h, off in ((0.5, 0.0), (0.45, 0.21)):
-        ax, P, shape = _grid(G.lo - 2.0, G.hi + 2.0, h, off)
-        vols, thin = _sealed(_field(lat, P).reshape(shape), h)
-        _assert(not vols, f"no sealed pockets ({h} mm grid)",
-                ((f"{len(vols)} sealed, {sum(vols):.1f} mm^3" if vols else "") + _thin_note(thin, "slivers")).lstrip("; "))
-    g2 = copy.copy(G)
-    g2.holes = []
-    plugged = E.BunnyPart(E.LATTICE, g2, (0.0, 0.0, 0.0), cutaway=False)
-    ax, P, shape = _grid(G.lo - 2.0, G.hi + 2.0, 0.5)
-    vols, thin = _sealed(plugged.local(P, BACKEND).reshape(shape), 0.5)
-    _assert(len(vols) == 1, "the void is one labyrinth, reached only through the escape holes",
-            f"{len(vols)} sealed with the holes plugged, {sum(vols) / 1e3:.0f} cm^3")
-
-
-def test_lattice_printable():
-    print("\nS4  Printable (lattice)")
-    lat = PART[E.LATTICE]
-    h = 0.5
-    ax, P, shape = _grid(G.lo - 2.0, G.hi + 2.0, h)
-    vols, thin = _pieces(_field(lat, P).reshape(shape), h)
-    _assert(not vols, "one solid, no islands",
-            ((f"{len(vols) + 1} pieces, smallest {min(vols):.2f} mm^3" if vols else "") + _thin_note(thin, "specks")).lstrip("; "))
-
-    from skimage.morphology import skeletonize
-    hh = 0.08
-    a = np.arange(-0.75 * E.CELL, 0.75 * E.CELL, hh)
-    X, Y, Z = np.meshgrid(a, a, a, indexing="ij")
-    q = E._K
-    gy = np.sin(q * X) * np.cos(q * Y) + np.sin(q * Y) * np.cos(q * Z) + np.sin(q * Z) * np.cos(q * X)
-    m = slice(len(a) // 6, len(a) - len(a) // 6)
-    thin = []
-    for tau in (E.TAU_DEEP, E.TAU_DEEP - E.TAU_GRADE):
-        S = gy > tau                                       # skimage 0.21 skeletonizes 3D to 0/255 uint8, not bool
-        edt = ndimage.distance_transform_edt(S) * hh
-        thin.append(2.0 * edt[m, m, m][skeletonize(S)[m, m, m].astype(bool)].min())
-    _assert(min(thin) >= E.MIN_FEATURE, f"struts at least {E.MIN_FEATURE} mm",
-            f"thinnest {thin[0]:.2f} mm deep, {thin[1]:.2f} mm under the skin")
-
-    # Skin: from points on the outer surface (away from the holes), SKIN inward is still solid.
-    B = E._bunny_fn(G.bunny)
-    S = G.lo + RNG.random((60_000, 3)) * (G.hi - G.lo)
-    for _ in range(6):
-        gr = np.stack([(B(S + 1e-3 * e) - B(S - 1e-3 * e)) / 2e-3 for e in np.eye(3)], 1)
-        S = S - B(S)[:, None] * gr / np.maximum((gr ** 2).sum(1, keepdims=True), 1e-9)
-    gr = np.stack([(B(S + 1e-3 * e) - B(S - 1e-3 * e)) / 2e-3 for e in np.eye(3)], 1)
-    n_ = gr / np.linalg.norm(gr, axis=1)[:, None]
-    feats = [(x, z, 0.5 * E.ESCAPE_D) for x, z in G.holes] + [(x, z, 0.5 * E.INSERT_D) for x, z in G.bosses]
-    keep = (np.abs(B(S)) < 1e-2) & (S[:, 1] > 0.5)
-    for x, z, r in feats:
-        keep &= np.hypot(S[:, 0] - x, S[:, 2] - z) > r + 3.0
-    S, n_ = S[keep], n_[keep]
-    inner = lat.local(S - n_ * (0.9 * E.SKIN), "numpy")
-    _assert((inner < 0).mean() > 0.999, f"skin at least {0.9 * E.SKIN:.1f} mm everywhere",
-            f"{(inner >= 0).sum()} of {len(S)} surface points thinner")
-
-    ok = True
-    for x, z in G.bosses:
-        t = np.linspace(0, 2 * np.pi, 72, endpoint=False)
-        ys = np.linspace(0.5, E.INSERT_DEPTH + 1.5, 10)
-        T, Yy = np.meshgrid(t, ys)
-        r = 0.5 * E.INSERT_D + 2.0
-        ring = np.stack([x + r * np.cos(T.ravel()), Yy.ravel(), z + r * np.sin(T.ravel())], 1)
-        hole = np.stack([np.full(10, x), np.linspace(0.5, E.INSERT_DEPTH - 0.5, 10), np.full(10, z)], 1)
-        ok &= (lat.local(ring, "numpy") < 0).all() and (lat.local(hole, "numpy") > 0).all()
-    _assert(ok, "M4 insert holes open, in solid bosses with 2 mm of wall")
-
-
-def test_lattice_headline():
-    print("\nS5  Against the bunny sintered solid")
-    m = E.lattice_model(G)
-    _assert(m["mass_ratio"] >= 2.0, "at least 2x lighter", f"{m['mass_g']:.0f} g vs {m['solid_mass_g']:.0f} g, "
-            f"{m['mass_ratio']:.2f}x")
-    sp = m["specific_ratio"]
-    _assert(min(sp.values()) >= 1.0, "at least as stiff per gram in bending and compression",
-            ", ".join(f"{k} {v:.2f}x" for k, v in sp.items()))
 
 
 def _metal_grid(h=1.0):
@@ -253,17 +141,32 @@ def _metal_grid(h=1.0):
 
 
 def test_casting():
-    print("\nS6  The casting")
+    print("\nS3  The casting")
     metal = PART[E.CASTING]
     B = E._bunny_fn(G.bunny)
     Q = G.lo + RNG.random((80_000, 3)) * (G.hi - G.lo)
     Q = Q[B(Q) < -0.05]
     pose = lambda q: E.flip(q, G.flip_h) * E.SHRINK          # the bunny's frame to the mould's (poured upside down)
     _assert((metal.local(pose(Q), "numpy") < 0).all(), f"the cavity holds the scan grown {100 * (E.SHRINK - 1):.1f}%, upside down")
-    foot = Q[(Q[:, 1] < 1.0) & (B(Q + np.array([0.0, 1.0, 0.0])) < -1.0)][:500]
-    st = foot.copy()
-    st[:, 1] = -0.5 * E.STOCK
-    _assert(len(st) > 0 and (metal.local(pose(st), "numpy") < 0).all(), f"{E.STOCK:g} mm machining stock on the base")
+    # The datum face: the scan's section at DATUM_CUT, run STOCK down as stock over exactly that outline.
+    a = np.linspace(-60.0, 60.0, 241)
+    X, Z = np.meshgrid(a, a, indexing="ij")
+    on = lambda y: np.stack([X.ravel(), np.full(X.size, y), Z.ravel()], 1)
+    sec = B(on(E.DATUM_CUT))
+    inner, outer = sec < -0.6, sec > 0.6
+    # Leave out the riser's and the vents' footprints: they stand on the stock face (above it as poured).
+    clear = np.ones(X.size, bool)
+    for (x, z), r in [(G.riser_xz, 0.5 * G.riser_d)] + [((vx, vz), E.VENT_R) for vx, vz, _ in G.vents]:
+        clear &= np.hypot(X.ravel() - x / E.SHRINK, Z.ravel() + z / E.SHRINK) > r / E.SHRINK + 1.0
+    y_low = E.DATUM_CUT - E.STOCK
+    m_in = metal.local(pose(on(y_low + 0.3)), "numpy")
+    m_out = metal.local(pose(on(y_low - 0.3)), "numpy")
+    _assert((m_in[inner] < 0).all() and (m_in[outer & clear] > 0).all() and (m_out[clear] > 0).all(),
+            f"{E.STOCK:g} mm stock under a datum face cut {E.DATUM_CUT:g} mm into the base, over the face's outline",
+            f"face {G.datum_area / 100:.1f} cm^2, stock {G.stock_mm3 / 1e3:.1f} cm^3")
+    fin = E.finished_field(B, on(E.DATUM_CUT - 0.3))
+    _assert((fin > 0).all() and abs(G.datum_area - (sec < 0).sum() * 0.25) < 0.02 * G.datum_area,
+            "the finished part stops flat at the datum face, the scan's full section there")
 
     ax, P, shape = _metal_grid()
     solid = (_field(metal, P) < 0).reshape(shape)
@@ -292,7 +195,7 @@ def test_casting():
 
 
 def test_mould_printable():
-    print("\nS7  Printable (mould)")
+    print("\nS4  Printable (mould)")
     h = 1.0
     for key in (E.DRAG, E.COPE):
         o = PART[key]
@@ -353,7 +256,7 @@ def _slice_area(part, center, half, y, h=0.1):
 
 
 def test_casting_headline():
-    print("\nS8  Against the conventional top-poured mould")
+    print("\nS5  Against the conventional top-poured mould")
     metal = PART[E.CASTING]
     a_c = _slice_area(metal, (G.sprue_x, G.sprue_z), G.r_choke + 2.0, G.y_choke + 0.5)
     yg = 0.5 * (G.y_well_bot + E.RUNNER_H + G.y_p)
@@ -371,8 +274,10 @@ def test_casting_headline():
     m_r, vol_r = E.riser_modulus(d_r, 0.0, G.riser_shoulder - G.riser_sleeve_y)
     m_c = G.volume_mm3 / G.area_mm2
     need = E.SHRINK_VOL * G.v_cavity / (E.SLEEVE_EFF - E.SHRINK_VOL)
-    _assert(m_r >= E.MOD_FACTOR * m_c and vol_r >= need, "the sleeved riser out-lasts the casting and holds its feed metal",
-            f"{d_r:.1f} mm: modulus {m_r:.1f} vs {m_c:.1f} mm; {vol_r / 1e3:.0f} cm^3 vs {need / 1e3:.0f} needed")
+    _assert(m_r >= E.MOD_FACTOR * m_c and vol_r >= E.FEED_MARGIN * need,
+            f"the sleeved riser out-lasts the casting and holds {E.FEED_MARGIN:g}x its feed metal",
+            f"{d_r:.1f} mm: modulus {m_r:.1f} vs {m_c:.1f} mm; {vol_r / 1e3:.0f} cm^3 vs {need / 1e3:.0f} needed, "
+            f"{vol_r / need:.2f}x")
     # It stands on the base face over the thickest section; nothing of it hangs below the face;
     # the sleeve's seat stays clear of the casting.
     hot_ok = math.hypot(G.hot[0] - G.riser_xz[0], G.hot[2] - G.riser_xz[1]) <= 0.5 * G.riser_d - 8.0 \
@@ -389,16 +294,58 @@ def test_casting_headline():
     P = np.stack([G.riser_xz[0] + rad * np.cos(ang), ys, G.riser_xz[1] + rad * np.sin(ang)], 1)
     clear = (metal.local(P, "numpy") > 0).all()
     inside = G.riser_apex + E.SLEEVE_T < G.cope_top
-    _assert(hot_ok and clear and inside, "the riser stands on the base face over the hot spot, its sleeve clears the casting, "
+    _assert(hot_ok and clear and inside, "the riser stands on the stock face over the hot spot, its sleeve clears the casting, "
             "it stays in the cope",
             f"axis {math.hypot(G.hot[0] - G.riser_xz[0], G.hot[2] - G.riser_xz[1]):.1f} mm off the hot spot; "
             f"apex {G.riser_apex:.0f} mm, cope top {G.cope_top:.0f} mm")
 
 
+def test_render_setup():
+    print("\nS6  --render")
+    seen = {}
+
+    def fake_save(self, path, **kw):
+        seen.update(mode=self.render_mode, bbox=self.show_bbox, floor=self.show_floor, bv=self.build_volume,
+                    bg=tuple(self.background_color), objs={o.part: o for o in self.objects})
+
+    orig = E.Scene.save_image
+    E.Scene.save_image = fake_save
+    try:
+        E.render("unused.png", quick=True)
+    finally:
+        E.Scene.save_image = orig
+    _assert(seen.get("mode") == "full" and not seen["bbox"] and not seen["floor"] and seen["bv"] is None
+            and max(seen["bg"]) < 0.1, "full look on a dark backdrop, no bed, bounding box or floor")
+    o = seen["objs"]
+    drag, cope, cast = o[E.DRAG], o[E.COPE], o[E.CASTING]
+    _assert(tuple(cope.orientation) == E.TURNED and tuple(drag.orientation) == (0.0, 0.0, 0.0, 1.0)
+            and drag.cutaway and cope.cutaway and not cast.cutaway,
+            "the cope turned over beside the drag, both cut through the gating, the casting whole")
+    lo_d, hi_d = E._framing([drag])
+    lo_k, hi_k = E._framing([cope])
+    lo_c, _ = E._framing([cast])
+    _assert(lo_k[0] > hi_d[0] and lo_c[1] > hi_d[1] and abs(lo_d[1] + 2.0) < 1e-6 and abs(lo_k[1] + 2.0) < 1e-6,
+            "both halves on the plate side by side, the casting lifted clear of the drag",
+            f"casting {lo_c[1] - hi_d[1]:.0f} mm above the drag's cones")
+    _assert(tuple(cast.material.color) != tuple(drag.material.color) and cast.material.metallic > 0.5
+            and drag.material.metallic == 0.0, "sand and metal in their own colours")
+    # The cut, through the parts' own placement: each half is open on the camera's side (+z) of
+    # the gating's plane and sand behind it, at a point in the solid sand of its -x wall.
+    ok = []
+    for part, y in ((drag, 0.5 * (G.block_lo[1] + G.y_p)), (cope, 0.5 * (G.y_p + G.cope_top))):
+        x = G.block_lo[0] + 0.5 * E.SAND_WALL
+        pts = np.array([[x, y, G.sprue_z - 3.0], [x, y, G.sprue_z + 3.0]])
+        w = part.to_world(pts)
+        front, back = (pts[0], pts[1]) if w[0, 2] > w[1, 2] else (pts[1], pts[0])
+        f = part.local(np.array([front, back]), BACKEND)
+        ok.append(f[0] > 0 and f[1] < 0)
+    _assert(all(ok), "each half's section faces the camera", f"drag {ok[0]}, cope {ok[1]}")
+
+
 if __name__ == "__main__":
     print(f"(backend: {BACKEND})")
-    for t in (test_parity, test_lipschitz, test_powder, test_lattice_printable, test_lattice_headline,
-              test_casting, test_mould_printable, test_casting_headline):
+    for t in (test_parity, test_lipschitz, test_casting, test_mould_printable, test_casting_headline,
+              test_render_setup):
         t()
     print()
     if _failures:

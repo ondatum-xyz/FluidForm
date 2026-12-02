@@ -32,6 +32,8 @@ S8  Against the machined H13 insert with two baffles (same water, same flow):
     hottest spot on the machined one and a shorter cycle on the printed one;
     turbulent flow in every bore (Dittus-Boelter applies) and a pressure drop
     a mould temperature controller supplies (under 3 bar)
+    The lattice core against a solid one: no cooling cost, under 60 % of
+    the cavity's steel melted
 S9  The cutaway removes the +X/+Z quarter of every part; the moulding hangs
     clear above the core
 S10 Every part's measured Lipschitz constant is no more than it declares
@@ -397,6 +399,12 @@ def test_against_drilled():
             f"Re {hy['re_conformal']:.0f} / {hy['re_well']:.0f} / {hy['re_drill']:.0f}")
     _assert(hy["dp_conformal_bar"] < 3.0, "pressure drop under 3 bar at 4 L/min",
             f"{hy['dp_conformal_bar']:.2f} bar over {hy['spiral_m']:.2f} m of spiral")
+    sc, lt = c["solid_core"], c["lattice"]
+    _assert(abs(a["T_max"] - sc["T_max"]) < 0.5 and abs(a["t_cycle"] - sc["t_cycle"]) < 0.2,
+            "the lattice costs no cooling against a solid core",
+            f"hottest {a['T_max']:.1f} C vs {sc['T_max']:.1f} C, cycle {a['t_cycle']:.1f} s vs {sc['t_cycle']:.1f} s")
+    _assert(lt["saved_cm3"] > 0.4 * lt["cavity_cm3"], "and melts well under the cavity's volume of steel",
+            f"{lt['solid_cm3']:.0f} of {lt['cavity_cm3']:.0f} cm^3, {lt['saved_h']:.1f} h saved")
 
 
 def test_cutaway_and_moulding():

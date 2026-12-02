@@ -27,6 +27,11 @@ S7  Against the drilled block: at least 2x lighter and at least 2x less
     pressure lost on every path
 S8  The field is LIPSCHITZ-Lipschitz, so the tracer can't tunnel
 S9  Random port pairs route without clashes
+S10 Fatigue, 0 -> 210 bar: the printed Y holds infinite life to at least
+    150 bar of cycling (its derated rating) and the drilled cross-hole past
+    210 bar, the numbers the report prints
+S11 --render sets the full look: path traced, no bed, box or floor, the oil
+    inside the body
 
 Run:
     python Tests/run_tests.py manifold
@@ -289,9 +294,39 @@ def test_random():
                 f"seed {seed}: routed", f"web {g['web']:.2f} mm, bend {g['bend_r_over_d']:.3f} D, {len(m.struts)} struts")
 
 
+def test_fatigue():
+    print("\nS10 Fatigue")
+    f = em.fatigue(em.build_manifold().routes)
+    _assert(abs(f["printed_p_inf"] - f["p_bar"] * f["printed_n"]) < 1e-6
+            and abs(f["drilled_p_inf"] - f["p_bar"] * f["drilled_n"]) < 1e-6, "rated pressure = factor x cycle")
+    _assert(f["printed_p_inf"] >= 150.0, "printed Y: infinite life to at least 150 bar",
+            f"{f['printed_peak']:.0f} MPa peak, factor {f['printed_n']:.2f}, {f['printed_p_inf']:.0f} bar")
+    _assert(f["drilled_n"] >= 1.0, "drilled cross-hole: infinite life at 210 bar",
+            f"{f['drilled_peak']:.0f} MPa, factor {f['drilled_n']:.2f}")
+
+
+def test_render_setup():
+    print("\nS11 --render")
+    seen = {}
+
+    def fake_save(self, path, **kw):
+        seen.update(mode=self.render_mode, bbox=self.show_bbox, floor=self.show_floor,
+                    bv=self.build_volume, n=len(self.objects), **kw)
+
+    orig = em.Scene.save_image
+    em.Scene.save_image = fake_save
+    try:
+        em.render("unused.png", quick=True)
+    finally:
+        em.Scene.save_image = orig
+    _assert(seen.get("mode") == "full" and not seen["bbox"] and not seen["floor"] and seen["bv"] is None,
+            "full look, no bed, bounding box or floor")
+    _assert(seen.get("n") == 2, "the body and the oil inside it")
+
+
 if __name__ == "__main__":
     for t in (test_parity, test_clearance, test_bends, test_bore_overhang, test_islands, test_ports_and_pads,
-              test_against_drilled, test_lipschitz, test_random):
+              test_against_drilled, test_lipschitz, test_random, test_fatigue, test_render_setup):
         t()
     print()
     if _failures:

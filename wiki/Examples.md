@@ -83,7 +83,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_micromixer.py` | A micromixer chip with two interleaved planar trees. |
 | `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
-| `example_mesh_lattice_mould.py` | A scanned mesh made into a lattice-filled part and a mould. Needs the Stanford Bunny STL. |
+| `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
 | `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
 
 Command line arguments:
@@ -91,33 +91,42 @@ Command line arguments:
 | Script | Argument | Effect |
 |---|---|---|
 | `example_heat_exchanger.py` | `--report` | Print the comparison and exit. |
-| | `--render PATH` | Write an image. |
+| | `--render PATH`, `--quick` | Write an image of the half-section. |
 | `example_midsole.py` | `--cut` | Cut the lateral half away. |
+| | `--compare` | Print the comparison with uniform lattices and EVA. |
+| | `--render PATH`, `--quick` | Write an image of the cut sole. |
+| | `--pressure CSV` | Grade from a measured pressure-plate grid. |
 | `example_coral_vent.py` | `--sections` | Also show cross-section strips. |
-| | `--render PATH` | Write an image. |
+| | `--render PATH`, `--quick`, `--samples N` | Write an image of the head cut lengthwise. |
 | `example_manifold.py` | `--part-only` | Show the part without the flow volume beside it. |
 | | `--stl PATH` | Write an STL. |
 | | `--batch N`, `--stl-dir DIR` | Generate N variants as STLs. |
+| | `--render PATH`, `--quick` | Write an image of the manifold in smoky glass. |
 | `example_micromixer.py` | `--report` | Print the report. |
 | | `--render PATH`, `--quick` | Write an image; `--quick` for a faster draft. |
 | | `--stl PATH` | Write an STL. |
 | `example_conformal_cooling.py` | `--report` | Print the report. |
-| | `--render PATH`, `--samples N` | Write an image. |
+| | `--render PATH`, `--quick`, `--samples N` | Write an image of the cut insert. |
 | | `--stl PATH` | Write an STL. |
 | `example_mechanical_assembly.py` | `--cast` | Show the cast baseline. |
 | | `--report` | Print the report. |
-| | `--render PATH`, `--samples N`, `--width W`, `--height H` | Write an image. |
-| `example_mesh_lattice_mould.py` | `--export`, `--res N` | Write STLs of the printed parts to `exports/`. `--res` defaults to 320. |
-| | `--render PATH`, `--samples N` | Write an image. `--samples` defaults to 128. |
+| | `--render PATH`, `--quick` | Write an image; with `--cast`, of the cast baseline. |
+| `example_scan_to_casting.py` | `--export`, `--res N` | Write STLs of the drag and cope to `exports/`. `--res` defaults to 320. |
+| | `--render PATH`, `--quick`, `--samples N` | Write an image of the opened mould. `--quick` is a small preview. |
 | `example_am_showcase.py` | `--printed` | Show the part as built, with the overhang overlay. |
 | | `--report` | Print the report. |
-| | `--render PATH` | Write an image. |
+| | `--render PATH`, `--quick` | Write an image of the cut-away link. |
 
 Each script's docstring gives the exact usage.
 
 ## Renders
 
-Three renders are kept in the repository under `Renders/`.
+Four renders are kept in the repository under `Renders/`.
+
+![The nine advanced examples, each path traced with one cutaway](https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/advanced_examples.jpg)
+
+The nine advanced examples above are one contact sheet, `Renders/advanced_examples.jpg`. Every advanced script's `--render PATH` stages its part the same way: 1600 x 1000, the path tracer in full mode, a dark backdrop with no floor or build-volume box, the part's own material colours and one cutaway. `--quick` gives an 800 x 500 preview. `python Renders/generate_advanced_gallery.py` renders all nine, one after another (about an hour), and tiles the sheet; `--quick` does the same in minutes, and `--sheet-only` re-tiles renders already made.
+
 
 | Image | Scene |
 |---|---|

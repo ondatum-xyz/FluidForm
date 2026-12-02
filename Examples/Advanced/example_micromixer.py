@@ -1157,11 +1157,21 @@ def build_scene(*, res=(1280, 720), headless=False, show_controls=False):
 
 
 def render(path, quick=False):
-    """A headless path-traced picture of the chip."""
-    res, spp = ((480, 640), 24) if quick else ((960, 1280), 192)
+    """A headless path-traced picture of the chip, laid on its side so the
+    flow runs left to right across a landscape frame: the inlets and their
+    trees on the left, the snake and the outlet on the right, seen through
+    the clear resin on a dark backdrop."""
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
     objs, d = build_objects()
-    scene = Scene(name="Multilamination Micromixer", res=res, camera=_camera(d), objects=objs, headless=True,
-                  build_volume=None, background_color=(0.02, 0.02, 0.03))
+    # The chip stands 84 mm tall: laid flat (every part turned 90 deg about z,
+    # all centred on the origin) its trees lie level, inlets to the left.
+    for o in objs:
+        o.orientation = (0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5))
+    cy = 0.5 * (d.y_top + d.y_bot)
+    span = d.y_top - d.y_bot
+    camera = Camera(pos=(-cy, 0.86 * span, 0.60 * span), target=(-cy, 0.0, 0.0))
+    scene = Scene(name="Multilamination Micromixer", res=res, camera=camera, objects=objs, headless=True,
+                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False)
     scene.show_bbox = False
     scene.show_floor = False
     scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)

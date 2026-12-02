@@ -117,7 +117,7 @@ Numbers and assumptions
 Run:
     python Examples/Advanced/example_coral_vent.py               # the head, with the report
     python Examples/Advanced/example_coral_vent.py --sections    # + a filmstrip of the sections
-    python Examples/Advanced/example_coral_vent.py --render coral_injector.png   # headless path trace
+    python Examples/Advanced/example_coral_vent.py --render coral_injector.png [--quick] [--samples N]
 
 Slice 0 cuts the head lengthwise, through the row of tips nearest the axis
 (an 8 x 8 grid has no row on z = 0). Drag slice 1 (Slicing tab) up and down
@@ -1000,13 +1000,45 @@ def build_vent_scene(*, res=(1280, 720), show_controls=False, headless=False, th
     return scene
 
 
+TILT_DEG = 50.0       # the render lays the head along the frame's diagonal
+
+
+def render(path, quick=False, samples=None):
+    """A headless path-traced picture: the head cut lengthwise through the
+    row of tips nearest the axis, the fuel in amber and the air in blue
+    inside the cut alloy, laid across the frame from the flange (lower left)
+    to the face of 64 tips (upper right), on a dark backdrop."""
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
+    objs, sec = build_vent_objects(report=True)
+    # The head is 276 mm long and 200 mm across the flange: upright it fills
+    # half a landscape frame, so the whole assembly is turned 50 deg about z
+    # (every part is centred on the origin) to lie along the diagonal. The
+    # cut keeps z <= the channel row, so its face, and the camera, look +z.
+    a = math.radians(-TILT_DEG)
+    for o in objs:
+        o.orientation = (0.0, 0.0, math.sin(0.5 * a), math.cos(0.5 * a))
+    cy = 0.5 * LENGTH
+    c = (-cy * math.sin(a), cy * math.cos(a), 0.0)
+    camera = Camera(pos=(c[0] + 0.64 * LENGTH, c[1] + 0.47 * LENGTH, 1.32 * LENGTH), target=c)
+    scene = Scene(name="Coral Injector", res=res, camera=camera, objects=objs, headless=True,
+                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False, rt_enabled=False)
+    scene.show_bbox = False
+    scene.show_floor = False
+    scene.slices[0].data = (0.0, 0.0, 1.0, section_z(sec))   # keep z <= the channel row
+    scene.slices[0].state = 1
+    scene.slices[0].visuals = 0
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
+    scene.set_sun_lighting(direction=(0.4, 0.7, 0.6), color=(1.0, 0.97, 0.92), intensity=3.0)
+    scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
+    scene.save_image(path, samples=samples or spp, bounces=6)
+    print(f"  wrote {path}")
+    return scene
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if "--render" in args:
-        path = args[args.index("--render") + 1]
-        scene = build_vent_scene(headless=True, res=(1600, 1000))
-        scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
-        scene.save_image(path, samples=256)
-        print(f"  wrote {path}")
+        samples = int(args[args.index("--samples") + 1]) if "--samples" in args else None
+        render(args[args.index("--render") + 1], quick="--quick" in args, samples=samples)
     else:
         build_vent_scene(show_controls=True, sections="--sections" in args).start()
