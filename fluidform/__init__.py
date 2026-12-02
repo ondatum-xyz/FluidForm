@@ -15,7 +15,7 @@ import logging
 import sys
 import warnings
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 logging.getLogger("fluidform").addHandler(logging.NullHandler())
 
