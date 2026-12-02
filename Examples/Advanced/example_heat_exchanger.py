@@ -1389,6 +1389,7 @@ if __name__ == "__main__":
     elif "--render" in sys.argv:
         out = sys.argv[sys.argv.index("--render") + 1]
         scene = build_heat_exchanger_scene(headless=True)
+        scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
         scene.save_image(out)
         print(f"wrote {out}")
     else:

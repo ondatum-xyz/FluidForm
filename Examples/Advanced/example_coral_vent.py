@@ -24,13 +24,28 @@ way, from one inlet to 64 outlets. That is exactly what an injector does.
 
 Against a conventional drilled "spider" injector (four drilled radial arms
 with sixteen holes, in the same DN80 duct, fed the same way), the coral
-head mixes about 7x faster: the fuel/air mixture is even to 5% about
-14 cm downstream instead of 95 cm. Every tip also gets the same flow to
+head mixes about 2.3x faster: measured from the inlet flange, the fuel/air
+mixture is even to 5% after 42 cm instead of 95 cm. (The head itself is
+27.6 cm long, and fuel and air stay apart all the way along it; from its
+tips the mixture is even after 14 cm.) Every tip also gets the same flow to
 within a fraction of a percent, against 4.5% for the drilled spider, and
 the fuel side loses about a third of the spider's pressure. The price is on
 the air side: the long core costs more air pressure than the spider's
 arms. `compare()` runs the model below and prints the report against the
 spider.
+
+Flashback
+---------
+Nothing inside the head can burn: fuel and air run in separate channels
+until the tips, so the first flammable mixture is downstream of the tip
+face. The head hands the burner that mixture at 3.0 m/s, about 12 times
+methane's laminar burning velocity at lambda 1.3 (about 0.25 m/s), which
+keeps a flame in the core flow from travelling back. That margin is for the
+core flow only. Turbulent and boundary-layer flashback depend on the burner
+downstream (its flame holder, quench gaps or arrestor), which this example
+doesn't model. A flame that did reach the tip face would sit on it as 64
+small diffusion flames and overheat the head, so the burner has to keep it
+off. The report prints the core-flow margin.
 
 Interfaces
 ----------
@@ -592,6 +607,7 @@ SC_T = 0.7
 JET_B = 5.8             # round jet centreline decay (Pope 2000)
 JET_S = 0.094           # round jet half-width spreading rate (Pope 2000)
 CD_HOLE = 0.61
+S_L_MIX = 0.25          # m/s, methane-air laminar burning velocity at lambda 1.3 (about; 1 atm, 15-25 C)
 TARGET_COV = 0.05       # "fully mixed": area-weighted CoV of the fuel fraction under 5%
 
 # Darby 3-K fittings (K1, Ki, Kd); K = K1/Re + Ki (1 + Kd / D_in^0.3)
@@ -918,7 +934,10 @@ def compare(sec: TransitionSection = None, cold: GeometryObject = None, h_coral=
     return dict(
         fuel_l_s=q_f, air_l_s=q_a, u_rect=u_rect, u_disc=u_disc,
         L_coral=L_coral, L_spider=L_spider, xjet_spider=xj_spider, xjet_coral=xj_coral,
-        mix_ratio=L_spider / L_coral,
+        # Fuel and air stay apart for the head's whole length, while the
+        # spider's arms take a few millimetres of duct: so both are measured
+        # from the inlet flange, where the spider sits.
+        L_coral_flange=LENGTH + L_coral, mix_ratio=L_spider / (LENGTH + L_coral), mix_ratio_tips=L_spider / L_coral,
         cov_coral=cov(tree["q"]), cov_spider=cov(spider["q"]),
         flow_ratio=cov(spider["q"]) / max(cov(tree["q"]), 1e-12),
         dp_fuel_coral=tree["dp"], dp_fuel_spider=spider["dp"], dp_parts=tree["parts"],
@@ -934,12 +953,16 @@ def print_report(c: dict) -> None:
     print(f"    fuel {c['fuel_l_s']:.2f} L/s, air {c['air_l_s']:.1f} L/s "
           f"({c['u_disc']:.1f} m/s in the DN80 bore, {c['u_rect']:.1f} m/s at the outlet); "
           f"tips leave at {c['tip_v']:.1f} m/s")
-    print(f"    mixing length to CoV < {TARGET_COV:.0%}:  spider {c['L_spider']:.0f} mm "
-          f"(incl. {c['xjet_spider']:.0f} mm of jet)  ->  coral {c['L_coral']:.0f} mm   ({c['mix_ratio']:.1f}x shorter)")
+    print(f"    to CoV < {TARGET_COV:.0%}, from the inlet flange: spider {c['L_spider']:.0f} mm "
+          f"(incl. {c['xjet_spider']:.0f} mm of jet)  ->  coral {c['L_coral_flange']:.0f} mm   ({c['mix_ratio']:.1f}x shorter)")
+    print(f"      (the coral head's {LENGTH:.0f} mm, where fuel and air are still apart, then {c['L_coral']:.0f} mm "
+          f"from its tips: {c['mix_ratio_tips']:.1f}x shorter from the tips alone)")
     print(f"    flow per outlet, CoV:              spider {c['cov_spider'] * 100:.1f}%  ->  coral "
           f"{c['cov_coral'] * 100:.2f}%   ({c['flow_ratio']:.0f}x more even)")
     print(f"    fuel-side pressure drop:           spider {c['dp_fuel_spider']:.0f} Pa  ->  coral "
           f"{c['dp_fuel_coral']:.0f} Pa  (" + ", ".join(f"{k} {v:.0f}" for k, v in c["dp_parts"].items()) + ")")
+    print(f"    flashback, core flow:              {c['u_rect']:.1f} m/s at the outlet against a laminar burning "
+          f"velocity of about {S_L_MIX:g} m/s ({c['u_rect'] / S_L_MIX:.0f}x); boundary-layer flashback is the burner's")
     if np.isfinite(c["dp_air_coral"]):
         print(f"    air-side pressure drop:            spider {c['dp_air_spider']:.1f} Pa  ->  coral "
               f"{c['dp_air_coral']:.1f} Pa  (the price of the long core)")
@@ -982,6 +1005,7 @@ if __name__ == "__main__":
     if "--render" in args:
         path = args[args.index("--render") + 1]
         scene = build_vent_scene(headless=True, res=(1600, 1000))
+        scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
         scene.save_image(path, samples=256)
         print(f"  wrote {path}")
     else:

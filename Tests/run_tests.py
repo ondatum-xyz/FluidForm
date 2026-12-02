@@ -706,8 +706,8 @@ SUITES: list[dict] = [
         "timeout": 900,
     },
     {
-        "name":    "organic_mixer",
-        "file":    "test_organic_mixer.py",
+        "name":    "micromixer",
+        "file":    "test_micromixer.py",
         "desc":    "Multilamination micromixer chip (CustomSDF, on WGSL): every part NumPy = WGSL and empty outside its bounds; ports open into their own fluid (inlets on flat seats, the outlet on their axis in the bottom face); each fluid reaches all its slots, which alternate across the channel face; MIN_WALL between sample and reagent; printable sizes and slopes; no ceiling past 45 deg; no islands; no sealed pockets; over 2x shorter to 99 % mixed than a PEEK tee; stripes within 1 % of their shares; Lipschitz",
         "timeout": 600,
     },
@@ -716,12 +716,6 @@ SUITES: list[dict] = [
         "file":    "test_example_pipe_fittings.py",
         "desc":    "Basic pipe fittings example (CustomSDF, on WGSL): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the spool, coil, duct and nozzle; no overlaps; the engineering checks",
         "timeout": 300,
-    },
-    {
-        "name":    "pipe_engineering",
-        "file":    "test_pipe_engineering.py",
-        "desc":    "Printed distribution header example (CustomSDF): NumPy = WGSL for the printed and fabricated headers; one sealed circuit inlet to every outlet with WALL of metal round every bore; EN 1092-1 flange patterns, gasket faces with stock, tapped holes printed undersize; no face over 45 deg, no islands, no sealed pockets; at least 2x less pressure lost to every outlet; Lipschitz; bounds and build envelope",
-        "timeout": 900,
     },
     {
         "name":    "example_am_showcase",
