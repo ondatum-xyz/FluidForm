@@ -24,6 +24,10 @@ before the repository is made public is in "Before the repository goes
 public" below. Phases 1 to 3 are done; Phase 4 is done except the generated
 API reference and an examples gallery; Phase 5 (PyPI) has not started.
 
+**Update (30 November 2026, 0.4.2):** `Scene.grid_detail` is merged and
+0.4.2 is tagged. The history rewrite (author emails, the old orbit video) is
+done. What is left before going public is the owner's GitHub settings below.
+
 ---
 
 ## Where it stands (0.1.0)
@@ -164,24 +168,46 @@ Added 28 November 2026.
 
 ## Before the repository goes public
 
-Added 28 November 2026. Making the repository public is separate from, and
-comes before, the PyPI release in Phase 6.
+Added 28 November 2026, brought up to date 30 November 2026. Making the
+repository public is separate from, and comes before, the PyPI release in
+Phase 6.
 
 Done:
 
 - Code review of the package, the examples and the wiki, with the fixes
   merged (#293, #295, #297). The wiki in `wiki/` describes 0.4.1.
-- `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue templates
-  and a pull request template.
+- `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue templates and
+  a pull request template.
 - Fork pull requests no longer run on the self-hosted Mac (`ci.yml`).
 - The documentation site: the manual and an API reference generated from
   the docstrings (MkDocs, mkdocstrings), built with `--strict` on every
   pull request that touches it (Phase 4, item 2).
 - History checked for credentials and personal paths: none found.
+- History rewritten on 28 November 2026: author and committer emails are
+  `noreply@ondatum.xyz`, and the two old `Renders/cinematic_orbit.mp4` blobs
+  are gone. The repository is about 74 MB on GitHub.
+- Merged branches deleted; #202 closed (fixed in 92da3be).
+- The Stanford Bunny sample is credited (`Examples/README.md`).
+- 0.4.2 tagged, with `Scene.grid_detail`.
 
 For the owner:
 
-1. **Actions settings.** A public repository with a self-hosted runner
+1. **The account's commit email for merges.** A pull request merged on
+   GitHub (the site or `gh pr merge`) is authored with the account's primary
+   email, which put a personal address on the merge commits of #300 and #301
+   (rewritten to `noreply@ondatum.xyz` on 30 November 2026). Settings →
+   Emails: keep the address private and use the noreply address for
+   web-based operations, or merge locally and push.
+2. **Pull request refs still hold the old history.** GitHub keeps
+   `refs/pull/N/head` and `refs/pull/N/merge` for every pull request, read
+   only, and they still point at the commits from before the 28 November
+   rewrite: 165 of them reach a personal address and 153 the old
+   `Renders/cinematic_orbit.mp4`. Anyone can fetch them once the repository
+   is public. Only GitHub Support can remove them (ask them to purge the
+   cached views and pull request refs after a history rewrite); the other
+   way out is a new repository with only the clean branches and tags pushed,
+   which loses the pull requests.
+3. **Actions settings.** A public repository with a self-hosted runner
    depends on fork pull requests needing approval before they run
    (`Docs/TESTING.md`). GitHub only shows that setting on a public
    repository, and its default covers first-time contributors only, so:
@@ -189,26 +215,15 @@ For the owner:
    Settings → Actions → General → "Approval for running fork pull request
    workflows from contributors" to require approval for all outside
    collaborators, then start the runners again.
-2. **Private vulnerability reporting.** Settings → Code security: turn it
+4. **Private vulnerability reporting.** Settings → Code security: turn it
    on; `SECURITY.md` sends reporters there.
-3. **Author emails in history.** Commits carry two personal addresses.
-   Rewriting them means rewriting all history and every tag; leaving them
-   is the usual choice. Set a `noreply` address for future commits if
-   wanted.
-4. **Repository size.** The pack is about 165 MB, mostly two old versions
-   of `Renders/cinematic_orbit.mp4` (57 MB and 20 MB) that are no longer
-   in the tree. Removing them also means rewriting history; do it before
-   going public or not at all.
 5. **Turn on GitHub Pages.** Decided 2 December 2026: the manual and the
    API reference are an MkDocs site (`mkdocs.yml`, source in `wiki/`) that
    `docs.yml` publishes from main. Settings → Pages → Source: GitHub
    Actions. Pages on a private repository needs a paid plan, so this may
    have to wait until the repository is public.
-6. **Stale branches and issues.** Delete the merged remote branches;
-   close #202 (done in bede1b1), and #210 and #235 if the branches they
-   refer to are abandoned.
-7. **Description and topics** on the repository page.
-8. **Tag 0.4.2** once `Scene.grid_detail` (above) is merged or deferred.
+6. **Description and topics** on the repository page.
+7. **Open issues.** #114, #221: keep as the public roadmap or close.
 
 ## Phase 6 — Public release
 

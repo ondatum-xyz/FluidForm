@@ -1028,6 +1028,7 @@ if __name__ == "__main__":
     elif args.render:
         scene = build_scene(headless=True, show_controls=False)
         print_report(scene.objects[0].design)
+        scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
         scene.save_image(args.render, samples=args.samples)
         print(f"  wrote {args.render}")
     else:

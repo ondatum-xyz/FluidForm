@@ -9,12 +9,15 @@ design numbers); the printed one is a 3 mm skin wrapped in vertical cooling
 fins, with keeled bearing bosses, bolt lugs on 47 deg wedges, a pointed roof
 and oil gutters that feed the bearings.
 
-Against the cast-iron housing (same internals, same 90 C oil limit):
-about 3x lighter, and about 2.5x the continuous (thermal) power rating. A
-small reducer like this is limited by heat, not by its gears: at the cast
-housing's thermal rating the case-hardened gears run at a contact safety
-factor of 2.4, so the printed housing's fins turn unused gear capacity into
-rated power. The example prints the comparison (`print_report`).
+Against the cast-iron housing (same internals, same 90 C oil limit): about
+2.7x lighter (1.9 kg against 5.2 kg) at the same rated power, 5.3 kW, which
+both housings reach before the 6204 input bearing's 20,000 h life runs out.
+The printed housing also sheds about 2.4x the heat, so its own thermal limit
+is about 2.5x higher (13 kW, where the gears reach their minimum contact
+safety factor of 1.0). Using that needs bearings with about 2.4x the dynamic
+capacity; with these bearings the gain is mass, not power. The cast baseline
+is a plain box without fins: a finned casting would shed more heat, but
+weigh more still. The example prints the comparison (`print_report`).
 
 The parts
 ---------
@@ -1652,6 +1655,7 @@ def compare(**params):
                          deflection_um=seat_deflection(g, p_h, kind), losses=losses(g, p_h))
     out["mass_ratio"] = out["cast"]["mass_g"] / out["printed"]["mass_g"]
     out["thermal_ratio"] = out["printed"]["p_thermal"] / out["cast"]["p_thermal"]
+    out["rated_ratio"] = out["printed"]["p_rated"] / out["cast"]["p_rated"]
     out["heat_ratio"] = out["printed"]["heat"]["q"] / out["cast"]["heat"]["q"]
     out["helix_tol_um"] = helix_tolerance(g)
     out["design"] = g
@@ -1681,8 +1685,10 @@ def print_report(c=None):
     ]
     for label, fn, fmt in rows:
         print(f"  {label:30s}" + fmt.format(fn("cast")) + fmt.format(fn("printed")))
-    print(f"  Printed: {c['mass_ratio']:.1f}x lighter, {c['heat_ratio']:.1f}x the heat shed, "
-          f"{c['thermal_ratio']:.1f}x the thermal rating.")
+    print(f"  Printed: {c['mass_ratio']:.1f}x lighter at {c['rated_ratio']:.2f}x the rated power with these bearings "
+          f"({c['printed']['p_rated'] / 1e3:.2f} vs {c['cast']['p_rated'] / 1e3:.2f} kW); "
+          f"{c['heat_ratio']:.1f}x the heat shed and {c['thermal_ratio']:.1f}x the thermal rating.")
+    print("  The cast baseline is an unfinned box; a finned casting would shed more heat and weigh more.")
     print(f"  Seat deflection limit {0.5 * c['helix_tol_um']:.1f} um (half the ISO 1328-1 class 7 helix tolerance).")
     if c["printed"]["p_housing"] > c["p_bearings"]:
         print(f"  NOTE: past {c['p_bearings'] / 1e3:.1f} kW the {b0} input bearing is the limit, not the housing:"
@@ -1729,6 +1735,7 @@ if __name__ == "__main__":
     elif "--render" in args:
         sc = build_scene(headless=True, show_controls=False, baseline=baseline,
                          res=(int(_opt("--width", 1600)), int(_opt("--height", 1000))))
+        sc.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
         sc.save_image(_opt("--render"), samples=int(_opt("--samples", 256)))
         print(f"  wrote {_opt('--render')}")
     else:

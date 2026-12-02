@@ -9,7 +9,7 @@ D1  Every page in wiki/ is in the site's nav, and every nav entry exists
 D2  The API reference documents every public name (fluidform.__all__) once,
     from the module that defines it
 D3  Every public class and function has a docstring
-D4  Links between manual pages point at pages that exist
+D4  Links between manual pages point at pages that exist, as .md links
 
 With MkDocs installed (pip install -r requirements-docs.txt), D5 also builds
 the site with --strict; without it D5 is skipped.
@@ -101,6 +101,12 @@ def test_links():
             if not (p.parent / target).resolve().exists():
                 broken.append(f"{p.relative_to(WIKI)} -> {target}")
     _assert(not broken, "every relative .md link points at a page", str(broken[:10]) if broken else "")
+    # GitHub-wiki links ([Installation](Installation)) only resolve on a GitHub wiki.
+    stems = {p.stem for p in WIKI.rglob("*.md")} | {"Home"}
+    wiki_style = [f"{p.relative_to(WIKI)} -> {t}" for p in WIKI.rglob("*.md")
+                  for t in re.findall(r"\]\(([\w-]+)(?:#[^)]*)?\)", p.read_text()) if t in stems]
+    _assert(not wiki_style, "no GitHub-wiki-style links (Page instead of Page.md)",
+            str(wiki_style[:10]) if wiki_style else "")
 
 
 def test_strict_build():
