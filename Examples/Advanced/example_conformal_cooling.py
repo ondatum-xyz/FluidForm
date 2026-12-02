@@ -42,6 +42,20 @@ hottest spot on the core:
                               dowels in the parting plane.
     * Moulded tray         -- the moulding, shown ejected above the core.
 
+Why the lattice (`compare()` also solves the insert with its core solid)
+-----------------------------------------------------------------------
+The heat goes from the plastic into the skin and straight into the spiral 7 mm
+below it; the core's interior, below the cooling skin, carries almost none of
+it. So the lattice costs nothing in cooling: the hottest surface and the cycle
+come out the same to 0.1 as a solid core's. What it buys is the steel that
+isn't melted: about half the cavity (21 of 41 cm^3), so about 1.8 h less on a
+single-laser machine and 0.17 kg less powder fused. Less solid area per layer
+over the core's height also means less heat and shrinkage locked in as the
+layers stack, so less residual stress and distortion of the core on the plate
+(not modelled here). The heat it saves warming up at start-up is negligible
+(0.1 kJ/K). A small gain, but a free one: that's why conformal inserts are
+often printed with a lattice under the skin.
+
 Interfaces (rounded: check the standard before cutting metal)
 -------------------------------------------------------------
     coolant ports  G1/8 (ISO 228-1, BSPP): printed Ø8.0 teardrop, drilled
@@ -102,7 +116,7 @@ Numbers and assumptions (`compare()`)
 Run:
     python Examples/Advanced/example_conformal_cooling.py              # viewer
     python Examples/Advanced/example_conformal_cooling.py --report     # the comparison
-    python Examples/Advanced/example_conformal_cooling.py --render out.png [--samples 256]
+    python Examples/Advanced/example_conformal_cooling.py --render out.png [--quick] [--samples N]
     python Examples/Advanced/example_conformal_cooling.py --stl insert.stl   # as printed
 """
 
@@ -823,6 +837,29 @@ def build_insert(**params):
     return objects, spec
 
 
+def render(path, quick=False, samples=None, **params):
+    """A headless path-traced picture: the insert with its front quarter cut
+    away, so the spiral's water, the graded lattice and the moulded tray
+    lifted off it all show, on a dark backdrop."""
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
+    objects, s = build_insert(**params)
+    # Polished tool steel reads near white under the sky at its catalogue
+    # albedo: a shade darker here, so the cut face and the lattice separate.
+    objects[0].material = _mat(**dict(TOOL_STEEL, color=(0.50, 0.52, 0.55)))
+    top = s.Ht + s.t + s.lift
+    camera = Camera(pos=(2.4 * s.A, 1.15 * top, 3.3 * s.Bz), target=(0.0, 0.45 * top, 0.0))
+    scene = Scene(name="Conformal-Cooled Core Insert", res=res, camera=camera, objects=objects, headless=True,
+                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False, rt_enabled=False)
+    scene.show_bbox = False
+    scene.show_floor = False
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
+    scene.set_sun_lighting(direction=(0.5, 0.8, 0.6), color=(1.0, 0.97, 0.92), intensity=3.0)
+    scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
+    scene.save_image(path, samples=samples or spp, bounces=6)
+    print(f"  wrote {path}")
+    return scene
+
+
 def build_scene(headless=False, res=(1280, 720), show_controls=True, **params) -> Scene:
     """The insert in a scene, three-quarter view into the cutaway."""
     objects, s = build_insert(**params)
@@ -905,6 +942,8 @@ T_AUX = 5.0            # s: injection, opening, ejection, closing
 K_MARAGING = 20.0      # W/m K, 1.2709 printed and aged (EOS MS1 datasheet)
 K_H13 = 25.0           # W/m K, H13 / 1.2344
 RHO_MARAGING, RHO_H13 = 8.0, 7.8                     # g/cm^3
+C_STEEL = 450.0        # J/kg K, both steels
+BUILD_RATE = 12.0      # cm^3/h melted, 1.2709 at 40 um on a single-laser machine (EOS M 290 class)
 # Water
 T_WATER = 30.0
 FLOW_LPM = 4.0
@@ -1117,6 +1156,21 @@ def compare(spec: InsertSpec = None, cell=CELL, verbose=False):
     vol_printed = (np.sum(steel) + np.sum(lattice_fraction(level[lat]))) * (cell * 1e-1) ** 3
     out["mass_printed_kg"] = float(vol_printed * RHO_MARAGING / 1e3)
     out["mass_drilled_kg"] = float(np.sum(st < 0) * (cell * 1e-1) ** 3 * RHO_H13 / 1e3)
+    # What the lattice buys: the same insert with the cavity printed solid.
+    k_solid = np.where(steel | cav, K_MARAGING, 0.0)
+    th_s = _solve(k_solid.reshape(shape), h_conf.reshape(shape), plastic & ~(steel | cav).reshape(shape),
+                  a_contact, cell)
+    tc_s, tcy_s, q_s = cycle(th_s.max())
+    T_s = T_WATER + q_s * th_s
+    cc = (cell * 1e-1) ** 3
+    vol_cav = float(np.sum(lat)) * cc
+    vol_lat = float(np.sum(lattice_fraction(level[lat]))) * cc
+    out["solid_core"] = dict(T_max=float(T_s.max()), T_min=float(T_s.min()), spread=float(T_s.max() - T_s.min()),
+                             t_cycle=tcy_s, mass_kg=float((np.sum(steel) + np.sum(lat)) * cc * RHO_MARAGING / 1e3))
+    out["lattice"] = dict(cavity_cm3=vol_cav, solid_cm3=vol_lat, saved_cm3=vol_cav - vol_lat,
+                          saved_h=(vol_cav - vol_lat) / BUILD_RATE,
+                          saved_kg=(vol_cav - vol_lat) * RHO_MARAGING / 1e3,
+                          heat_kj_per_k=(vol_cav - vol_lat) * RHO_MARAGING * C_STEEL / 1e6)
     return out
 
 
@@ -1156,6 +1210,12 @@ def print_report(c=None):
         print(f"  {name:26s}" + fmt.format(va) + fmt.format(vb))
     print(f"  => {c['spread_ratio']:.1f}x less surface temperature spread, "
           f"{c['cycle_ratio']:.2f}x shorter cycle")
+    sc, lt = c["solid_core"], c["lattice"]
+    print(f"  The lattice core against a solid one: {lt['saved_cm3']:.0f} cm^3 less steel melted "
+          f"({lt['solid_cm3']:.0f} of {lt['cavity_cm3']:.0f} cm^3, about {lt['saved_h']:.1f} h of a "
+          f"{BUILD_RATE:.0f} cm^3/h machine, {lt['saved_kg']:.2f} kg), {lt['heat_kj_per_k']:.1f} kJ/K less to "
+          f"warm at start-up; hottest surface {a['T_max']:.1f} C against {sc['T_max']:.1f} C solid, "
+          f"cycle {a['t_cycle']:.1f} s against {sc['t_cycle']:.1f} s")
     print(f"  conformal bore: Dh {h['dh_conformal'] * 1e3:.1f} mm, v {h['v_conformal']:.1f} m/s, "
           f"Re {h['re_conformal']:.0f}, h {h['h_conformal']:.0f} W/m^2K; spiral {h['spiral_m']:.2f} m, "
           f"pressure drop {h['dp_conformal_bar']:.2f} bar")
@@ -1173,10 +1233,8 @@ if __name__ == "__main__":
     if "--report" in args:
         print_report()
     elif "--render" in args:
-        scene = build_scene(headless=True, show_controls=False, res=(1600, 1000))
-        scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
-        scene.save_image(_opt("--render"), samples=int(_opt("--samples", 256)))
-        print(f"  wrote {_opt('--render')}")
+        render(_opt("--render"), quick="--quick" in args,
+               samples=int(_opt("--samples")) if "--samples" in args else None)
     elif "--stl" in args:
         mesh = export_stl(_opt("--stl"))
         print(f"  wrote {_opt('--stl')}: {len(mesh.faces):,} triangles")

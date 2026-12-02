@@ -29,14 +29,17 @@ S8  No wall thinner than T_MIN: a ball of diameter T_MIN fits through
     aligned with the fins
 S9  No sealed pockets: every void in each part reaches the outside, so the
     powder comes out
-S10 Against the cast-iron housing with the same internals: at least 2x
-    lighter at the same rated power with the same bearings, and at least
-    2x the thermal rating; at the printed housing's
+S10 Against the cast-iron housing with the same internals and its own cast
+    fins: at least 2x lighter at the same rated power (both bearing-limited),
+    the cast fins counted in its heat shed, and more thermal rating printed
+    than cast; at the printed housing's
     limit the gears keep S_H >= S_Hmin and S_F >= S_Fmin and the bearing
     seats move no more than half the ISO 1328 class 7 helix tolerance
 S11 Each part's field is LIPSCHITZ-Lipschitz (the stock Thread primitives in
     the fasteners part carry their own bound)
 S12 The fasteners part carries a Thread for each cap screw and both plugs
+S13 --render sets the full look: path traced, no bed, box or floor, lid on,
+    the quarter cut, the gears in colour
 
 Run:
     python Tests/run_tests.py example_mechanical_assembly
@@ -367,9 +370,11 @@ def test_against_cast():
     cast, pr = c["cast"], c["printed"]
     _assert(c["mass_ratio"] >= 2.0, "at least 2x lighter",
             f"{pr['mass_g'] / 1e3:.2f} kg vs {cast['mass_g'] / 1e3:.2f} kg, {c['mass_ratio']:.2f}x")
-    _assert(c["rated_ratio"] >= 0.98, "at the same rated power with the same bearings",
+    _assert(abs(pr["p_rated"] - cast["p_rated"]) < 1.0, "both housings carry the same rated power",
             f"{pr['p_rated'] / 1e3:.2f} kW vs {cast['p_rated'] / 1e3:.2f} kW")
-    _assert(c["thermal_ratio"] >= 2.0, "at least 2x the thermal rating",
+    _assert(cast["heat"]["q_fins"] > 0.0 and len(G.c_fins_x) >= 3, "the cast baseline has fins, and they count",
+            f"{len(G.c_fins_x)} fins, {cast['heat']['q_fins']:.0f} W")
+    _assert(c["thermal_ratio"] > 1.0, "more thermal rating printed than cast",
             f"{pr['p_thermal'] / 1e3:.1f} kW vs {cast['p_thermal'] / 1e3:.1f} kW, {c['thermal_ratio']:.2f}x")
     g = pr["gears"]
     _assert(g["s_h"] >= E.S_HMIN - 1e-9 and min(g["s_f"]) >= E.S_FMIN,
@@ -411,10 +416,31 @@ def test_threads():
             f"axis {d[0]:+.3f}, outside {d[1]:+.3f}")
 
 
+def test_render_setup():
+    print("\nS13 --render")
+    seen = {}
+
+    def fake_save(self, path, **kw):
+        seen.update(mode=self.render_mode, bbox=self.show_bbox, floor=self.show_floor, bv=self.build_volume,
+                    objs={o.name: o for o in self.objects}, **kw)
+
+    orig = E.Scene.save_image
+    E.Scene.save_image = fake_save
+    try:
+        E.render("unused.png", quick=True)
+    finally:
+        E.Scene.save_image = orig
+    _assert(seen.get("mode") == "full" and not seen["bbox"] and not seen["floor"] and seen["bv"] is None,
+            "full look, no bed, bounding box or floor")
+    o = seen["objs"]
+    _assert(o["Lid"].lift == 0.0 and o["Housing"].cutaway == 1, "lid on, the quarter cut")
+    _assert(tuple(o["Pinion"].material.color) != tuple(o["Wheel"].material.color), "pinion and wheel in their own colours")
+
+
 if __name__ == "__main__":
     print(f"(backend: {BACKEND})")
     for t in (test_parity, test_bounds, test_gears, test_assembly, test_interfaces, test_overhang,
-              test_islands, test_walls, test_powder, test_against_cast, test_lipschitz, test_threads):
+              test_islands, test_walls, test_powder, test_against_cast, test_lipschitz, test_threads, test_render_setup):
         t()
     print()
     if _failures:

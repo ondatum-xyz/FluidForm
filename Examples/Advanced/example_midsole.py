@@ -35,6 +35,44 @@ The shape and the grading are one `CustomSDF`, written in WGSL for the GPU
 and in NumPy for everything else; the numbers it reads are live parameters,
 so a different body mass or target strain redraws without recompiling.
 
+Against what it replaces
+------------------------
+`compare()` sets the graded sole beside three soles of the same outline and
+stack, each loaded by the same pressure map (the same linear model: strain =
+p / E, E = E_s phi^2; a lattice or foam bottoms out at the densification strain
+1 - 1.4 phi, Gibson-Ashby):
+
+    uniform lattice, same mass    the same printer and the same TPU, but one
+                                  solid fraction everywhere. Where the foot
+                                  presses hardest it compresses 3.6x as much
+                                  as the graded sole, and bottoms out over 8%
+                                  of the plan.
+    uniform lattice, sized        one solid fraction, stiff enough that no
+                                  point compresses more than the graded
+                                  sole's 30%. It's 1.5x the mass.
+    EVA foam                      a moulded EVA midsole (0.20 g/cm^3), its
+                                  modulus picked for the same peak
+                                  compression (1.3 MPa, a soft midsole
+                                  grade). It's lighter (114 g against 197 g),
+                                  but like every uniform sole it sinks
+                                  unevenly: 3.9x more under the forefoot than
+                                  the lightly loaded midfoot, where the graded
+                                  sole sinks 30% everywhere the foot loads it.
+                                  What else a printed sole has over EVA (TPU's
+                                  energy return and resistance to compression
+                                  set, a sole graded for each runner without a
+                                  new mould) is outside this model, so the
+                                  comparison doesn't claim it.
+
+A measured map
+--------------
+`--pressure grid.csv` replaces the built-in map with a pressure-plate grid:
+the first row holds x (mm), the first column z (mm), the cells peak pressure
+(kPa) in the sole's frame (heel at z ~ 0, medial side at -x). The grid is
+fitted with Gaussians (the shader's form), and the fit's error is printed.
+The pressures are taken as measured, for the runner who was measured (the
+body-mass scaling is for the built-in map only).
+
 Printing
 --------
 SLS or MJF in TPU (assumed E_s = 12 MPa, a soft 85A grade; 1.2 g/cm3), heel
@@ -44,6 +82,9 @@ the open sides.
 Run:
     python Examples/Advanced/example_midsole.py
     python Examples/Advanced/example_midsole.py --cut      # lateral half cut away
+    python Examples/Advanced/example_midsole.py --compare  # against the baselines
+    python Examples/Advanced/example_midsole.py --render out.png [--quick]
+    python Examples/Advanced/example_midsole.py --pressure grid.csv [--compare | --render out.png]
 """
 
 import math
@@ -58,6 +99,10 @@ from fluidform import BuildVolume, Camera, CustomSDF, Material, Scene
 TPU_MODULUS_MPA = 12.0        # soft TPU (Shore ~85A), assumed
 TPU_DENSITY = 1.2e-3          # g / mm^3
 REFERENCE_MASS_KG = 75.0      # the pressure map below is for this runner
+
+EVA_DENSITY = 0.20e-3         # g / mm^3, a moulded EVA midsole
+DENSIFICATION = 1.4           # a lattice or foam bottoms out at strain 1 - 1.4 phi (Gibson-Ashby)
+EVA_SOLID_DENSITY = 0.95e-3   # g / mm^3, solid EVA (for the foam's relative density)
 
 PHI_MIN, PHI_MAX = 0.10, 0.34
 CELL = 8.0                    # gyroid cell (mm)
@@ -320,6 +365,111 @@ class Midsole(CustomSDF):
                     volume_cm3=vol / 1000.0, mass_g=vol * TPU_DENSITY)
 
 
+# ── Against the conventional soles ───────────────────────────────────────────
+# Plan points where the test and the report read the strain.
+STATIONS = {"heel": (0.0, 42.0), "arch": (-12.0, 118.0), "ball": (-8.0, 196.0)}
+
+
+def compare(sole: Midsole, h: float = 1.0) -> dict:
+    """The graded sole against a uniform lattice of the same mass, a uniform
+    lattice sized for the heel, and an EVA foam sole, all of the same outline
+    and stack under the same pressure map. Integrated over the plan on an
+    `h` mm grid: each point is a column of core between the two skins."""
+    d = sole.design
+    k = np.asarray(sole.sdf_params(), np.float64)
+    X, Z, inside, press, phi = sole.plan_maps(h=h)
+    plan = plan_sdf(X, Z, k)
+    yb, yt = profile(X, Z, plan, k)
+    m = inside
+    stack = np.maximum(yt - yb, 0.0)[m]
+    core = np.maximum(yt - yb - d.top_skin - d.bottom_skin, 0.0)[m]
+    load = (press * d.body_mass / REFERENCE_MASS_KG)[m]          # kPa, the runner's own
+    phi = phi[m]
+    area = h * h
+    es = d.modulus * 1000.0                                      # kPa
+    skins = float(m.sum()) * area * (d.top_skin + d.bottom_skin) * TPU_DENSITY
+    loaded = load > 100.0                                        # under the foot's load, not the arch rim
+    at = {name: np.argmin((X[m] - x) ** 2 + (Z[m] - z) ** 2) for name, (x, z) in STATIONS.items()}
+
+    def sole_row(strain, rel, mass):
+        margin = 1.0 - DENSIFICATION * rel - strain
+        return dict(mass_g=mass, **{f"strain_{n}": float(strain[i]) for n, i in at.items()},
+                    strain_max=float(strain.max()), margin_min=float(margin.min()),
+                    bottomed=float((margin < 0.0).mean()),
+                    spread=float(strain[loaded].max() / strain[loaded].min()))
+
+    def lattice(ph):
+        ph = np.broadcast_to(ph, load.shape)
+        return sole_row(load / (es * ph * ph), ph, skins + float((ph * core).sum()) * area * TPU_DENSITY)
+
+    phi_same = float((phi * core).sum() / core.sum())
+    phi_sized = float(phi.max())
+    e_eva = float(load.max()) / d.strain                         # kPa: the heel sinks by the target strain
+    eva = sole_row(load / e_eva, np.full(load.shape, EVA_DENSITY / EVA_SOLID_DENSITY),
+                   float(stack.sum()) * area * EVA_DENSITY)
+    r = dict(graded=lattice(phi), same_mass=lattice(phi_same), sized=lattice(phi_sized), eva=eva,
+             phi_same=phi_same, phi_sized=phi_sized, eva_modulus_mpa=e_eva / 1000.0)
+    r["peak_strain_ratio"] = r["same_mass"]["strain_max"] / r["graded"]["strain_max"]
+    r["sized_mass_ratio"] = r["sized"]["mass_g"] / r["graded"]["mass_g"]
+    return r
+
+
+def print_compare(sole: Midsole) -> dict:
+    r = compare(sole)
+    cols = ("graded", "same_mass", "sized", "eva")
+    head = ("graded", f"uniform {r['phi_same']:.2f}", f"uniform {r['phi_sized']:.2f}",
+            f"EVA {r['eva_modulus_mpa']:.1f} MPa")
+    row = "  {:<30}" + "{:>16}" * 4
+    print(row.format("", *head))
+    for label, key, fmt in (("mass (g)", "mass_g", "{:.0f}"),
+                            ("peak strain", "strain_max", "{:.2f}"),
+                            ("strain under the heel", "strain_heel", "{:.2f}"),
+                            ("strain under the ball", "strain_ball", "{:.2f}"),
+                            ("strain under the arch", "strain_arch", "{:.2f}"),
+                            ("least margin to bottoming", "margin_min", "{:+.2f}"),
+                            ("plan bottomed out (%)", "bottomed", "{:.1f}"),
+                            ("strain spread, loaded area", "spread", "{:.1f}x")):
+        k = 100.0 if key == "bottomed" else 1.0
+        print(row.format(label, *(fmt.format(r[c][key] * k) for c in cols)))
+    print(f"  At the same mass, a uniform lattice compresses {r['peak_strain_ratio']:.1f}x as much where the "
+          f"foot presses hardest and bottoms out; one stiff enough there is {r['sized_mass_ratio']:.1f}x the "
+          f"mass. EVA is lighter for the same peak compression but sinks "
+          f"{r['eva']['spread']:.1f}x unevenly (see the docstring).")
+    return r
+
+
+# ── A measured pressure map ──────────────────────────────────────────────────
+
+def read_pressure_csv(path):
+    """A pressure-plate grid: first row x (mm), first column z (mm), cells kPa."""
+    a = np.genfromtxt(path, delimiter=",")
+    return a[0, 1:], a[1:, 0], a[1:, 1:].T          # xs, zs, P[x, z]
+
+
+def fit_pressure(xs, zs, grid, seeds=PRESSURE_PEAKS):
+    """Fit `base + sum of Gaussians` (the shader's form) to a pressure grid,
+    started from `seeds`. Returns (peaks, base_kpa, rms_kpa)."""
+    from scipy.optimize import least_squares
+    X, Z = np.meshgrid(xs, zs, indexing="ij")
+    x, z, g = X.ravel(), Z.ravel(), np.asarray(grid, np.float64).ravel()
+    ok = np.isfinite(g)
+    x, z, g = x[ok], z[ok], g[ok]
+
+    def model(v):
+        out = np.full(x.shape, v[0])
+        for o in range(1, len(v), 5):
+            cx, cz, sx, sz, pk = v[o:o + 5]
+            out += pk * np.exp(-0.5 * (((x - cx) / sx) ** 2 + ((z - cz) / sz) ** 2))
+        return out
+
+    v0 = np.concatenate([[max(float(np.percentile(g, 10)), 0.0)], np.ravel(seeds)])
+    lo = np.concatenate([[0.0], np.tile([-np.inf, -np.inf, 4.0, 4.0, 0.0], len(seeds))])
+    fit = least_squares(lambda v: model(v) - g, v0, bounds=(lo, np.inf))
+    v = fit.x
+    peaks = tuple(tuple(float(c) for c in v[o:o + 5]) for o in range(1, len(v), 5))
+    return peaks, float(v[0]), float(np.sqrt(np.mean(fit.fun ** 2)))
+
+
 # ── Scene ────────────────────────────────────────────────────────────────────
 TPU_COLOUR = (0.95, 0.42, 0.18)
 
@@ -357,5 +507,45 @@ def build_midsole_scene(*, res=(1280, 720), show_controls=False, headless=False,
                  headless=headless)
 
 
+def render(path, quick=False, **design):
+    """A headless path-traced picture: the medial half, cut heel to toe so the
+    struts thicken under the heel and the ball and thin out under the arch."""
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
+    sole = build_midsole(cut=True, **design)
+    print_design(sole)
+    (x0, y0, z0), (x1, y1, z1) = sole.sdf_bounds()
+    cz = 0.5 * (z0 + z1)
+    camera = Camera(pos=(300.0, 75.0, cz - 85.0), target=(-5.0, 24.0, cz - 8.0))
+    scene = Scene(name="Graded Lattice Midsole", res=res, camera=camera, objects=[sole], headless=True,
+                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False)
+    scene.show_bbox = False
+    scene.show_floor = False
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
+    scene.set_sun_lighting(direction=(0.6, 0.7, -0.4), color=(1.0, 0.97, 0.92), intensity=3.0)
+    scene.render_mode = "full"            # bounced light (the window opens in "low")
+    scene.save_image(path, samples=spp, bounces=4)
+    print(f"  wrote {path}")
+
+
+def _design_args(args) -> dict:
+    """--pressure grid.csv: a measured map, fitted, taken as the runner's own."""
+    if "--pressure" not in args:
+        return {}
+    xs, zs, grid = read_pressure_csv(args[args.index("--pressure") + 1])
+    peaks, base, rms = fit_pressure(xs, zs, grid)
+    print(f"  Pressure map: {len(zs)} x {len(xs)} grid, peak {np.nanmax(grid):.0f} kPa, fitted with "
+          f"{len(peaks)} Gaussians to {rms:.1f} kPa RMS")
+    return dict(peaks=peaks, base_kpa=base, body_mass=REFERENCE_MASS_KG)   # no rescaling
+
+
 if __name__ == "__main__":
-    build_midsole_scene(show_controls=True, cut="--cut" in sys.argv).start()
+    args = sys.argv[1:]
+    design = _design_args(args)
+    if "--compare" in args:
+        sole = build_midsole(**design)
+        print_design(sole)
+        print_compare(sole)
+    elif "--render" in args:
+        render(args[args.index("--render") + 1], quick="--quick" in args, **design)
+    else:
+        build_midsole_scene(show_controls=True, cut="--cut" in args, **design).start()

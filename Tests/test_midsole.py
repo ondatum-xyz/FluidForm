@@ -17,6 +17,13 @@ S6  Positive outside the bounds it reports
 S7  Footbed and outsole skins are continuous; the sides are open lattice
 S8  Footprint about US men's 9: length, ball and heel widths
 S9  --cut removes the lateral half and leaves the medial half
+S10 compare(): the graded sole compresses by the target strain everywhere
+    the foot loads it; a uniform lattice of the same mass compresses >= 2x as
+    much at its worst point and bottoms out; one sized for the worst point is
+    heavier; EVA is lighter but uneven
+S11 A pressure-plate CSV is read and fitted (the built-in map, sampled with
+    noise, comes back within a few kPa) and grades the sole the same way
+S12 --render draws the cut sole in the full look, without the bed or floor
 
 Run:
     python Tests/run_tests.py midsole
@@ -24,6 +31,7 @@ Run:
 """
 
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -211,9 +219,77 @@ def test_cut():
     _assert(np.array_equal(d_cut[med] < 0, d_whole[med] < 0), "medial half unchanged")
 
 
+def test_compare():
+    print("\nS10 Against the conventional soles")
+    r = em.compare(SOLE, h=2.0)
+    g, u, z, e = r["graded"], r["same_mass"], r["sized"], r["eva"]
+    t = SOLE.design.strain
+    _assert(abs(g["strain_max"] - t) < 0.01 and g["spread"] < 1.05,
+            "graded: the target strain everywhere the foot loads it",
+            f"peak {g['strain_max']:.3f}, spread {g['spread']:.2f}x")
+    _assert(g["bottomed"] == 0.0 and g["margin_min"] > 0.15, "graded: never bottoms out",
+            f"least margin {g['margin_min']:+.2f}")
+    _assert(abs(u["mass_g"] - g["mass_g"]) < 0.01 * g["mass_g"], "uniform: the same mass",
+            f"{u['mass_g']:.0f} vs {g['mass_g']:.0f} g")
+    _assert(r["peak_strain_ratio"] >= 2.0 and u["bottomed"] > 0.0,
+            "uniform, same mass: >= 2x the peak strain, and bottoms out",
+            f"{r['peak_strain_ratio']:.1f}x, {100 * u['bottomed']:.1f}% of the plan")
+    _assert(z["strain_max"] <= t + 1e-6 and r["sized_mass_ratio"] > 1.3,
+            "uniform, sized for the peak: heavier", f"{r['sized_mass_ratio']:.2f}x the mass")
+    _assert(abs(e["strain_max"] - t) < 1e-6 and e["mass_g"] < g["mass_g"] and e["spread"] > 2.0,
+            "EVA: same peak strain, lighter, uneven",
+            f"{e['mass_g']:.0f} g, spread {e['spread']:.1f}x, {r['eva_modulus_mpa']:.1f} MPa")
+
+
+def test_pressure_csv():
+    print("\nS11 A measured pressure map")
+    xs, zs = np.arange(-60.0, 61.0, 5.0), np.arange(0.0, 281.0, 5.0)
+    X, Z = np.meshgrid(xs, zs, indexing="ij")
+    truth = em.pressure(X, Z, K) * 1.1
+    a = np.full((len(zs) + 1, len(xs) + 1), np.nan)
+    a[0, 1:], a[1:, 0] = xs, zs
+    a[1:, 1:] = (truth + np.random.default_rng(3).normal(0.0, 5.0, truth.shape)).T
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "plate.csv"
+        np.savetxt(path, a, delimiter=",", fmt="%.2f")
+        rx, rz, grid = em.read_pressure_csv(path)
+    _assert(np.allclose(rx, xs) and np.allclose(rz, zs) and grid.shape == truth.shape,
+            "CSV read: x across, z down, cells kPa")
+    peaks, base, rms = em.fit_pressure(rx, rz, grid)
+    _assert(rms < 7.0, "fitted to the noise", f"{rms:.1f} kPa RMS (noise 5)")
+    sole = em.build_midsole(peaks=peaks, base_kpa=base, body_mass=em.REFERENCE_MASS_KG)
+    k = np.asarray(sole.sdf_params())
+    xp, zp = np.array([v[0] for v in em.STATIONS.values()]), np.array([v[1] for v in em.STATIONS.values()])
+    fit_p = em.pressure(xp, zp, k)
+    true_p = em.pressure(xp, zp, K) * 1.1
+    _assert(np.all(np.abs(fit_p - true_p) < 15.0), "pressure at heel, arch and ball",
+            f"{np.round(fit_p)} vs {np.round(true_p)} kPa")
+    _assert(sole.WGSL == SOLE.WGSL, "same number of peaks: the same shader")
+
+
+def test_render_setup():
+    print("\nS12 --render")
+    seen = {}
+
+    def fake_save(self, path, **kw):
+        seen.update(mode=self.render_mode, bbox=self.show_bbox, floor=self.show_floor,
+                    bv=self.build_volume, cut=self.objects[0].cut, **kw)
+
+    orig = em.Scene.save_image
+    em.Scene.save_image = fake_save
+    try:
+        em.render("unused.png", quick=True)
+    finally:
+        em.Scene.save_image = orig
+    _assert(seen.get("mode") == "full" and not seen["bbox"] and not seen["floor"] and seen["bv"] is None,
+            "full look, no bed, bounding box or floor")
+    _assert(seen.get("cut") is True, "the cut sole, so the grading shows in section")
+
+
 if __name__ == "__main__":
     for t in (test_parity, test_solid_fraction, test_grading, test_min_strut, test_lipschitz,
-              test_bounds, test_skins_and_sides, test_footprint, test_cut):
+              test_bounds, test_skins_and_sides, test_footprint, test_cut, test_compare,
+              test_pressure_csv, test_render_setup):
         t()
     print()
     if _failures:

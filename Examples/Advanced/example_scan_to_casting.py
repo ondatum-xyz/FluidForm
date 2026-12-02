@@ -1,79 +1,59 @@
 """
-Advanced: From a Scan to Two Production Parts (Lattice Part and Sand Mould)
-===========================================================================
-An imported STL (the Stanford Bunny, standing in for any 3D scan) becomes a
-signed distance field through `MeshObject`, and from there it is geometry like
-any other: offset, intersected, scaled, evaluated anywhere. This example turns
-the one scan into two parts a bureau would actually make, each against the
-conventional way of making it:
+Advanced: From a Scan to a Casting, through a Printed Sand Mould
+================================================================
+A part with no drawings, from a scan, to a casting. An imported STL (the
+Stanford Bunny: itself a 3D scan, standing in for an obsolete part nobody has
+drawings for) becomes a signed distance field through `MeshObject`, and from
+there it is geometry like any other: offset, scaled, flipped, cut, evaluated
+anywhere. Here it becomes a binder-jetted sand mould (drag and cope) to
+gravity-cast the part in A356, against the conventional way of making one:
 
-  Lightweight part, SLS nylon (left)
-      A PA12 bunny for selective laser sintering: a 2 mm skin (the scan's SDF
-      offset inward) round a *skeletal* gyroid core whose struts thicken
-      towards the skin, filleted into it. Two 8 mm powder-escape holes in the
-      base, and two bosses for M4 heat-set inserts so it bolts to a plinth.
-      Against the same bunny sintered solid: about 2.5x lighter, and at least
-      as stiff per gram in bending and in compression (a slice-by-slice
-      sandwich model, Gibson-Ashby for the core). Zero sealed powder pockets:
-      a skeletal gyroid's void is one connected labyrinth, where a sheet
-      gyroid's two labyrinths are cut by the skin into dead ends.
+  The part
+      The scan with its base faced 1 mm in, to a flat datum face (A) for
+      fixturing and inspection. The casting carries 2 mm of machining stock
+      under that face, so the first operation is facing it, and the riser
+      stands on the stock and comes off with it.
 
-  Printed sand mould for an aluminium casting (right)
-      A binder-jetted sand mould (drag and cope) to gravity-cast the bunny in
-      A356, poured upside down: ears down, base up. The cavity is the scan
-      grown by the alloy's pattern-maker's shrinkage, plus machining stock on
-      the base. Metal goes in through a basin, a Bernoulli-tapered sprue, a
-      standard 50 x 50 x 22 mm ceramic foam filter and a runner in the drag,
-      and rises into the head from below through two ingates sized to keep
-      the metal under Campbell's 0.5 m/s critical velocity. A blind,
-      dome-topped riser in an insulating sleeve, sized by Chvorinov's rule,
-      stands on the base face over the thickest section, so it comes off
-      when the base is faced and leaves no scar on the bunny; vents rise from
-      the one air trap in this pose (under the chin) and the base face.
-      Against
-      the conventional top-poured two-part block mould (a sprue straight down
-      into the back, which is where an earlier version of this example
-      poured): nearly 4x slower metal entering the cavity, so no surface
-      turbulence folding oxide films into the casting, and a fed casting
-      instead of an unfed one. Printing the mould is what makes this gating
-      possible without patterns or cores, and the scan's undercuts (ears,
-      head) don't matter: the mould is broken off the casting.
+  The mould
+      Poured upside down: ears down, datum face up. The cavity is the casting
+      grown by the alloy's pattern-maker's shrinkage. Metal goes in through a
+      basin, a Bernoulli-tapered sprue, a standard 50 x 50 x 22 mm ceramic
+      foam filter and a runner in the drag, and rises into the head from below
+      through two ingates sized to keep it under Campbell's 0.5 m/s critical
+      velocity. A blind, dome-topped riser in an insulating sleeve, sized by
+      Chvorinov's rule with 20% more feed metal than the casting needs, stands
+      on the stock over the thickest section, so it leaves no scar on the
+      part; vents rise from the one air trap in this pose (under the chin)
+      and from the stock face.
 
-The middle object is the casting as poured: metal in every cavity and channel,
-the shape that comes out of the sand before the gating and riser are cut off.
+  Against the conventional top-poured two-part block mould (a sprue straight
+  down onto the back): nearly 4x slower metal entering the cavity (0.40
+  against 1.54 m/s, over the critical 0.5), so no surface turbulence folding
+  oxide films into the casting, and a fed casting instead of an unfed one.
+  Printing the mould is what makes this gating possible without patterns or
+  cores, and the scan's undercuts (ears, head) don't matter: the mould is
+  broken off the casting.
+
+The picture is the mould opened: the drag on the plate, the cope turned over
+beside it, both cut through the gating, and the casting as poured (metal in
+every cavity and channel, before the gating and riser are cut off) lifted
+out of the drag.
 
 All parts are `CustomSDF`s (WGSL plus NumPy, no Taichi) that read the
 imported bunny's distance as an input (`sdf_inputs`): no grid bakes or voxel
-booleans, so the skin, lattice and cavity are as accurate as the import grid.
+booleans, so the cavity is as accurate as the import grid.
 
 Numbers and assumptions
 -----------------------
-    SLS part    PA12 (EOS PA 2200 class): 0.93 g/cm^3, E = 1.7 GPa as
-                sintered. Smallest feature 0.8 mm, escape holes at least 5 mm,
-                two or more (common bureau guidance; check your bureau's).
-                Overhangs don't apply: the powder bed holds the part up. A
-                void thinner than about 0.5 mm (the laser spot) fuses shut, so
-                the powder check counts sealed voids at least that thick.
     import      the bunny's field is exact within 4 voxels of the surface and
-                a lower bound within about one voxel diagonal deeper in (the
-                skin and the strut grading read it 2-30 mm deep). Off the
-                import grid the mould takes the larger of the nearest grid value
-                and the box bound, so the field stays 1.25-Lipschitz.
-    lattice     skeletal gyroid, 12 mm cell; solid where g > tau, tau = 1.0
-                deep inside (17% dense) falling to 0.7 under the skin (27%).
-    stiffness   each 1 mm horizontal slice is a section: skin at the PA12
-                modulus, core homogenised with Gibson & Ashby's open-cell
-                (bending-dominated) law E*/Es = C1 (rho*/rho_s)^2, C1 = 1
-                (Cellular Solids, 2nd ed. 1997, eq. 5.6). Cantilever from the
-                base with a sideways load at the top (two directions), and
-                vertical compression; stiffness per gram against the solid part.
-    inserts     M4 heat-set inserts: 5.6 mm hole, 8 mm deep, in 14 mm solid
-                bosses (typical insert-maker values; check the insert's table),
-                filleted 1.5 mm into the lattice: enough to fill the corner
-                slivers where powder lodges, short of closing a labyrinth throat.
+                a lower bound within about one voxel diagonal deeper in. Off
+                the import grid the mould takes the larger of the nearest grid
+                value and the box bound, so the field stays 1.25-Lipschitz.
     casting     A356, 2.68 g/cm^3 solid, 2.38 g/cm^3 liquid. Pattern-maker's
-                shrinkage 1.3% (cavity scaled by 1.013); 2 mm machining stock
-                on the base, faced flat after casting (ISO 8062-3 RMA grade
+                shrinkage 1.3% (cavity scaled by 1.013). The datum face is the
+                scan's section 1 mm above its base (the scan's own base edge is
+                rounded); the casting runs that outline 2 mm further down as
+                machining stock, faced off after casting (ISO 8062-3 RMA grade
                 range for a 100 mm sand-cast part: check the standard before
                 cutting metal).
     gating      Campbell's critical velocity 0.5 m/s (Castings, 2nd ed. 2003):
@@ -84,18 +64,19 @@ Numbers and assumptions
                 Fill time 8 s. Filter: 50 x 50 x 22 mm ceramic foam (a standard
                 size; check your supplier's) in a 0.5 mm clearance seat.
     feeding     Chvorinov t = B (V/A)^2: riser modulus at least 1.2x the
-                casting's (Wlodawer); feed volume for 5% volumetric
-                solidification shrinkage at 14% riser efficiency (plain sand
-                feeder, Campbell) as the conventional mould would need; here the
-                riser sits in an insulating sleeve instead: 30% efficiency and
-                a modulus extension factor of 1.25 (typical insulating-sleeve
-                values; check the sleeve maker's data), M = V / (A_bare +
-                A_sleeved / 1.25). It is blind and dome-topped (a sphere is the
-                most modulus for its volume) and stands wholly on the base face,
-                its axis within its radius less 8 mm of the hot spot's, which is
-                about 30 mm under the face. A printed pencil core through the sleeve's
-                crown keeps it open to the air. Smallest diameter first, then
-                lowest.
+                casting's (Wlodawer); feed metal for 5% volumetric
+                solidification shrinkage at the riser's efficiency, 14% for a
+                plain sand feeder (Campbell) as the conventional mould would
+                need, 30% here in an insulating sleeve with a modulus extension
+                factor of 1.25 (typical insulating-sleeve values; check the
+                sleeve maker's data), M = V / (A_bare + A_sleeved / 1.25). The
+                riser holds 1.2x that feed metal: sized to exactly 1.0x it would
+                have nothing in hand for a hotter pour or a slower sleeve. It is
+                blind and dome-topped (a sphere is the most modulus for its
+                volume) and stands wholly on the stock face, its axis within its
+                radius less 8 mm of the hot spot's, which is about 30 mm under
+                the face. A printed pencil core through the sleeve's crown keeps
+                it open to the air. Smallest diameter first, then lowest.
     mould       printed silica sand, 1.5 g/cm^3; at least 20 mm of sand round
                 every cavity and channel. Cope lift from the metal
                 F = rho g (A H - V) (projected area A, head H above the
@@ -106,22 +87,22 @@ Numbers and assumptions
                 point of the back. Metal entering its cavity falls from the
                 basin level to the cavity floor under the sprue.
 
-Export
-------
-    python Examples/Advanced/example_mesh_lattice_mould.py --export
+Export and render
+-----------------
+    python Examples/Advanced/example_scan_to_casting.py --export [--res 320]
 
-writes `exports/bunny_lattice.stl`, `exports/bunny_mould_drag.stl` and
-`exports/bunny_mould_cope.stl` via Marching Cubes and exits. `--res N` sets the
-samples along each part's longest axis (default 320; the struts are about
-2.6 mm at their thinnest, so don't go much below 200). `--render out.png` path-traces the scene.
+writes `exports/bunny_mould_drag.stl` and `exports/bunny_mould_cope.stl` via
+Marching Cubes and exits; `--res N` sets the samples along each part's longest
+axis. `--render out.png [--quick] [--samples N]` path-traces the opened mould
+(1600 x 1000 at 256 samples; `--quick` is 800 x 500 at 24).
 
 Requires:
     Examples/Models/Stanford_Bunny_sample.stl
 
 Run (from the repository root; the bunny's path is relative to it):
-    python Examples/Advanced/example_mesh_lattice_mould.py                       # viewer
-    python Examples/Advanced/example_mesh_lattice_mould.py --export [--res 320]  # STLs of the printed parts, in exports/
-    python Examples/Advanced/example_mesh_lattice_mould.py --render out.png [--samples 128]
+    python Examples/Advanced/example_scan_to_casting.py                       # viewer
+    python Examples/Advanced/example_scan_to_casting.py --export [--res 320]  # STLs of the mould, in exports/
+    python Examples/Advanced/example_scan_to_casting.py --render out.png [--quick]
 """
 
 import argparse
@@ -136,28 +117,10 @@ from fluidform import (
 
 STL_PATH = "Examples/Models/Stanford_Bunny_sample.stl"
 
-# ── Lightweight part: SLS PA12 ───────────────────────────────────────────────
-SKIN = 2.0              # mm, solid skin
-CELL = 12.0             # mm, gyroid cell
-TAU_DEEP = 1.0          # strut level set deep inside (17% dense)
-TAU_GRADE = 0.3         # how much lower it falls just under the skin (thicker struts)
-GRADE_LEN = 8.0         # mm, e-folding depth of that grading
-FILLET = 1.0            # mm, strut-to-skin fillet
-ESCAPE_D = 8.0          # mm, powder-escape holes (two)
-MIN_FEATURE = 0.8       # mm, SLS PA12 smallest wall / strut
-INSERT_D, INSERT_DEPTH = 5.6, 8.0     # mm, M4 heat-set insert hole
-BOSS_D, BOSS_H = 14.0, 14.0           # mm, solid boss round each insert
-BOSS_FILLET = 1.5                     # mm, boss-to-lattice fillet: fills the corner slivers where
-                                      # powder would lodge, short of closing a labyrinth throat
-RHO_PA12 = 0.93         # g/cm^3
-E_PA12 = 1700.0         # MPa
-GA_C1 = 1.0             # Gibson-Ashby open-cell coefficient
-_K = 2.0 * math.pi / CELL
-_GN = math.sqrt(3.0) * _K   # max |grad g|: dividing by it keeps the strut field 1-Lipschitz
-
 # ── Casting: A356 in printed sand ────────────────────────────────────────────
 SHRINK = 1.013          # pattern-maker's shrinkage
-STOCK = 2.0             # mm, machining stock on the base
+DATUM_CUT = 1.0         # mm, the scan's base faced this far in to a flat datum face (A)
+STOCK = 2.0             # mm, machining stock under the datum face
 RHO_AL, RHO_AL_LIQ = 2.68, 2.38    # g/cm^3
 V_CRIT = 0.5            # m/s, Campbell's critical velocity
 V_GATE = 0.4            # m/s, design ingate velocity at the highest head
@@ -170,6 +133,7 @@ SLEEVE_MEF = 1.25       # the sleeve's modulus extension factor (check the sleev
 SLEEVE_T = 8.0          # mm, sleeve wall (side and dome)
 PENCIL_DEPTH, PENCIL_R = 0.3, 6.0   # Williams pencil core: depth into the dome (x D), radius at the apex
 MOD_FACTOR = 1.2        # riser modulus / casting modulus
+FEED_MARGIN = 1.2       # riser feed volume / the feed metal the casting needs
 FILTER = (50.0, 22.0)   # mm, ceramic foam filter: square side, thickness
 FILTER_CLEAR = 0.5      # mm, seat clearance
 FILTER_LEDGE = 5.0      # mm, the filter rests on this ledge round the well
@@ -185,10 +149,11 @@ KEY_R0, KEY_R1, KEY_H = 10.0, 2.0, 8.0   # mm, 45 deg locating cones on the drag
 KEY_CLEAR = 0.5         # mm
 CONV_MARGIN = 12.0      # mm, the conventional block's margin round the bunny
 
+TURNED = (1.0, 0.0, 0.0, 0.0)   # quaternion (x, y, z, w): half a turn about x, for the cope opened
+
 # Materials, as GeometryObject keyword arguments.
-NYLON = dict(color=(0.86, 0.85, 0.80), metallic=0.0, roughness=0.75)   # as-sintered PA12
-SAND = dict(color=(0.72, 0.62, 0.47), metallic=0.0, roughness=0.95)
-ALUMINIUM = dict(color=(0.80, 0.81, 0.83), metallic=1.0, roughness=0.35)
+SAND = dict(color=(0.38, 0.29, 0.19), metallic=0.0, roughness=0.95)       # printed silica sand, binder-cured
+ALUMINIUM = dict(color=(0.62, 0.63, 0.66), metallic=1.0, roughness=0.4)   # as cast
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -229,11 +194,20 @@ def flip(q, flip_h):
     return np.asarray(q, np.float64) * np.array([1.0, -1.0, -1.0]) + np.array([0.0, flip_h, 0.0])
 
 
+def finished_field(bunny_fn, u):
+    """The finished part in the bunny's frame: the scan with its base faced
+    DATUM_CUT in, to a flat datum face (A) at y = DATUM_CUT."""
+    return np.maximum(bunny_fn(u), DATUM_CUT - u[:, 1])
+
+
 def cavity_field(bunny_fn, u):
-    """The cavity in the bunny's frame (unscaled): the scan, plus the machining
-    stock under the base (its footprint run STOCK down)."""
-    up = np.array([0.0, STOCK, 0.0])
-    return np.minimum(bunny_fn(u), np.maximum(bunny_fn(u + up), u[:, 1] - 0.5))
+    """The casting in the bunny's frame (unscaled): the scan, with the datum
+    face's outline run STOCK below the face as machining stock. Reading the scan
+    at the point projected up onto the face's plane extrudes that outline, and
+    keeps the field as Lipschitz as the scan's."""
+    up = u.copy()
+    up[:, 1] = np.maximum(up[:, 1], DATUM_CUT)
+    return np.maximum(np.minimum(bunny_fn(u), bunny_fn(up)), (DATUM_CUT - STOCK) - u[:, 1])
 
 
 def riser_modulus(d, neck, hc):
@@ -248,7 +222,7 @@ def riser_modulus(d, neck, hc):
 
 
 class Design:
-    """Everything placed from the scan: lattice features, the gating system and
+    """Everything placed from the scan: the gating system and
     its sizes (from the casting models), the mould blocks."""
 
     def __init__(self, bunny, h=1.0):
@@ -263,33 +237,7 @@ class Design:
         self.axes = ax
         P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
         self.D = B(P).reshape(len(ax[0]), len(ax[1]), len(ax[2]))   # the scan's field on a 1 mm grid
-        self._lattice_features()
         self._casting()
-
-    # -- lattice part ----------------------------------------------------------
-    def _lattice_features(self):
-        """Two escape holes and two insert bosses in the base, where the part is
-        deep enough above them: bosses as far apart as possible, holes as far
-        apart as possible clear of the bosses."""
-        from scipy import ndimage
-        D, h, ax = self.D, self.h, self.axes
-        X, Z = np.meshgrid(ax[0], ax[2], indexing="ij")
-        xz = np.stack([X.ravel(), Z.ravel()], 1)
-        clear = (ndimage.distance_transform_edt(D[:, 0, :] < 0) * h).ravel()   # to the footprint's edge
-
-        def depth_at(y):
-            return -D[:, min(int(y / h), D.shape[1] - 1), :].ravel()
-
-        ok_boss = (clear >= 0.5 * BOSS_D + 2.0) & (depth_at(BOSS_H) >= 0.5 * BOSS_D + 2.0)
-        ok_hole = (clear >= 0.5 * ESCAPE_D + 2.0) & (depth_at(SKIN + 6.0) >= SKIN + 4.0)
-        if ok_boss.sum() < 2 or ok_hole.sum() < 2:
-            raise RuntimeError("the base is too small for two bosses and two escape holes")
-        self.bosses = list(_farthest_pair(xz[ok_boss]))
-        far = np.min([np.linalg.norm(xz - b, axis=1) for b in self.bosses], axis=0) > 0.5 * (BOSS_D + ESCAPE_D) + 8.0
-        cand = xz[ok_hole & far]
-        if len(cand) < 2:
-            raise RuntimeError("no room for the escape holes clear of the bosses")
-        self.holes = list(_farthest_pair(cand))
 
     # -- casting and mould -------------------------------------------------------
     def _casting(self):
@@ -298,10 +246,21 @@ class Design:
         cut off when the base is faced, and the metal comes in low, into the head."""
         from scipy import ndimage
         s, h = SHRINK, self.h
-        # Casting (room temperature) and cavity volumes; the stock adds the base slice.
-        foot = self.D[:, 0, :] < 0
-        self.stock_mm3 = float(foot.sum() * h * h * STOCK)
-        self.v_cast = self.volume_mm3 + self.stock_mm3                  # mm^3, as machined + stock
+        # Volumes at room temperature: the finished part (the scan less what the datum cut
+        # takes off its base), the stock under the face, the casting, and the cavity.
+        B = _bunny_fn(self.bunny)
+        a = 0.25
+        X, Z = np.meshgrid(np.arange(self.lo[0] + 0.5 * a, self.hi[0], a),
+                           np.arange(self.lo[2] + 0.5 * a, self.hi[2], a), indexing="ij")
+
+        def area(y):
+            return float((B(np.stack([X.ravel(), np.full(X.size, y), Z.ravel()], 1)) < 0).sum()) * a * a
+
+        self.datum_area = area(DATUM_CUT)                               # mm^2, the datum face
+        cut = [area(y) for y in np.arange(0.5 * a, DATUM_CUT, a)]
+        self.v_finished = self.volume_mm3 - float(np.sum(cut)) * a
+        self.stock_mm3 = self.datum_area * STOCK                        # faced off after casting
+        self.v_cast = self.v_finished + self.stock_mm3                  # mm^3, the casting less its gating
         self.v_cavity = self.v_cast * s ** 3
         self.modulus = (self.volume_mm3 / self.area_mm2)                # mm, V/A of the casting
 
@@ -309,7 +268,7 @@ class Design:
         lo, hi = self.lo, self.hi
         self.flip_h = float(lo[1] + hi[1])
         cax = [np.arange(lo[0] + 0.5 * h, hi[0], h),
-               np.arange(lo[1] - 1.5, hi[1] + STOCK + 1.5, h),
+               np.arange(lo[1] - 1.5, hi[1] - (DATUM_CUT - STOCK) + 1.5, h),
                np.arange(-hi[2] + 0.5 * h, -lo[2], h)]
         P = np.stack(np.meshgrid(*cax, indexing="ij"), -1).reshape(-1, 3)
         self.cax = cax
@@ -318,7 +277,7 @@ class Design:
         ny = inside.shape[1]
         self._col_top = np.where(inside.any(axis=1), cax[1][ny - 1 - np.argmax(inside[:, ::-1, :], axis=1)], -np.inf)
         self.clo = np.array([lo[0], self.flip_h - hi[1], -hi[2]]) * s   # the cavity's box, mould frame
-        self.chi = np.array([hi[0], self.flip_h - lo[1] + STOCK, -lo[2]]) * s
+        self.chi = np.array([hi[0], self.flip_h - (DATUM_CUT - STOCK), -lo[2]]) * s
         self.y_p = float(self.clo[1])                                   # parting plane: the ear tips
 
         # Riser: blind, dome-topped, in an insulating sleeve, on the base face over the
@@ -397,7 +356,8 @@ class Design:
 
     def _size_riser(self):
         """The smallest-diameter, then lowest, riser that out-lasts the casting
-        (modulus MOD_FACTOR x its own) and holds the feed metal. It stands on the
+        (modulus MOD_FACTOR x its own) and holds FEED_MARGIN x the feed metal it
+        needs (the volume shrinkage at the sleeve's efficiency). It stands on the
         base face, wholly on it, with its axis within its radius less 8 mm of the
         hot spot's, so it sits over the thickest section; the sleeve rests on the
         face too, and nothing of the riser reaches below it."""
@@ -412,7 +372,7 @@ class Design:
             r = 0.5 * d_r
             for hc in (0.0, 0.25 * d_r, 0.5 * d_r, 0.75 * d_r):
                 m, v = riser_modulus(d_r, 0.0, hc)
-                if m < need_m or v < need_v:
+                if m < need_m or v < FEED_MARGIN * need_v:
                     continue
                 for dx in np.arange(-15.0, 15.1, 2.5):
                     for dz in np.arange(-15.0, 15.1, 2.5):
@@ -529,7 +489,7 @@ class Design:
 #  Parts: WGSL (the renderer) and NumPy (everything else), step for step
 # ═══════════════════════════════════════════════════════════════════════════
 
-LATTICE, DRAG, COPE, CASTING = range(4)
+DRAG, COPE, CASTING = range(3)
 
 
 def _f(v):
@@ -539,10 +499,6 @@ def _f(v):
 
 
 _WGSL_HELPERS = """
-fn PFX_smin(a: f32, c: f32, k: f32) -> f32 {
-    let h = max(k - abs(a - c), 0.0) / k;
-    return min(a, c) - h * h * k * 0.25;
-}
 fn PFX_box(q: vec3<f32>, h: vec3<f32>) -> f32 {
     let d = abs(q) - h;
     return length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);
@@ -561,11 +517,6 @@ fn PFX_cone(p: vec3<f32>, cx: f32, cz: f32, y0: f32, y1: f32, r0: f32, r1: f32) 
     return max((length(vec2<f32>(p.x - cx, p.z - cz)) - r) / sqrt(1.0 + sl * sl), max(y0 - p.y, p.y - y1));
 }
 """
-
-
-def _np_smin(a, c, k):
-    h = np.maximum(k - np.abs(a - c), 0.0) / k
-    return np.minimum(a, c) - h * h * k * 0.25
 
 
 def _prim_np(kind, a, p):
@@ -608,19 +559,21 @@ class BunnyPart(CustomSDF):
     """One part made from the imported bunny's SDF (its input), selected by `part`."""
 
     # The imported field itself measures up to 1.18 (the trilinear distance transform beyond the
-    # exact band); the strut term is divided by its own gradient bound and the grading adds 4%.
+    # exact band), and the shrinkage scaling leaves that unchanged.
     LIPSCHITZ = 1.25
 
-    def __init__(self, part, design, offset, cutaway=True, **kwargs):
+    def __init__(self, part, design, offset, cutaway=True, cut_side=1.0, orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(center=tuple(float(c) for c in offset), **kwargs)
+        self.orientation = orientation
         self.offset = np.array(offset, np.float64)
         g = design
         self.part, self.design, self.bunny = part, g, g.bunny
-        self.cutaway = bool(cutaway) and part in (LATTICE, COPE)
+        # View only: a section through the gating, z = the sprue's z, removing the side
+        # cut_side points to (+1: z beyond it; -1: z short of it, for a half turned over).
+        self.cutaway = bool(cutaway) and part in (DRAG, COPE)
+        self.cut_side = float(cut_side)
         pad = 2.0
-        if part == LATTICE:
-            lo, hi = g.lo - pad, g.hi + pad
-        elif part == CASTING:
+        if part == CASTING:
             lo = np.array([g.block_lo[0], g.y_well_bot, g.block_lo[2]]) - pad
             hi = np.array([g.block_hi[0], g.y_level, g.block_hi[2]]) + pad
         else:
@@ -655,63 +608,25 @@ class BunnyPart(CustomSDF):
         return self._lo, self._hi
 
     def sdf_numpy(self, p, k, bunny):
-        p = np.asarray(p, np.float64)
-        if self.part == LATTICE:
-            return self._lattice_np(p, bunny)
-        return self._mould_np(p, bunny)
+        return self._mould_np(np.asarray(p, np.float64), bunny)
 
     def local(self, p, backend="numpy"):
         """The field at points given in the part's own frame."""
         p = np.asarray(p, np.float64)
         if backend == "numpy":
             return self.sdf_numpy(p, None, _bunny_fn(self.bunny))
-        return np.concatenate([np.asarray(self.evaluate(p[i:i + 2_000_000] + self.offset, backend=backend), np.float64)
-                               for i in range(0, len(p), 2_000_000)])
+        w = self.to_world(p)
+        return np.concatenate([np.asarray(self.evaluate(w[i:i + 2_000_000], backend=backend), np.float64)
+                               for i in range(0, len(w), 2_000_000)])
 
-    # -- lattice ----------------------------------------------------------------
-
-    def _lattice_wgsl(self):
-        F, g = _f, self.design
-        s = [
-            "let d = PFX_in0(p);",
-            f"let skin = max(d, -(d + {F(SKIN)}));",
-            "// Skeletal gyroid: solid where g > tau; tau falls (struts thicken) towards the skin.",
-            f"let q = p * {F(_K)};",
-            "let gy = sin(q.x) * cos(q.y) + sin(q.y) * cos(q.z) + sin(q.z) * cos(q.x);",
-            f"let tau = {F(TAU_DEEP)} - {F(TAU_GRADE)} * exp(min(d + {F(SKIN)}, 0.0) / {F(GRADE_LEN)});",
-            f"let core = max((tau - gy) / {F(_GN)}, d);",
-            f"var solid = PFX_smin(skin, core, {F(FILLET)});",
-            "// Insert bosses, then their holes and the powder-escape holes, all from the base.",
-        ]
-        for x, z in g.bosses:
-            s.append(f"solid = max(PFX_smin(solid, PFX_cyl(p, {F(x)}, {F(z)}, -1.0, {F(BOSS_H)}, {F(0.5 * BOSS_D)}), {F(BOSS_FILLET)}), d);")
-        for x, z in g.bosses:
-            s.append(f"solid = max(solid, -PFX_cyl(p, {F(x)}, {F(z)}, -1.0, {F(INSERT_DEPTH)}, {F(0.5 * INSERT_D)}));")
-        for x, z in g.holes:
-            s.append(f"solid = max(solid, -PFX_cyl(p, {F(x)}, {F(z)}, -1.0, {F(SKIN + 3.0)}, {F(0.5 * ESCAPE_D)}));")
-        if self.cutaway:
-            s.append("solid = max(solid, min(p.x, p.z));     // view only: remove the +x, +z quarter")
-        s.append("return solid;")
-        return s
-
-    def _lattice_np(self, p, bunny):
-        g = self.design
-        d = bunny(p)
-        skin = np.maximum(d, -(d + SKIN))
-        q = p * _K
-        gy = np.sin(q[:, 0]) * np.cos(q[:, 1]) + np.sin(q[:, 1]) * np.cos(q[:, 2]) + np.sin(q[:, 2]) * np.cos(q[:, 0])
-        tau = TAU_DEEP - TAU_GRADE * np.exp(np.minimum(d + SKIN, 0.0) / GRADE_LEN)
-        core = np.maximum((tau - gy) / _GN, d)
-        solid = _np_smin(skin, core, FILLET)
-        for x, z in g.bosses:
-            solid = np.maximum(_np_smin(solid, _prim_np("cyl", (x, z, -1.0, BOSS_H, 0.5 * BOSS_D), p), BOSS_FILLET), d)
-        for x, z in g.bosses:
-            solid = np.maximum(solid, -_prim_np("cyl", (x, z, -1.0, INSERT_DEPTH, 0.5 * INSERT_D), p))
-        for x, z in g.holes:
-            solid = np.maximum(solid, -_prim_np("cyl", (x, z, -1.0, SKIN + 3.0, 0.5 * ESCAPE_D), p))
-        if self.cutaway:
-            solid = np.maximum(solid, np.minimum(p[:, 0], p[:, 2]))
-        return solid
+    def to_world(self, p):
+        """Points in the part's own frame to the world's: turned over if it is, then placed."""
+        p = np.asarray(p, np.float64)
+        if tuple(self.orientation) == TURNED:
+            p = p * np.array([1.0, -1.0, -1.0])
+        elif tuple(self.orientation) != (0.0, 0.0, 0.0, 1.0):
+            raise ValueError("a part is either upright or turned over")
+        return p + self.offset
 
     # -- mould and casting -------------------------------------------------------
 
@@ -731,9 +646,9 @@ class BunnyPart(CustomSDF):
              "// poured upside down (turned 180 deg about x).",
              f"let sp = p / {F(SHRINK)};",
              f"let u = vec3<f32>(sp.x, {F(g.flip_h)} - sp.y, -sp.z);",
-             f"let su = u + vec3<f32>(0.0, {F(STOCK)}, 0.0);"]
+             f"let su = vec3<f32>(u.x, max(u.y, {F(DATUM_CUT)}), u.z);   // onto the datum face's plane"]
         s += self._far_bunny_wgsl("b0", "u") + self._far_bunny_wgsl("b1", "su")
-        s.append(f"let cav = min(b0, max(b1, u.y - 0.5)) * {F(SHRINK)};")
+        s.append(f"let cav = max(min(b0, b1), {F(DATUM_CUT - STOCK)} - u.y) * {F(SHRINK)};")
         s += _group_wgsl("cv", pr["cope"])
         s += _group_wgsl("dv", pr["drag"])
         s += _group_wgsl("seat", pr["seat"])
@@ -752,13 +667,15 @@ class BunnyPart(CustomSDF):
             s += [f"var d = max(block, p.y - {F(g.y_p)});",
                   "d = max(d, -dv);",
                   "d = min(d, keys);                    // locating cones stand on the parting face"]
+            if self.cutaway:
+                s.append(f"d = max(d, {F(self.cut_side)} * (p.z - {F(self.cut_z)}));   // view only: section through the gating")
         else:
             s += _group_wgsl("boss", pr["boss"])
             s += [f"var d = min(max(block, {F(g.y_p)} - p.y), boss);",
                   "d = max(d, -cope_void);",
                   f"d = max(d, -(keys - {F(KEY_CLEAR)}));        // their sockets"]
             if self.cutaway:
-                s.append(f"d = max(d, p.z - {F(self.cut_z)});        // view only: section through the sprue")
+                s.append(f"d = max(d, {F(self.cut_side)} * (p.z - {F(self.cut_z)}));   // view only: section through the gating")
         s.append("return d;")
         return s
 
@@ -791,83 +708,24 @@ class BunnyPart(CustomSDF):
         if self.part == DRAG:
             d = np.maximum(block, p[:, 1] - g.y_p)
             d = np.maximum(d, -dv)
-            return np.minimum(d, keys)
+            d = np.minimum(d, keys)
+            if self.cutaway:
+                d = np.maximum(d, self.cut_side * (p[:, 2] - self.cut_z))
+            return d
         d = np.minimum(np.maximum(block, g.y_p - p[:, 1]), _group_np(pr["boss"], p))
         d = np.maximum(d, -cope_void)
         d = np.maximum(d, -(keys - KEY_CLEAR))
         if self.cutaway:
-            d = np.maximum(d, p[:, 2] - self.cut_z)
+            d = np.maximum(d, self.cut_side * (p[:, 2] - self.cut_z))
         return d
 
     def _wgsl(self):
-        body = self._lattice_wgsl() if self.part == LATTICE else self._mould_wgsl()
-        return "\n".join("    " + x for x in body)
+        return "\n".join("    " + x for x in self._mould_wgsl())
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  Models: the lattice part against solid, the mould against top pouring
+#  Models: the printed mould against the top-poured one
 # ═══════════════════════════════════════════════════════════════════════════
-
-def _gyroid_fraction():
-    """Solid fraction of {g > tau} against tau, for the homogenised core."""
-    u = np.random.default_rng(1).random((400_000, 3)) * 2.0 * math.pi
-    g = np.sin(u[:, 0]) * np.cos(u[:, 1]) + np.sin(u[:, 1]) * np.cos(u[:, 2]) + np.sin(u[:, 2]) * np.cos(u[:, 0])
-    taus = np.linspace(0.0, 1.5, 61)
-    return taus, np.array([(g > t).mean() for t in taus])
-
-
-def lattice_model(design, h=1.0, homogenised=False):
-    """Mass and stiffness of the lattice part against the same bunny solid.
-
-    Mass from the part's own field, whole (or, with `homogenised`, from the
-    core's solid fraction).
-    Stiffness: each horizontal slice of h is a section; skin voxels carry the
-    PA12 modulus, core voxels Gibson-Ashby's C1 rho^2 of it. Bending: a
-    cantilever from the base with a unit load at the top, compliance
-    sum (H - y)^2 / EI(y) dy about each horizontal axis; compression: sum dy / EA.
-    """
-    g = design
-    B = _bunny_fn(g.bunny)
-    ax = [np.arange(g.lo[i] + 0.5 * h, g.hi[i], h) for i in range(3)]
-    P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
-    shape = (len(ax[0]), len(ax[1]), len(ax[2]))
-    d = B(P)
-    inside = d < 0
-    taus, phis = _gyroid_fraction()
-    tau = TAU_DEEP - TAU_GRADE * np.exp(np.minimum(d + SKIN, 0.0) / GRADE_LEN)
-    phi = np.interp(tau, taus, phis)
-    skin = d > -(SKIN + 0.25 * FILLET)
-    rho = np.where(skin, 1.0, phi) * inside
-    E_lat = (np.where(skin, E_PA12, E_PA12 * GA_C1 * phi ** 2) * inside).reshape(shape)
-    E_sol = (E_PA12 * inside).reshape(shape)
-    if homogenised:
-        m_lat = float(rho.sum()) * h ** 3 * RHO_PA12 * 1e-3
-    else:
-        whole = BunnyPart(LATTICE, g, (0.0, 0.0, 0.0), cutaway=False)
-        m_lat = float((whole.local(P) < 0).sum()) * h ** 3 * RHO_PA12 * 1e-3
-    m_sol = float(inside.sum()) * h ** 3 * RHO_PA12 * 1e-3
-
-    def stiffness(E):
-        H = g.hi[1]
-        X, Z = np.meshgrid(ax[0], ax[2], indexing="ij")
-        cx = cz = ca = 0.0
-        for j, y in enumerate(ax[1]):
-            e = E[:, j, :]
-            if e.sum() <= 0:
-                continue
-            xc, zc = (e * X).sum() / e.sum(), (e * Z).sum() / e.sum()
-            cx += (H - y) ** 2 / ((e * (X - xc) ** 2).sum() * h * h) * h
-            cz += (H - y) ** 2 / ((e * (Z - zc) ** 2).sum() * h * h) * h
-            ca += h / (e.sum() * h * h)
-        return {"bend_x": 1.0 / cx, "bend_z": 1.0 / cz, "axial": 1.0 / ca}
-
-    k_lat, k_sol = stiffness(E_lat), stiffness(E_sol)
-    ratio = {c: k_lat[c] / k_sol[c] for c in k_lat}
-    return {"mass_g": m_lat, "solid_mass_g": m_sol, "mass_ratio": m_sol / m_lat,
-            "stiffness_ratio": ratio, "specific_ratio": {c: ratio[c] * m_sol / m_lat for c in ratio},
-            "density_deep": float(np.interp(TAU_DEEP, taus, phis)),
-            "density_skin": float(np.interp(TAU_DEEP - TAU_GRADE, taus, phis))}
-
 
 def conventional_top_pour(design):
     """The baseline: a block CONV_MARGIN larger than the bunny, poured through
@@ -910,42 +768,39 @@ def casting_model(design):
     return {"v_gate": v_gate, "v_baseline": base["v_entry"], "velocity_ratio": base["v_entry"] / v_gate,
             "baseline": base, "fill_time": g.fill_time, "q_max_cm3s": g.q_max * 1e-3,
             "modulus_cast": g.modulus, "modulus_riser": m_r, "riser_volume": v_riser, "feed_need": feed_need,
-            "casting_g": g.v_cast * RHO_AL * 1e-3, "poured_g": poured,
+            "casting_g": g.v_cast * RHO_AL * 1e-3, "poured_g": poured, "finished_g": g.v_finished * RHO_AL * 1e-3,
+            "stock_g": g.stock_mm3 * RHO_AL * 1e-3, "feed_margin": v_riser / feed_need,
             "lift_n": lift_n, "cope_weight_n": w_cope, "clamp_n": max(0.0, 1.5 * lift_n - w_cope)}
 
 
-def print_report(design, lat=None, cast=None):
+def print_report(design, cast=None):
     g = design
-    lat = lat or lattice_model(g)
     cast = cast or casting_model(g)
-    print("  Lightweight part (SLS PA12) against the same bunny sintered solid:")
-    print(f"    mass {lat['mass_g']:.0f} g vs {lat['solid_mass_g']:.0f} g ({lat['mass_ratio']:.1f}x lighter); "
-          f"core {100 * lat['density_skin']:.0f}% dense under the skin, {100 * lat['density_deep']:.0f}% deep")
-    for c, name in (("bend_x", "bending (x)"), ("bend_z", "bending (z)"), ("axial", "compression")):
-        print(f"    {name:12s} {100 * lat['stiffness_ratio'][c]:3.0f}% of solid's stiffness, "
-              f"{lat['specific_ratio'][c]:.2f}x per gram")
-    print(f"    escape holes 2 x {ESCAPE_D:g} mm; inserts 2 x M4 ({INSERT_D:g} mm x {INSERT_DEPTH:g} mm)")
     b = cast["baseline"]
-    print("  Sand mould (A356) against the conventional top-poured block mould:")
+    print("  Bunny scan to an A356 casting, through a printed sand mould, against the top-poured block mould:")
     print(f"    metal entering the cavity {cast['v_gate']:.2f} m/s (bottom gated, filtered) vs "
           f"{cast['v_baseline']:.2f} m/s falling {b['fall_mm']:.0f} mm ({cast['velocity_ratio']:.1f}x slower; "
           f"critical {V_CRIT} m/s)")
     print(f"    fill {cast['fill_time']:.1f} s at up to {cast['q_max_cm3s']:.0f} cm^3/s; choke "
           f"{2 * g.r_choke:.1f} mm, sprue top {2 * g.r_sprue_top:.1f} mm, ingates 2 x {GATE_W:g} x {g.gate_l:.1f} mm")
-    print(f"    riser {g.riser_d:g} mm, dome-topped in an insulating sleeve ({SLEEVE_T:g} mm wall), on the base face: "
-          f"modulus {cast['modulus_riser']:.1f} mm vs casting "
-          f"{cast['modulus_cast']:.1f} mm, feeds {cast['riser_volume'] / 1e3:.0f} cm^3 (needs "
-          f"{cast['feed_need'] / 1e3:.0f}); baseline unfed")
-    print(f"    casting {cast['casting_g']:.0f} g, poured {cast['poured_g']:.0f} g; cope lift "
-          f"{cast['lift_n']:.0f} N vs cope weight {cast['cope_weight_n']:.0f} N: clamp {cast['clamp_n']:.0f} N")
+    print(f"    riser {g.riser_d:g} mm, dome-topped in an insulating sleeve ({SLEEVE_T:g} mm wall), on the stock face: "
+          f"modulus {cast['modulus_riser']:.1f} mm vs casting {cast['modulus_cast']:.1f} mm; "
+          f"feeds {cast['riser_volume'] / 1e3:.0f} cm^3, needs {cast['feed_need'] / 1e3:.0f} "
+          f"({cast['feed_margin']:.2f}x); baseline unfed")
+    print(f"    datum face A: the scan's base faced {DATUM_CUT:g} mm in, {g.datum_area / 100:.0f} cm^2 flat, "
+          f"{STOCK:g} mm stock on it ({cast['stock_g']:.0f} g) that takes the riser off with it")
+    print(f"    finished part {cast['finished_g']:.0f} g; casting {cast['casting_g']:.0f} g, "
+          f"{cast['poured_g']:.0f} g with the riser")
+    print(f"    cope lift {cast['lift_n']:.0f} N vs cope weight {cast['cope_weight_n']:.0f} N: "
+          f"clamp {cast['clamp_n']:.0f} N")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Assembly
 # ═══════════════════════════════════════════════════════════════════════════
 
-PART_FILES = {LATTICE: "bunny_lattice.stl", DRAG: "bunny_mould_drag.stl", COPE: "bunny_mould_cope.stl"}
-LIFT = 90.0     # mm, the cope lifted off the drag in the view
+PART_FILES = {DRAG: "bunny_mould_drag.stl", COPE: "bunny_mould_cope.stl"}
+GAP = 40.0      # mm, between the drag and the cope turned over beside it
 
 
 def build_design(grid_res=128):
@@ -956,48 +811,77 @@ def build_design(grid_res=128):
     return Design(bunny)
 
 
-def layout(g, gap=40.0):
-    """World offsets of the parts: lattice, casting, then the mould (drag on
-    the plate, cope lifted)."""
-    w_lat = g.hi[0] - g.lo[0]
-    x_lat = 0.0
-    x_cast = x_lat + g.hi[0] + gap - g.block_lo[0]
-    x_mould = x_cast + (g.block_hi[0] - g.block_lo[0]) + gap
-    y_mould = -g.drag_bot
-    return {LATTICE: (x_lat, 0.0, 0.0), CASTING: (x_cast, -g.y_well_bot, 0.0),
-            DRAG: (x_mould, y_mould, 0.0), COPE: (x_mould, y_mould + LIFT, 0.0), "width": w_lat}
+def layout(g):
+    """The mould opened: the drag standing on the plate, the cope turned over
+    (half a turn about x) beside it on its basin boss, parting face up, and the
+    casting lifted straight up out of the drag, clear of its locating cones.
+    World offsets of each part's frame, and whether it is turned over."""
+    y_drag = -g.drag_bot
+    lift = (g.y_p + KEY_H - g.y_well_bot) + 40.0
+    x_cope = (g.block_hi[0] - g.block_lo[0]) + GAP
+    # Turned over about its own frame's origin, local y goes to -y: the basin's top lands on the plate.
+    return {DRAG: ((0.0, y_drag, 0.0), False), CASTING: ((0.0, y_drag + lift, 0.0), False),
+            COPE: ((x_cope, g.basin_top, 0.0), True)}
 
 
 def build_objects(cutaway=True, design=None):
     g = design or build_design()
     off = layout(g)
+    (o_d, _), (o_c, _), (o_k, _) = off[DRAG], off[CASTING], off[COPE]
     return [
-        BunnyPart(LATTICE, g, off[LATTICE], cutaway=cutaway, name="Lattice bunny (SLS PA12)",
-                  info={"role": f"{SKIN:g} mm skin, skeletal gyroid core ({CELL:g} mm cell), 2 escape holes, 2 M4 inserts"},
-                  **NYLON),
-        BunnyPart(CASTING, g, off[CASTING], name="Casting as poured (A356)",
-                  info={"role": "Metal in the cavity, riser, vents and gating, poured upside down"}, **ALUMINIUM),
-        BunnyPart(DRAG, g, off[DRAG], name="Mould drag",
+        BunnyPart(DRAG, g, o_d, cutaway=cutaway, name="Mould drag",
                   info={"role": "Filter seat, runner, ingates, locating cones"}, **SAND),
-        BunnyPart(COPE, g, off[COPE], cutaway=cutaway, name="Mould cope",
-                  info={"role": f"Cavity (bunny upside down), sleeved riser, vents, sprue, basin; lifted {LIFT:g} mm"}, **SAND),
+        BunnyPart(COPE, g, o_k, cutaway=cutaway, cut_side=-1.0, orientation=TURNED, name="Mould cope",
+                  info={"role": "Cavity (bunny upside down), sleeved riser, vents, sprue, basin; turned over"}, **SAND),
+        BunnyPart(CASTING, g, o_c, name="Casting as poured (A356)",
+                  info={"role": "Metal in the cavity, riser, vents and gating, lifted out of the drag"}, **ALUMINIUM),
     ], g
+
+
+def _framing(objects):
+    """The world box round the parts (a turned-over part's y and z are mirrored)."""
+    los, his = [], []
+    for o in objects:
+        lo, hi = map(np.asarray, o.sdf_bounds())
+        if tuple(o.orientation) == TURNED:
+            lo, hi = np.array([lo[0], -hi[1], -hi[2]]), np.array([hi[0], -lo[1], -lo[2]])
+        los.append(lo + o.offset)
+        his.append(hi + o.offset)
+    return np.min(los, axis=0), np.max(his, axis=0)
 
 
 def build_scene(headless=False, res=(1280, 720), show_controls=True, cutaway=True, design=None):
     objects, g = build_objects(cutaway=cutaway, design=design)
-    off = layout(g)
-    x0 = off[LATTICE][0] + g.lo[0] - 10.0
-    x1 = off[DRAG][0] + g.block_hi[0] + 10.0
-    top = off[COPE][1] + g.basin_top + 10.0
-    zh = max(g.block_hi[2], -g.block_lo[2]) + 10.0
-    bv = BuildVolume(center=[0.5 * (x0 + x1), 0.5 * top, 0.0], size=[x1 - x0, top, 2.0 * zh])
-    w = x1 - x0
-    camera = Camera(pos=(0.5 * (x0 + x1) + 0.05 * w, 0.62 * w, 1.05 * w),
-                    target=(0.5 * (x0 + x1), 0.40 * top, 0.0))
-    return Scene(name="Scan to Lattice Part & Sand Mould", res=res, camera=camera, build_volume=bv,
+    lo, hi = _framing(objects)
+    c, w = 0.5 * (lo + hi), hi[0] - lo[0]
+    bv = BuildVolume(center=[c[0], 0.5 * hi[1], 0.0], size=[w + 20.0, hi[1] + 10.0, hi[2] - lo[2] + 20.0])
+    camera = Camera(pos=(c[0] + 0.15 * w, c[1] + 0.55 * w, c[2] + 1.05 * w), target=tuple(c))
+    return Scene(name="Scan to Casting: Printed Sand Mould", res=res, camera=camera, build_volume=bv,
                  theme="Classic", show_controls=show_controls, objects=objects,
                  headless=headless, rt_enabled=False)
+
+
+def render(path, quick=False, samples=None):
+    """A headless path-traced picture of the mould opened: sand halves cut
+    through the gating, the aluminium casting lifted out between, on a dark
+    backdrop."""
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
+    objects, g = build_objects(cutaway=True)
+    lo, hi = _framing(objects)
+    c, w = 0.5 * (lo + hi), hi[0] - lo[0]
+    camera = Camera(pos=(c[0] + 0.10 * w, c[1] + 0.50 * w, c[2] + 1.30 * w), target=tuple(c))
+    scene = Scene(name="Scan to Casting: Printed Sand Mould", res=res, camera=camera, objects=objects,
+                  headless=True, build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False,
+                  rt_enabled=False)
+    scene.show_bbox = False
+    scene.show_floor = False
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
+    scene.set_sun_lighting(direction=(0.4, 0.8, 0.6), color=(1.0, 0.97, 0.92), intensity=2.4)
+    scene.render_mode = "full"
+    print_report(g)
+    scene.save_image(path, samples=samples or spp, bounces=4)
+    print(f"  wrote {path}")
+    return scene
 
 
 def export_parts(scene, out_dir="exports", resolution=256):
@@ -1020,17 +904,14 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     ap.add_argument("--export", action="store_true", help="write each printed part to STL and exit")
     ap.add_argument("--res", type=int, default=320, help="marching-cubes samples along the longest axis")
-    ap.add_argument("--render", metavar="PNG", help="path-trace the scene to an image and exit")
-    ap.add_argument("--samples", type=int, default=128, help="path-tracing samples per pixel for --render")
+    ap.add_argument("--render", metavar="PNG", help="path-trace the opened mould to an image and exit")
+    ap.add_argument("--quick", action="store_true", help="with --render: a small, noisy preview")
+    ap.add_argument("--samples", type=int, help="path-tracing samples per pixel for --render")
     args = ap.parse_args()
     if args.export:
         export_parts(build_scene(headless=True, cutaway=False), resolution=args.res)
     elif args.render:
-        scene = build_scene(headless=True, show_controls=False)
-        print_report(scene.objects[0].design)
-        scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
-        scene.save_image(args.render, samples=args.samples)
-        print(f"  wrote {args.render}")
+        render(args.render, quick=args.quick, samples=args.samples)
     else:
         scene = build_scene()
         print_report(scene.objects[0].design)
