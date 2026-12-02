@@ -2,9 +2,9 @@
 Advanced: Printed SCARA Arm Link (Additive-Manufacturing Showcase)
 ==================================================================
 The inner link of a SCARA arm, from the shoulder axis to the elbow axis,
-printed in AlSi10Mg by laser powder-bed fusion (LPBF). It replaces a link
-built from 6061-T6 stock with the same interfaces: two hub rings milled
-from bar, joined by a 50 x 30 x 3 rectangular tube.
+printed in AlSi10Mg by laser powder-bed fusion (LPBF). It is compared with
+the link a machinist would mill from 6061-T6 plate to the same interfaces:
+pocketed hubs joined by an I-section, sized to be as stiff.
 
 The interfaces:
   - The axes are 200 mm apart and the link is 56 mm deep.
@@ -42,19 +42,34 @@ further than 45 deg from vertical.
   - The ports are vertical. They drain the cells' powder into the bores,
     which are open at both ends, so no pocket is sealed.
 
-Against the stock-built link (`baseline()`), the report (`print_report`)
-compares mass, sag at the elbow, twist and in-plane stiffness. The numbers
-come from the reduced-order model under "Numbers and assumptions". With the
-defaults:
+Against the milled link (`baseline()`), the report (`print_report`)
+compares mass, stiffness, inertia about the shoulder axis and the first sag
+mode. The numbers come from the reduced-order model under "Numbers and
+assumptions". With the defaults:
 
-                      printed   stock
-    mass (g)              475     753     1.6x lighter
-    sag (N/mm)           4682    4599     1.02x
-    twist (Nm/deg)        457     428     1.07x
-    in-plane (N/mm)      2686    2046     1.31x
-    yield safety           29      30
+                               printed   milled
+    mass (g)                       475      472     a tie
+    inertia about shoulder (g m^2) 7.6      7.0     a tie
+    twist (Nm/deg)                 457      469     as sized
+      if the hubs let it warp      457       12     37x
+    sag (N/mm)                    4682     8956     the milled is stiffer
+    first sag mode (Hz)            107      148
+    yield safety                    29        5
 
-so the printed link matches the stock one everywhere at 1.6x lighter.
+Printing does not make this link lighter. Its hubs are fixed by the
+interfaces (237 g of them, pocketed, in either link), and an I-section
+milled into them, sized by twist, matches the printed tube's mass. No
+baseline milled fairly reaches the 2x the examples aim for, so this one
+says what the print buys instead:
+  - A closed section. The I-section's twist stiffness comes almost all from
+    its hubs holding its flanges flat (warping restraint); if the joints
+    give, it keeps 3 % of it. The printed tube's twist is its own, and
+    under the design loads its peak stress is an eighth of the
+    I-section's (6 MPa against 52, mostly the I-section's twist shear).
+  - The cables inside, out of the way and protected, with no clips or
+    covers to add.
+The stock-built link it first replaced, two hub rings bolted to a tube,
+weighs 753 g (1.6x).
 
 What it shows about the library
 -------------------------------
@@ -107,9 +122,14 @@ metal: they are rounded here.
                     count as rigid only inside their tubes. Torsion is by
                     Bredt's formula round the outer wall's mid-line: by
                     symmetry the web carries no twist shear.
-                  - Baseline: the tube, with the joints taken as rigid. This
-                    is generous to the baseline: real bonded or bolted
-                    joints are softer.
+                  - Baseline: milled from plate in one piece, so the joints
+                    are rigid. Each hub pocketed to the printed hub's tube
+                    over its bolt flange; the I-section the lightest on a
+                    0.5 mm grid (walls at least 3 mm, flanges no wider than
+                    the elbow's bolt flange) as stiff as the printed link.
+                    Its twist is Vlasov's, with both ends held against
+                    warping by the hubs (St Venant alone is also reported).
+                    Fillets are left out: generous to the baseline.
                   - Checks:
                       * the peak stress at the root, with the bending stress
                         and the twist shear taken together (von Mises)
@@ -135,7 +155,7 @@ Run:
     python Examples/Advanced/example_am_showcase.py             # finished and mounted, cut away, with references
     python Examples/Advanced/example_am_showcase.py --printed   # as built, with the overhang overlay
     python Examples/Advanced/example_am_showcase.py --report    # the comparison only
-    python Examples/Advanced/example_am_showcase.py --render link.png
+    python Examples/Advanced/example_am_showcase.py --render link.png [--quick]
 """
 
 import math
@@ -185,6 +205,13 @@ ANODISED = Material(color=(0.16, 0.17, 0.19), alpha=1.0, metallic=1.0,
                     roughness=0.35, ior=1.45)
 CABLE = Material(color=(0.92, 0.78, 0.30), alpha=1.0, metallic=0.0,
                  roughness=0.7, ior=1.45)
+
+# The render: the link anodised (AlSi10Mg takes a dark, even bronze, not
+# the bright colours of wrought alloy), the actuators as quiet glass.
+ANODISED_LINK = Material(color=(0.27, 0.20, 0.13), alpha=1.0, metallic=0.9,
+                         roughness=0.4, ior=1.45)
+GLASS_REF = Material(color=(0.70, 0.74, 0.80), alpha=0.18, metallic=0.0,
+                     roughness=0.05, ior=1.15)
 
 # Mounted: from the cut-away side, above. As built: three-quarter, standing.
 CAMERA_MOUNTED = ((150.0, 175.0, 235.0), (98.0, -8.0, 0.0))
@@ -921,15 +948,96 @@ def plate_buckling(E, t, w, k=4.0):
     return k * math.pi ** 2 * E / (12.0 * (1.0 - NU ** 2)) * (t / w) ** 2
 
 
-# Baseline: built from 6061-T6 stock. Two hub rings milled from bar, as deep
-# as the link and as wide as the flanges, with the same bores and tapped
-# holes, bolted to a 50 x 30 x 3 rectangular tube between the hubs (the
-# joints taken as rigid).
+# Baseline: milled from 6061-T6 plate as deep as the link, in one piece with
+# the same interfaces: each hub pocketed to a tube round its bore (the
+# printed hub's tube) over a bolt flange as thick as the printed one, joined
+# by an I-section (flanges on the two faces, a web between) sized at least
+# mass to be as stiff as the printed link in sag, in-plane bending and twist.
+MILL_MIN_WALL = 3.0                      # mm, walls of a pocket 26 mm deep
+MILL_STEP = 0.5                          # mm, the sizing grid
+# Stock-built, the link the printed one first replaced: two hub rings
+# milled from bar bolted to a 50 x 30 x 3 rectangular tube.
 BASE_TUBE = (50.0, 30.0, 3.0)            # along the axes, in-plane, wall
 
 
-def baseline(s: Spec | None = None) -> dict:
-    """The stock-built link's mass and stiffness."""
+def i_section(E, h, bf, tf, tw) -> Section:
+    """An I-section h deep along the axes: flanges bf wide (in-plane) and tf
+    thick on the two faces, a web tw thick. Open, so its twist is
+    St Venant's J = sum b t^3 / 3; the warping constant is in `Cw`."""
+    hw = h - 2.0 * tf
+    A = 2.0 * bf * tf + hw * tw
+    I_v = (bf * h ** 3 - (bf - tw) * hw ** 3) / 12.0
+    I_h = (2.0 * tf * bf ** 3 + hw * tw ** 3) / 12.0
+    J = (2.0 * bf * tf ** 3 + hw * tw ** 3) / 3.0
+    sec = Section(E, A, I_v, I_h, tw * h, 2.0 * tf * bf * 5.0 / 6.0, J, 0.5 * h, 0.5 * bf,
+                  A_m=0.0, t=max(tf, tw), J_share=0.0, panel=0.5 * (bf - tw))
+    sec.Cw = tf * bf ** 3 / 12.0 * (h - tf) ** 2 / 2.0
+    return sec
+
+
+def open_twist(sec: Section, L: float, restrained: bool = True) -> float:
+    """Twist stiffness (Nmm/rad) of an open section L long. Restrained: the
+    hubs it is milled into hold both ends' flanges flat (Vlasov), which
+    stiffens a short member many times; free: St Venant alone."""
+    G = sec.E / (2.0 * (1.0 + NU))
+    if not restrained:
+        return G * sec.J / L
+    lam = math.sqrt(sec.E * sec.Cw / (G * sec.J))
+    return G * sec.J / (L - 2.0 * lam * math.tanh(L / (2.0 * lam)))
+
+
+def _hub_volumes(s: Spec):
+    """Pocketed hubs: the tube round the seat the full depth, the bolt
+    flange out to its radius, less the tapped holes. (shoulder, elbow) mm^3."""
+    fl = s.zf - s.z0
+    tap = math.pi * (0.5 * M4_TAP_DRILL) ** 2 * M4_ENGAGE
+    return (math.pi * ((s.ro_s ** 2 - s.seat_s ** 2) * s.depth + (s.rf_s ** 2 - s.ro_s ** 2) * fl) - s.n_s * tap,
+            math.pi * ((s.ro_e ** 2 - s.seat_e ** 2) * s.depth + (s.rf_e ** 2 - s.ro_e ** 2) * fl) - s.n_e * tap)
+
+
+def baseline(s: Spec | None = None, target: tuple | None = None) -> dict:
+    """The milled link: the lightest I-section (flanges no wider than the
+    elbow's bolt flange, every wall at least MILL_MIN_WALL) that is as stiff
+    as `target` (k_v, k_h, k_t; default the printed link's) with the hubs
+    rigid and holding its ends against warping."""
+    s = s or make_spec()
+    if target is None:
+        target = printed_stiffness(s)[0]
+    rho, E = AL6061_T6[0], AL6061_T6[1]
+    x0, x1 = s.rf_s, s.L - s.rf_e
+    Ls = x1 - x0
+    hub_s, hub_e = _hub_volumes(s)
+    best = None
+    walls = np.arange(MILL_MIN_WALL, 12.0 + 1e-9, MILL_STEP)
+    for bf in np.arange(20.0, 2.0 * s.rf_e + 1e-9, 1.0):
+        for tf in walls:
+            for tw in walls:
+                sec = i_section(E, s.depth, bf, tf, tw)
+                vol = hub_s + hub_e + sec.A * Ls
+                if best is not None and vol >= best[0]:
+                    continue
+                k_v, k_h, _ = cantilever([sec, sec], [x0, x1], s.L)
+                k_t = open_twist(sec, Ls)
+                if k_v >= target[0] and k_h >= target[1] and k_t >= target[2]:
+                    best = (vol, sec, (bf, tf, tw), k_v, k_h, k_t)
+    vol, sec, dims, k_v, k_h, k_t = best
+    # Root stress: the bending as for the printed link, the twist as St
+    # Venant shear in the thickest wall (the warping stresses at a
+    # restrained end are left out: the margin is wide).
+    arm = s.L - x0
+    s_v = (DESIGN_LOAD_V * arm + DESIGN_MOMENT * 1e3) * sec.c_v / sec.I_v
+    tau = DESIGN_MOMENT * 1e3 * sec.t / sec.J
+    s_h = DESIGN_LOAD_H * arm * sec.c_h / sec.I_h
+    sig = max(math.sqrt(s_v ** 2 + 3.0 * tau ** 2), s_h + s_v)
+    g_mm2 = rho * 1e-3                                   # g per mm^3
+    inertia = g_mm2 * (sec.A * (x1 ** 3 - x0 ** 3) / 3.0 + hub_e * s.L ** 2) * 1e-9   # kg m^2
+    return {"k_v": k_v, "k_h": k_h, "k_t": k_t, "k_t_free": open_twist(sec, Ls, restrained=False),
+            "sigma": sig, "sigma_bending": s_v, "volume_cm3": vol / 1000.0, "mass_g": vol * g_mm2,
+            "section": sec, "dims": dims, "inertia": inertia, "material": AL6061_T6}
+
+
+def stock_baseline(s: Spec | None = None) -> dict:
+    """The stock-built link's mass and stiffness (hub rings and a tube)."""
     s = s or make_spec()
     rho, E = AL6061_T6[0], AL6061_T6[1]
     th, tb, tt = BASE_TUBE
@@ -939,9 +1047,14 @@ def baseline(s: Spec | None = None) -> dict:
     hub_v = math.pi * ((s.rf_s ** 2 - s.seat_s ** 2) + (s.rf_e ** 2 - s.seat_e ** 2)) * s.depth - taps_v
     vol = hub_v + sec.A * (x1 - x0)
     k_v, k_h, k_t = cantilever([sec, sec], [x0, x1], s.L)
-    sig, sig_b = _root_stress(sec, s.L - x0)
-    return {"k_v": k_v, "k_h": k_h, "k_t": k_t, "sigma": sig, "sigma_bending": sig_b,
-            "volume_cm3": vol / 1000.0, "mass_g": vol / 1000.0 * rho, "section": sec, "material": AL6061_T6}
+    return {"k_v": k_v, "k_h": k_h, "k_t": k_t, "mass_g": vol / 1000.0 * rho}
+
+
+def first_mode(k_v: float, mass_g: float, tip_kg: float | None = None) -> float:
+    """First sag mode, Hz: the link's stiffness at the elbow carrying the
+    elbow's load as a mass (DESIGN_LOAD_V / g) plus 0.236 of its own."""
+    tip = DESIGN_LOAD_V / 9.81 if tip_kg is None else tip_kg
+    return math.sqrt(k_v * 1e3 / (tip + 0.236 * mass_g * 1e-3)) / (2.0 * math.pi)
 
 
 def measure(s: Spec | None = None, samples: int = 400_000, backend: str = "numpy", seed: int = 1) -> dict:
@@ -960,8 +1073,11 @@ def measure(s: Spec | None = None, samples: int = 400_000, backend: str = "numpy
         d = link.sdf_numpy(P, ())
     else:
         d = np.asarray(link.evaluate(P, backend=backend), np.float64)
-    vol = float((d < 0.0).mean() * np.prod(ext)) / 1000.0
-    return {"volume_cm3": vol, "mass_g": vol * ALSI10MG[0]}
+    inside = d < 0.0
+    vol = float(inside.mean() * np.prod(ext)) / 1000.0
+    dm = float(np.prod(ext)) / len(P) * ALSI10MG[0] * 1e-3          # g per sample
+    r2 = P[inside, 0] ** 2 + (P[inside, 1] - s.ys) ** 2               # mm^2 from the shoulder axis
+    return {"volume_cm3": vol, "mass_g": vol * ALSI10MG[0], "inertia": float(r2.sum()) * dm * 1e-9}
 
 
 def printed_stiffness(s: Spec, stations: int = 21):
@@ -986,7 +1102,7 @@ def compare(s: Spec | None = None, samples: int = 400_000, backend: str = "numpy
         for sc, y in zip(secs, ys))
     p = dict(m, k_v=k_v, k_h=k_h, k_t=k_t, sigma=sig, sigma_bending=sig_b, section=root,
              buckling_margin=buckle, material=ALSI10MG)
-    b = baseline(s)
+    b = baseline(s, (k_v, k_h, k_t))
     a_head = 0.25 * math.pi * (M4_DW ** 2 - M4_CLEAR ** 2)
     for r, mat in ((p, ALSI10MG), (b, AL6061_T6)):
         r["sag_um"] = 1e3 * DESIGN_LOAD_V / r["k_v"]
@@ -995,7 +1111,11 @@ def compare(s: Spec | None = None, samples: int = 400_000, backend: str = "numpy
         r["head_pressure"] = M4_PRELOAD / a_head
         r["head_pressure_limit"] = 0.9 * mat[3]
         r["k_v_per_g"] = r["k_v"] / r["mass_g"]
-    return {"printed": p, "baseline": b, "mass_ratio": b["mass_g"] / p["mass_g"],
+        r["f1"] = first_mode(r["k_v"], r["mass_g"])
+    p["k_t_free"] = p["k_t"]                     # closed: no warping to restrain
+    return {"printed": p, "baseline": b, "stock": stock_baseline(s), "mass_ratio": b["mass_g"] / p["mass_g"],
+            "inertia_ratio": b["inertia"] / p["inertia"], "f1_ratio": p["f1"] / b["f1"],
+            "twist_free_ratio": p["k_t"] / b["k_t_free"],
             "k_v_ratio": p["k_v"] / b["k_v"], "k_h_ratio": p["k_h"] / b["k_h"], "k_t_ratio": p["k_t"] / b["k_t"],
             "specific_ratio": p["k_v_per_g"] / b["k_v_per_g"]}
 
@@ -1004,14 +1124,21 @@ def print_report(cmp: dict | None = None, s: Spec | None = None) -> dict:
     s = s or make_spec()
     cmp = cmp or compare(s)
     p, b = cmp["printed"], cmp["baseline"]
-    print("  Printed SCARA link (LPBF AlSi10Mg) vs stock-built 6061-T6 link, "
+    bf, tf, tw = b["dims"]
+    print("  Printed SCARA link (LPBF AlSi10Mg) vs one milled from 6061-T6 plate, "
           f"{s.L:.0f} mm between axes, {s.depth:.0f} mm deep")
-    print(f"    {'':30s}{'printed':>12s}{'stock':>12s}")
+    print(f"    milled: pocketed hubs and an I-section, flanges {bf:.0f} x {tf:.1f}, web {tw:.1f} mm, "
+          "sized to the printed link's stiffness")
+    print(f"    {'':30s}{'printed':>12s}{'milled':>12s}")
     rows = [("mass (g)", p["mass_g"], b["mass_g"], "{:.0f}"),
             ("sag stiffness k_v (N/mm)", p["k_v"], b["k_v"], "{:.0f}"),
             ("in-plane stiffness k_h (N/mm)", p["k_h"], b["k_h"], "{:.0f}"),
             ("twist stiffness (Nm/deg)", p["k_t"] * 1e-3 * math.pi / 180, b["k_t"] * 1e-3 * math.pi / 180,
              "{:.0f}"),
+            ("  if the hubs let it warp", p["k_t_free"] * 1e-3 * math.pi / 180,
+             b["k_t_free"] * 1e-3 * math.pi / 180, "{:.0f}"),
+            ("inertia about shoulder (g m^2)", p["inertia"] * 1e3, b["inertia"] * 1e3, "{:.2f}"),
+            (f"first sag mode, {DESIGN_LOAD_V / 9.81:.0f} kg on it (Hz)", p["f1"], b["f1"], "{:.0f}"),
             ("k_v per gram (N/mm/g)", p["k_v_per_g"], b["k_v_per_g"], "{:.1f}"),
             (f"sag at {DESIGN_LOAD_V:.0f} N (um)", p["sag_um"], b["sag_um"], "{:.0f}"),
             (f"twist at {DESIGN_MOMENT:.0f} Nm (mdeg)", p["twist_mdeg"], b["twist_mdeg"], "{:.0f}"),
@@ -1022,9 +1149,14 @@ def print_report(cmp: dict | None = None, s: Spec | None = None) -> dict:
         print(f"    {name:30s}{fmt.format(a):>12s}{fmt.format(c):>12s}")
     print(f"    {'  limit 0.9 R_m':30s}{p['head_pressure_limit']:>12.0f}{b['head_pressure_limit']:>12.0f}")
     print(f"    the widest flat panel buckles at {p['buckling_margin']:.0f}x the bending stress on it")
-    print(f"  {cmp['mass_ratio']:.1f}x lighter; {cmp['k_v_ratio']:.2f}x the sag stiffness, "
-          f"{cmp['k_t_ratio']:.2f}x the twist stiffness, {cmp['k_h_ratio']:.2f}x in-plane: "
-          f"{cmp['specific_ratio']:.1f}x the sag stiffness per gram")
+    print(f"  Mass and inertia are a tie ({p['mass_g']:.0f} g printed, {b['mass_g']:.0f} g milled); the milled link, "
+          f"sized by twist, is stiffer in sag (first mode {b['f1']:.0f} Hz against {p['f1']:.0f}).")
+    print(f"  What the print buys: a closed section, whose twist stiffness doesn't rest on its ends: the milled "
+          f"I-section keeps {1.0 / cmp['twist_free_ratio']:.0%} of its own if the hubs let it warp "
+          f"({cmp['twist_free_ratio']:.0f}x less than the printed link), and its twist shear leaves a yield safety "
+          f"of {b['safety_yield']:.0f} against {p['safety_yield']:.0f}; and the cables run inside it.")
+    print(f"  (The stock-built link it first replaced, hub rings and a tube: {cmp['stock']['mass_g']:.0f} g, "
+          f"{cmp['stock']['mass_g'] / p['mass_g']:.1f}x the printed.)")
     return cmp
 
 
@@ -1036,16 +1168,33 @@ def _backend():
         return "numpy"
 
 
+def render(path, quick=False):
+    """A headless path-traced picture of the finished link, mounted and cut
+    away so a cell and the cable in it show: anodised, the actuators as
+    translucent references, on a dark backdrop."""
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
+    objects, _ = build_link_objects(machined=True, mounted=True, cutaway=True)
+    objects[0].material = ANODISED_LINK
+    objects[1].material = GLASS_REF
+    pos, target = CAMERA_MOUNTED
+    scene = Scene(name="Printed SCARA Arm Link", res=res, camera=Camera(pos=pos, target=target),
+                  objects=objects, headless=True, build_volume=None, background_color=(0.02, 0.02, 0.03),
+                  use_gradient=False)
+    scene.show_bbox = False
+    scene.show_floor = False
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
+    scene.set_sun_lighting(direction=(0.3, 0.8, 0.5), color=(1.0, 0.97, 0.92), intensity=3.0)
+    scene.render_mode = "full"
+    scene.save_image(path, samples=spp, bounces=6)
+    print(f"  wrote {path}")
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if "--report" in args:
         print_report(compare(backend=_backend()))
     elif "--render" in args:
-        path = args[args.index("--render") + 1]
-        scene = build_scene(headless=True, res=(1280, 720), show_controls=False, overhang=False)
-        scene.render_mode = "full"                  # glossy anodising and soft shadows
-        scene.save_image(path, samples=256)
-        print(f"  wrote {path}")
+        render(args[args.index("--render") + 1], quick="--quick" in args)
     else:
         print_report(compare(backend=_backend()))
         build_scene(machined="--printed" not in args, cutaway="--printed" not in args).start()

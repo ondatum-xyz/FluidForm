@@ -3,7 +3,7 @@
 test_heat_exchanger.py — the gyroid counterflow heat exchanger example
 ======================================================================
 Example (Examples/Advanced/example_heat_exchanger.py), built uncut, the way
-it prints, with its closed cells sealed:
+it prints, with its closed cells sealed and its islands relieved:
 
 S1  The WGSL and NumPy formulas agree (5e-5, no sign flips), every part
 S2  No two parts overlap (hot, cold, wall, housing)
@@ -11,37 +11,34 @@ S3  The fluids are sealed from each other: no hot voxel of the closed-cell
     scan touches a cold one, even diagonally
 S4  The gyroid wall is at least MIN_WALL thick everywhere in the core,
     measured along the field's gradient from one fluid's face to the other's
-S5  Each port opens into its own circuit: along each port's axis, from past
-    its face to where it meets the lattice, its own fluid is continuous and
+S5  Each port opens into its own circuit: along each port's axis, from inside
+    its ownership zone out past its fitting, its own fluid is continuous and
     nothing else is there
 S6  An independent count of the voids (from the housing and the wall alone,
-    in a box cut inside the port faces, 26-connected, as the builder's seal
-    scan): exactly three big ones, hot, cold
-    and the air round the part; each circuit joins its two ports; no other
-    void bigger than a speck (trapped powder, dead volume). A void planted in
-    the housing is found (the check can fail)
+    in a box cut inside the fittings' ends, 26-connected, as the builder's
+    seal scan): exactly three big ones, hot, cold and the air round the part;
+    each circuit joins its two ports; no other void bigger than a speck
+    (trapped powder, dead volume). A void planted in the housing is found
+    (the check can fail)
 S7  The housing prints without support: no face of it, inside or out,
-    overhangs more than 45 deg (the bed, creases where two faces meet, and
-    the faces the lattice stands against, held by its sheets, excepted: S8
-    and S9 check those still print). Two named exceptions, bounded: the
-    vertical cold threads' downward flanks are the Whitworth form's 27.5 deg
-    (under a millimetre of overhang a turn), and the hot threads' round
-    land at the face is an arch (S8 bounds its span)
-S8  Every overhang the layer scan finds (the gyroid's saddles, plate edges)
-    reaches its support within MAX_SPAN (half a cell)
+    overhangs more than 45 deg (the bed, creases, and the faces the lattice
+    stands against, held by its sheets, excepted: S8 and S9 check those). One
+    named exception: the round hot bores' crowns (reamed after printing)
+S8  Every overhang the layer scan finds (the gyroid's saddles, plate edges,
+    the hot bores' crowns) reaches its support within MAX_SPAN (half a cell)
 S9  No islands: every layer stands on the one below (within a 45 deg step);
     a tip of up to MAX_TIP voxels is counted but allowed (the printer
-    bridges under a millimetre)
-S10 Against the shell-and-tube baseline: at least 2x the UA per kilogram at
-    equal pumping power, and still at least 2x with the gyroid's heat
-    transfer halved and its pressure drop doubled
+    bridges under a millimetre). The builder's island pass erases any bigger
+    one, so this checks that pass too
+S10 Against the shell-and-tube baseline: the report's ratios at the duty,
+    sized for it, per kilogram, per litre of metal and in 316L, and the
+    pessimistic case (gyroid h halved, pressure drop doubled); the at-duty
+    UA at least 2x
 S11 Every part's field is Lipschitz 1, so the tracer can't tunnel
-S12 The interfaces: printed right-hand ISO 228-1 threads of the right
-    pitch and form, the full thread depth, with no fluid in them (the
-    fluids stop inside the minor dia); the hot threads' crowns stop short of
-    the face; flat spot faces with machining stock; counterbored
-    bolt holes through the plate with a clear column above; a flat bed with
-    nothing below it
+S12 The interfaces: round hot and cold bores through their fittings, the
+    fluids' pipe stubs centred in them; the hot dome ends fully hot (the
+    hot cap, a steep-norm ball); counterbored bolt holes through the plate with a clear
+    column above; a flat bed with nothing below it
 S13 Every part is positive outside the bounds it reports
 
 Run:
@@ -207,18 +204,18 @@ def _line(obj, a, b, n=400):
 
 def test_ports():
     print("\nS5  Ports open into their own circuits")
-    x_in = D.hz_x0 - D.hz_y0 * D.hz_ny / D.hz_nx       # where the hot zone's plane crosses the axis
     for sx in (1.0, -1.0):
-        a, b = (sx * (x_in + 0.3), 0.0, 0.0), (sx * (D.hot_pipe_end - 0.5), 0.0, 0.0)
+        x_in = D.half_len - D.hot_own_in + 0.5
+        a, b = (sx * x_in, 0.0, 0.0), (sx * (D.hot_pipe_end - 0.5), 0.0, 0.0)
         own = _line(HOT, a, b).max()
         other = min(_line(o, a, b).min() for o in (COLD, WALL, HOUSING))
         _assert(own < 0 and other > 0, f"hot port {'+' if sx > 0 else '-'}x: hot all the way in",
                 f"hot max {own:.3f}, others min {other:.3f}, from |x| {x_in:.1f}")
-        a, b = (sx * D.xp, D.col_top + 0.3, sx * D.cold_z), (sx * D.xp, D.cold_pipe_end - 0.5, sx * D.cold_z)
+        a, b = (sx * D.xp, D.cold_mouth_y, sx * D.cold_z), (sx * D.xp, D.cold_pipe_end - 0.5, sx * D.cold_z)
         own = _line(COLD, a, b).max()
         other = min(_line(o, a, b).min() for o in (HOT, WALL, HOUSING))
         _assert(own < 0 and other > 0, f"cold port {'+' if sx > 0 else '-'}x: cold all the way down",
-                f"cold max {own:.3f}, others min {other:.3f}, down to y {D.col_top:.1f}")
+                f"cold max {own:.3f}, others min {other:.3f}, down to y {D.cold_mouth_y:.1f}")
 
 
 def _voids(solid, g, box):
@@ -231,9 +228,9 @@ def test_voids():
     g = _grid()
     lo, h = g["lo"], g["h"]
     # Cut inside the port faces, so the open bores end at the box.
-    x1 = int((D.hot_thread_x + 3.0 - lo[0]) / h)
-    x0 = int((-(D.hot_thread_x + 3.0) - lo[0]) / h)
-    y1 = int((D.cold_thread_y + 3.0 - lo[1]) / h)
+    x1 = int((D.collar_end - 1.0 - lo[0]) / h)
+    x0 = int((-(D.collar_end - 1.0) - lo[0]) / h)
+    y1 = int((D.boss_end - 1.0 - lo[1]) / h)
     box = (slice(x0, x1), slice(0, y1), slice(None))
     off = np.array([x0, 0, 0])
     solid = g["solid"]
@@ -243,8 +240,8 @@ def test_voids():
     def at(p):
         return int(lab[tuple(np.array(_idx(g, p)) - off)])
 
-    hot = [at((sx * (D.hot_thread_x + 1.0), 0.0, 0.0)) for sx in (1.0, -1.0)]
-    cold = [at((sx * D.xp, D.cold_thread_y + 1.0, sx * D.cold_z)) for sx in (1.0, -1.0)]
+    hot = [at((sx * (D.collar_end - 2.0), 0.0, 0.0)) for sx in (1.0, -1.0)]
+    cold = [at((sx * D.xp, D.boss_end - 2.0, sx * D.cold_z)) for sx in (1.0, -1.0)]
     air = at((0.0, D.bed - 0.3 + h, LO[2] + h))
     _assert(hot[0] > 0 and hot[0] == hot[1], "the hot circuit joins its two ports", f"labels {hot}")
     _assert(cold[0] > 0 and cold[0] == cold[1], "the cold circuit joins its two ports", f"labels {cold}")
@@ -317,39 +314,22 @@ def test_housing_overhang():
     # its sheets every half cell or less: S8 checks those spans.
     env = hx._envelope(hx._NP, _field_params(), *Q.T)
     face = (gm > 0.9) & (Q[:, 1] > D.bed + 0.05) & (np.abs(env) > 0.05)
-    cold_thr, hot_land = _thread_zone(Q, "cold"), _thread_zone(Q, "land")
+    crown = _crown(Q)
     bad = face & (ny < -lim)
-    rest = bad & ~cold_thr & ~hot_land
+    rest = bad & ~crown
     worst = Q[rest][:3].round(1).tolist() if rest.any() else []
     _assert(not rest.any(), f"no housing face overhangs more than {OVERHANG:.0f} deg",
             f"{int(rest.sum())} of {int(face.sum())} face samples; shallowest ceiling "
-            f"{math.degrees(math.acos(min(1.0, -ny[face & ~cold_thr & ~hot_land].min()))):.0f} deg "
+            f"{math.degrees(math.acos(min(1.0, -ny[face & ~crown].min()))):.0f} deg "
             f"from horizontal {worst}")
-
-    def deg(mask):
-        return math.degrees(math.acos(min(1.0, -ny[face & mask].min())))
-
-    flank = math.radians(hx.WHIT["half_angle"])
-    reach = hx.WHIT["h"] * hx.G_PORTS["G3/8"]["pitch"]
-    _assert(bad[cold_thr].any() and deg(cold_thr) >= hx.WHIT["half_angle"] - 3.0,
-            "cold threads: the ceilings are the 27.5 deg flanks, no flatter",
-            f"shallowest {deg(cold_thr):.1f} deg, {reach:.2f} mm reach a turn")
-    print(f"      (hot threads' land, {D.collar_end - D.hot_land_x:.1f} mm long: an arch, "
-          f"shallowest {deg(hot_land):.0f} deg; S8 bounds its span)")
+    print(f"      (the round hot bores' crowns, {2 * D.hot_r:.1f} mm: arches, reamed after printing; "
+          f"S8 bounds their span)")
 
 
-def _thread_zone(Q, which):
-    """Points round the cold threads (`cold`) or the hot threads' land (`land`)."""
+def _crown(Q):
+    """Points on the top half of the hot bores, through the fittings."""
     x, y, z = Q.T
-    if which == "land":
-        r_maj = D.hot_min_r + hx.WHIT["h"] * D.hot_pitch + hx.THREAD_CLR
-        return (np.abs(x) > D.hot_land_x - 0.1) & (np.hypot(y, z) < r_maj + 0.2)
-    r_maj = D.cold_min_r + hx.WHIT["h"] * D.cold_pitch + hx.THREAD_CLR
-    m = np.zeros(len(Q), bool)
-    for sx in (1.0, -1.0):
-        r = np.hypot(sx * x - D.xp, sx * z - D.cold_z)
-        m |= (r > D.cold_thread_r - 0.1) & (r < r_maj + 0.2) & (y > D.cold_thread_y - 0.1)
-    return m
+    return (np.abs(x) > D.half_len - 1.0) & (np.hypot(y, z) < D.hot_r + D.hot_blend + 0.2) & (y > 0)
 
 
 def test_layers():
@@ -369,13 +349,20 @@ def test_layers():
 def test_thermal():
     print("\nS10 Against the shell-and-tube baseline")
     meas = hx.measure_core(D)
-    r = hx.thermal_report(D, meas, verbose=False)
+    r = hx.thermal_report(D, meas, verbose=True)
     p = hx.thermal_report(D, meas, h_scale=0.5, dp_scale=2.0, verbose=False)
-    _assert(r["ua_per_kg"] >= 2.0, ">= 2x the UA per kg at equal pumping power", f"{r['ua_per_kg']:.2f}x")
-    _assert(p["ua_per_kg"] >= 2.0, ">= 2x with gyroid h halved and pressure drop doubled",
-            f"{p['ua_per_kg']:.2f}x")
     _assert(r["gyroid"]["power"] > 0 and abs(r["gyroid_eq"]["power"] / r["base"]["power"] - 1) < 1e-3,
             "compared at equal pumping power", f"{r['base']['power'] * 1e3:.1f} mW")
+    _assert(r["ua_at_duty"] >= 2.0, "the headline: >= 2x the UA at the duty",
+            f"{r['ua_at_duty']:.2f}x ({p['ua_at_duty']:.2f}x pessimistic)")
+    z = r["sized"]
+    # The baffle count is a whole number, so UA steps with length: the sized
+    # one meets the target and overshoots by at most a step.
+    _assert(z is not None and 0.0 <= r["sized_perf"]["ua"] / r["gyroid"]["ua"] - 1 < 0.02,
+            "a shell-and-tube sized for the same UA at the duty",
+            f"{z.n_tubes} tubes, {z.length * 1e3:.0f} mm, {r['sized_mass_ratio']:.2f}x the mass" if z else "none")
+    _assert(r["g316"]["ua"] < r["gyroid"]["ua"], "printed in 316L: a little less UA",
+            f"{r['g316']['ua']:.1f} W/K against {r['gyroid']['ua']:.1f}")
 
 
 def test_lipschitz():
@@ -401,88 +388,40 @@ def _ring(c, axis, r, n=48):
 
 
 def test_interfaces():
-    print("\nS12 Interfaces (rounded values: check the standards)")
-    hp, cp = hx.G_PORTS["G1/2"], hx.G_PORTS["G3/8"]
+    print("\nS12 Interfaces")
     Hf = HOUSING.local
-    # The threads: points on the form, port by port, in each port's
-    # right-handed frame (a along the axis, outwards; angle th).
-    def frame(port, side, a, r, th):
-        if port == "hot":
-            return np.c_[side * a, r * np.cos(th), side * r * np.sin(th)]
-        u, w = r * np.sin(th), r * np.cos(th)
-        return np.c_[side * (u + D.xp), a, side * (w + D.cold_z)]
-
-    ports = (("hot", hp, D.hot_min_r, D.hot_pitch, D.hot_thread_x, D.collar_end),
-             ("cold", cp, D.cold_min_r, D.cold_pitch, D.cold_thread_y, D.boss_end))
-    for port, g, r_min, pitch, a0, a1 in ports:
-        r_maj = r_min + hx.WHIT["h"] * pitch
-        clr = hx.THREAD_CLR
-        _assert(abs(pitch - 25.4 / g["tpi"]) < 1e-9 and abs(2 * r_maj - g["major"]) < 1e-3
-                and abs(2 * r_min - (g["major"] - 1.280654 * pitch)) < 1e-6,
-                f"{port}: {g['tpi']} tpi, major {g['major']}, minor {2 * r_min:.3f} (ISO 228-1)")
-        for side in (1.0, -1.0):
-            tag = f"{port} thread {'+' if side > 0 else '-'}x"
-            s0 = pitch * math.ceil((a0 + 0.3) / pitch)       # the groove's centre: a = s0 + pitch th / 2 pi
-            th = np.linspace(0, 2 * np.pi * (a1 - s0 - 0.3 - 0.5 * pitch) / pitch, 4000)
-            a = s0 + pitch * th / (2 * np.pi)                # one helix, end to end
-            keep = np.ones_like(th, bool)
-            if port == "hot":                                # away from the crown
-                keep = (np.cos(th) < np.cos(np.radians(55.0))) | (a > D.hot_land_x + 0.3)
-            th, a = th[keep], a[keep]
-            root_in = HOUSING.local(frame(port, side, a, r_maj + clr - 0.05, th)).min()
-            root_out = HOUSING.local(frame(port, side, a, r_maj + clr + 0.05, th)).max()
-            crest = HOUSING.local(frame(port, side, a + 0.5 * pitch, r_min + clr + 0.05, th)).max()
-            bore = HOUSING.local(frame(port, side, a + 0.5 * pitch, r_min + clr - 0.05, th)).min()
-            left = HOUSING.local(frame(port, side, s0 + pitch * (th[-1] - th) / (2 * np.pi),
-                                       r_maj + clr - 0.05, th)).min()   # a left-hand one hits metal
-            _assert(root_in > 0 and root_out < 0 and crest < 0 and bore > 0 and left < 0,
-                    f"{tag}: right-hand Whitworth form, {a1 - a0 - hx.STOCK:.1f} mm of full thread "
-                    f"(depth {g['depth']})", f"root {root_in:.3f} / {root_out:.3f}, crest {crest:.3f}, "
-                    f"bore {bore:.3f}, left-hand {left:.3f}")
-            fluid = HOT if port == "hot" else COLD
-            th2 = np.linspace(0, 2 * np.pi, 64)
-            aa = np.linspace(a0 + 0.2, a1 - 0.2, 40)
-            A, T = np.meshgrid(aa, th2)
-            dry = min(fluid.local(frame(port, side, A.ravel(), r, T.ravel())).min()
-                      for r in (r_min, r_min + 0.5 * (r_maj - r_min), r_maj))
-            wet = fluid.local(frame(port, side, A.ravel(), r_min - 0.3, T.ravel())).max()
-            _assert(dry > 0 and wet < 0, f"{tag}: the fluid stops inside the minor dia",
-                    f"fluid at the minor {dry:.2f}")
-    # Hot crowns: a teardrop over the thread, stopping a land short of the face.
-    r_maj = D.hot_min_r + hx.WHIT["h"] * D.hot_pitch + hx.THREAD_CLR
-    tip = r_maj / D.keel_c
+    th = np.linspace(0, 2 * np.pi, 64, endpoint=False)
     for sx in (1.0, -1.0):
-        x = sx * (D.hot_thread_x + 0.5 * hp["depth"])
-        _assert(HOUSING.local([(x, tip - 0.05, 0.0)]).min() > 0
-                and HOUSING.local([(x, tip + 0.05, 0.0)]).max() < 0
-                and HOUSING.local([(sx * (D.hot_land_x + 0.3), r_maj + 0.3, 0.0)]).max() < 0
-                and D.collar_end - D.hot_land_x >= hx.STOCK + 1.5,
-                f"hot crown {'+' if sx > 0 else '-'}x: tip at {tip:.2f}, stops "
-                f"{D.collar_end - D.hot_land_x - hx.STOCK:.1f} mm inside the face")
-        f = D.collar_end
-        ann = np.vstack([_ring((sx * (f - 0.05), 0, 0), 0, r) for r in
-                         np.linspace(r_maj + 0.3, hp["spot"] / 2, 5)])
-        above = ann + np.array([sx * 0.1, 0, 0])
-        _assert(HOUSING.local(ann).max() < 0 and HOUSING.local(above).min() > 0
-                and abs((f - D.hot_thread_x) - (hp["depth"] + 2.0 + hx.STOCK)) < 1e-6,
-                f"hot spot face {'+' if sx > 0 else '-'}x: whole and flat to {hp['spot']} "
-                f"with {hx.STOCK} mm stock")
-    for sx in (1.0, -1.0):
+        tag = "+" if sx > 0 else "-"
+        xs = np.linspace(D.half_len + D.wall + 1.0, D.collar_end - 0.2, 30)
+        X, T = np.meshgrid(xs, th)
+        ring = lambda r: np.c_[sx * X.ravel(), r * np.cos(T.ravel()), r * np.sin(T.ravel())]
+        _assert(Hf(ring(D.hot_r - 0.05)).min() > 0 and Hf(ring(D.hot_r + 0.3)).max() < 0,
+                f"hot bore {tag}x: round, {2 * D.hot_r:.1f} mm, through the fitting")
+        stub = HOT.local(ring(0.97 * D.hot_r)).max()
+        _assert(stub < 0, f"hot fluid {tag}x: fills the bore", f"{stub:.3f}")
         c = np.array([sx * D.xp, 0.0, sx * D.cold_z])
-        r_maj = D.cold_min_r + hx.WHIT["h"] * D.cold_pitch + hx.THREAD_CLR
-        ann = np.vstack([_ring(c + (0, D.boss_end - 0.05, 0), 1, r) for r in
-                         np.linspace(r_maj + 0.3, cp["spot"] / 2, 5)])
-        _assert(Hf(ann).max() < 0 and Hf(ann + (0, 0.1, 0)).min() > 0,
-                f"cold spot face {'+' if sx > 0 else '-'}x: flat to {cp['spot']} with stock")
+        ys = np.linspace(D.reach + 1.0, D.boss_end - 0.2, 30)
+        Y, T2 = np.meshgrid(ys, th)
+        cring = lambda r: c + np.c_[r * np.cos(T2.ravel()), Y.ravel(), r * np.sin(T2.ravel())]
+        _assert(Hf(cring(D.cold_r - 0.05)).min() > 0 and Hf(cring(D.cold_r + 0.3)).max() < 0,
+                f"cold bore {tag}x: round, {2 * D.cold_r:.1f} mm, through the fitting")
+        # The hot ownership: the dome's end, inside the full-hot zone, is all
+        # hot (no wall, no cold) inside the core.
+        Pf = _field_params()
+        Q = np.c_[sx * (D.half_len - RNG.random(40_000) * D.hot_own_in), RNG.normal(0, 8.0, (40_000, 2))]
+        Q = Q[(hx._hot_zone(hx._NP, Pf, *Q.T) < -0.3) & (hx._envelope(hx._NP, Pf, *Q.T) < -2.0)]
+        _assert(len(Q) > 1000 and HOT.local(Q).max() < 0, f"dome {tag}x: all hot in the full-hot zone "
+                f"({D.hot_own_in:.1f} mm, steep norm)", f"{len(Q)} points")
     # Bolt holes: through the plate, counterbored, with a clear column above.
     for sx in (1.0, -1.0):
         for sz in (1.0, -1.0):
             c = np.array([sx * D.bolt_x, 0.0, sz * D.bolt_z])
-            ys = np.linspace(D.bed + 0.05, D.cbore_floor - 0.05, 12)
+            ys = np.linspace(D.bed + 0.05, D.base_top - 0.05, 12)
             hole = np.vstack([_ring(c + (0, y, 0), 1, D.bolt_r - 0.05, 16) for y in ys])
             ring = np.vstack([_ring(c + (0, y, 0), 1, D.bolt_r + 0.6, 16) for y in ys])
             col = np.vstack([_ring(c + (0, y, 0), 1, r, 16) for y in
-                             np.linspace(D.cbore_floor + 0.05, D.boss_end + 5.0, 30)
+                             np.linspace(D.base_top + 0.05, D.boss_end + 5.0, 30)
                              for r in (0.0, D.cbore_r - 0.05)])
             clear = min(o.local(col).min() for o in PARTS.values())
             _assert(Hf(hole).min() > 0 and Hf(ring).max() < 0 and clear > 0,

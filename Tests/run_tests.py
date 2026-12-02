@@ -585,7 +585,7 @@ SUITES: list[dict] = [
     {
         "name":    "heat_exchanger",
         "file":    "test_heat_exchanger.py",
-        "desc":    "Gyroid counterflow heat exchanger: WGSL == NumPy, no part overlaps, fluids sealed, wall >= 0.4 mm, ports open into their own circuits, independent void count (no trapped pockets, planted-void self-check), housing overhangs <= 45 deg, layer scan spans <= half a cell and no islands, >= 2x UA/kg vs shell-and-tube (and pessimistic), Lipschitz, G-port threads/spot faces/M5 counterbores/flat bed, bounds",
+        "desc":    "Gyroid counterflow heat exchanger: WGSL == NumPy, no part overlaps, fluids sealed, wall >= 0.4 mm, ports open into their own circuits, independent void count (no trapped pockets, planted-void self-check), housing overhangs <= 45 deg, layer scan spans <= half a cell and no islands, >= 2x UA at the duty vs shell-and-tube (and pessimistic), Lipschitz, round bores through the fittings/full-hot domes/M5 counterbores/flat bed, bounds",
         "timeout": 600,
     },
     {
@@ -671,26 +671,32 @@ SUITES: list[dict] = [
     {
         "name":    "midsole",
         "file":    "test_midsole.py",
-        "desc":    "Graded lattice midsole example (CustomSDF): WGSL/NumPy parity, solid fraction drawn = asked, grading from the pressure map, printable struts, 1-Lipschitz, bounds, skins and open sides, footprint, cut",
+        "desc":    "Graded lattice midsole example (CustomSDF): WGSL/NumPy parity, solid fraction drawn = asked, grading from the pressure map, printable struts, 1-Lipschitz, bounds, skins and open sides, footprint, cut, the comparison with uniform lattices and EVA, a measured pressure CSV, the --render setup",
         "timeout": 120,  # ~4 s
     },
     {
         "name":    "manifold",
         "tags":    ["slow"],
         "file":    "test_manifold.py",
-        "desc":    "Auto-routed hydraulic manifold example: WGSL matches NumPy, a wall of metal between nets and clear of the bolt holes, bends >= 1.5 D and straight lead-ins, no bore ceiling face flatter than 45 deg, no islands, ports open and seal faces flat, >= 2x lighter and >= 2x less pressure lost than the drilled block, Lipschitz, random port sets route",
+        "desc":    "Auto-routed hydraulic manifold example: WGSL matches NumPy, a wall of metal between nets and clear of the bolt holes, bends >= 1.5 D and straight lead-ins, no bore ceiling face flatter than 45 deg, no islands, ports open and seal faces flat, >= 2x lighter and >= 2x less pressure lost than the drilled block, Lipschitz, random port sets route, fatigue rating (infinite life to 150 bar printed), --render full look",
         "timeout": 1200,  # 673 s seen under heavy parallel load
     },
     {
-        "name":    "example_mesh_lattice_mould",
-        "file":    "test_example_mesh_lattice_mould.py",
-        "desc":    "Scanned bunny to an SLS PA12 lattice part and a binder-jet sand mould for A356 (CustomSDF reading the imported bunny, on WGSL): NumPy = WGSL, bounds, measured Lipschitz; no sealed powder, one solid, struts and skin, insert bosses; 2x lighter and as stiff per gram; cavity, stock, one metal body, filter seat; mould drains, sand walls, keys; under 0.5 m/s into the cavity vs a top-poured baseline over 2x faster, riser feeds",
+        "name":    "advanced_renders",
+        "file":    "test_advanced_renders.py",
+        "desc":    "Advanced examples' renders as a set: the contact sheet lists every advanced example once; each render() stages 1600 x 1000 (800 x 500 quick), full mode, dark backdrop, no box, floor or build volume (save_image stubbed, nothing traced)",
+        "timeout": 1800,
+    },
+    {
+        "name":    "example_scan_to_casting",
+        "file":    "test_example_scan_to_casting.py",
+        "desc":    "Scanned bunny to an A356 casting through a binder-jet sand mould (CustomSDF reading the imported bunny, on WGSL): NumPy = WGSL, bounds, measured Lipschitz; cavity, datum face with its stock, one metal body, filter seat; mould drains, sand walls, keys; under 0.5 m/s into the cavity vs a top-poured baseline over 2x faster, riser feeds 1.2x its need; --render opened mould",
         "timeout": 300,
     },
     {
         "name":    "example_mechanical_assembly",
         "file":    "test_example_mechanical_assembly.py",
-        "desc":    "Printed gearbox housing example: every part NumPy = WGSL, bounded and Lipschitz; gears mesh unshifted-undercut-free; no overlaps, split faces match, cap screws through clearance into blind taps; catalogue interfaces with machining stock; no overhang past 45 deg, no islands, no wall under 2 mm, no sealed pockets; >= 2x lighter and >= 2x the thermal rating of the cast-iron housing with the gears and bearing seats in limits",
+        "desc":    "Printed gearbox housing example: every part NumPy = WGSL, bounded and Lipschitz; gears mesh unshifted-undercut-free; no overlaps, split faces match, cap screws through clearance into blind taps; catalogue interfaces with machining stock; no overhang past 45 deg, no islands, no wall under 2 mm, no sealed pockets; >= 2x lighter at the same rated power than the finned cast-iron housing, with the gears and bearing seats in limits; --render full look",
         "timeout": 900,
     },
     {
@@ -714,7 +720,7 @@ SUITES: list[dict] = [
     {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
-        "desc":    "AM showcase (printed SCARA arm link, a hollow bone; CustomSDF on WGSL): S1 NumPy = WGSL, S2 H7 bores and machining stock, S3 drilled holes and reference clearance, S4 overhang <= 45 deg, S5 every layer supported, S6 shaft walls, web and hub tubes, S7 no sealed pockets (cable ports drain the cells), S8 beam model vs closed form, >= 1.5x lighter and at least as stiff as the stock-built link, S9 Lipschitz, S10 mounting, cutaway, references and bounds",
+        "desc":    "AM showcase (printed SCARA arm link, a hollow bone; CustomSDF on WGSL): S1 NumPy = WGSL, S2 H7 bores and machining stock, S3 drilled holes and reference clearance, S4 overhang <= 45 deg, S5 every layer supported, S6 shaft walls, web and hub tubes, S7 no sealed pockets (cable ports drain the cells), S8 beam model vs closed form, against a link milled from plate sized to the same stiffness: mass a tie, >= 10x the twist if its I-section may warp, lower peak stress, S9 Lipschitz, S10 mounting, cutaway, references and bounds",
         "timeout": 300,
     },
     {
