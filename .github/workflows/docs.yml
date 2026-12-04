@@ -22,15 +22,16 @@ concurrency:
 jobs:
   build:
     name: Build the site
-    # The self-hosted Mac (see ci.yml), so only this repository's own
-    # branches: a fork's code never runs there.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64, ci]
+    # A GitHub-hosted runner, not the self-hosted Mac: the build needs no GPU,
+    # costs nothing on a public repository, can run a fork's pull request
+    # safely, and has the GNU tar that upload-pages-artifact calls (gtar is
+    # not on the Mac).
+    runs-on: ubuntu-latest
     env:
       NO_MKDOCS_2_WARNING: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/mac-venv
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       # The API reference is read from the source (griffe), so the package's
@@ -46,7 +47,7 @@ jobs:
     name: Publish to GitHub Pages
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
-    runs-on: [self-hosted, macOS, ARM64, ci]
+    runs-on: ubuntu-latest
     permissions:
       pages: write
       id-token: write
