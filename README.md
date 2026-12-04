@@ -74,7 +74,7 @@ the top-level names instead.
 python main.py
 ```
 
-For everything else (the full primitive and lattice catalogue, materials, mesh import/export, fields, fluid simulation, the controls panel, and 35+ runnable examples) see **the [documentation](https://ondatum-xyz.github.io/FluidForm/)**: the manual and the API reference (source in [`wiki/`](wiki/index.md)).
+For everything else (the full primitive and lattice catalogue, materials, mesh import/export, fields, fluid simulation, the controls panel, and 35+ runnable examples) see **the [documentation](https://fluidform.xyz/)**: the manual and the API reference (source in [`wiki/`](wiki/index.md)).
 
 ---
 
@@ -90,7 +90,7 @@ For everything else (the full primitive and lattice catalogue, materials, mesh i
 | **Rendering** | GPU sphere tracing with BVH acceleration in a progressive multi-bounce path tracer (WGSL on wgpu) |
 | **UI** | Built-in controls panel (rendering, lighting, slicing, per-object, materials, fields, fluid) with typed numeric entry and live readouts — no code changes needed to tweak a scene |
 
-See the [documentation](https://ondatum-xyz.github.io/FluidForm/) for a full tour and the [API reference](https://ondatum-xyz.github.io/FluidForm/api/), or jump straight to [Examples](Examples/README.md) for 35+ runnable scenes.
+See the [documentation](https://fluidform.xyz/) for a full tour and the [API reference](https://fluidform.xyz/api/), or jump straight to [Examples](Examples/README.md) for 35+ runnable scenes.
 
 ## Advanced examples
 

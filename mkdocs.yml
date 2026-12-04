@@ -1,6 +1,6 @@
 site_name: FluidForm
 site_description: GPU-accelerated implicit geometry (signed distance fields) for 3D printing and visualisation
-site_url: https://ondatum-xyz.github.io/FluidForm/
+site_url: https://fluidform.xyz/
 repo_url: https://github.com/ondatum-xyz/FluidForm
 repo_name: ondatum-xyz/FluidForm
 edit_uri: edit/main/wiki/

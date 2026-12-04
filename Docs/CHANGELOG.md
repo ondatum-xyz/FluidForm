@@ -8,7 +8,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
-  `--strict` on pull requests and publishes to GitHub Pages from main (`pip install -r requirements-docs.txt`,
+  `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main (`pip install -r requirements-docs.txt`,
   then `mkdocs serve`). The manual's links are now relative `.md` links (they were GitHub-wiki links),
   `wiki/Home.md` is `wiki/index.md`, and the sidebar is the site's nav. The 22 public classes with no docstring
   (`Scene`, `GeometryObject`, `Box`, `Gyroid`, `MeshObject`, `MarchingCubes` and others) have one, and nine
