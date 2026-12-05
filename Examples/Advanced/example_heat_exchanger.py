@@ -118,10 +118,11 @@ Numbers and assumptions
                 Ergun (Chem. Eng. Prog. 48 (1952) 89). Sensitivity:
                 `thermal_report(h_scale=0.5, dp_scale=2)`. The core is taken as
                 pure counterflow, ignoring header mixing.
-    CFD check   OpenFOAM on a section of the core (--openfoam): Wakao-Kaguei
-                within 6% with an isothermal wall, but UA 24% below the
-                model with the conjugate wall, and Ergun 14-22% low; see the
-                manual's Flow and Thermal Validation page.
+    CFD check   OpenFOAM on a section of the core (--openfoam, 0.125 mm wall
+                cells): UA 29% above the model and pressure drop 36-46%
+                above it, so the model is conservative on duty and optimistic
+                on pumping power; see the manual's Flow and Thermal
+                Validation page.
     baseline    tubes: Hausen's thermally developing laminar Nu (or Gnielinski
                 above Re 2300), Darcy 64/Re (Churchill otherwise); shell:
                 Kern's method (h and baffle-crossing pressure drop). 316L
@@ -1578,7 +1579,7 @@ def _duty_velocity(d: Design, meas=None):
     return DUTY["q_lpm"] / 60000.0 / (meas["v_core"] / meas["length"])
 
 
-def export_cfd(directory, d: Design | None = None, processors=8, velocity=None, refine=1):
+def export_cfd(directory, d: Design | None = None, processors=8, velocity=None, refine=2):
     """Write the two OpenFOAM cases into ``directory``/flow and /cht.
     Returns their paths."""
     from pathlib import Path

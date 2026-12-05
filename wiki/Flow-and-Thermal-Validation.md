@@ -39,44 +39,47 @@ A steady solver on a flow that is slightly unsteady (as lattices are, at a pore 
 
 `Examples/Advanced/example_heat_exchanger.py` sizes a gyroid counterflow core from the porous-medium correlations. `--openfoam DIR --run` exports and solves two cases on a section of that core: 2 × 2 gyroid cells across (14 × 14 mm, cell 7 mm, wall level 0.32), at the duty's superficial velocity.
 
-- **Flow case**: the hot labyrinth alone, 3 cells long between 5 mm plenums, walls held at one temperature. About 120,000 cells (0.25 mm at the walls), 11 minutes on 8 cores. Pressure and NTU are measured between planes half a cell in from each end of the lattice.
-- **Conjugate case**: both labyrinths and the AlSi10Mg wall between them, 4 cells long, water at 60 °C and 20 °C. About 306,000 cells, 50 minutes on 8 cores. UA is measured between planes one cell in from each end.
+- **Flow case**: the hot labyrinth alone, 3 cells long between 5 mm plenums, walls held at one temperature. About 518,000 cells (0.125 mm at the walls, `refine=2`), 30 minutes on 8 cores. Pressure and NTU are measured between planes half a cell in from each end of the lattice.
+- **Conjugate case**: both labyrinths and the AlSi10Mg wall between them, 4 cells long, water at 60 °C and 20 °C. About 1.7 million cells across the three regions, 70 minutes on 8 cores. UA is measured between planes one cell in from each end.
 
 The correlations are evaluated on the section's own geometry, so the comparison tests the correlations rather than the geometry. The section has porosity 0.397, wetted area 438 m²/m³, and a 0.47 mm wall; Re_p is 344.
 
 | | CFD | Model | Difference |
 |---|---|---|---|
-| Hot side alone: pressure drop (Pa) | 29.9 | 24.4 | +22% |
-| Hot side alone: h, isothermal wall (W/m²K) | 4996 | 4700 | +6% |
-| Both sides: UA over two cells (W/K) | 2.117 | 2.799 | −24% |
-| Both sides: hot h, conjugate wall (W/m²K) | 3742 | 4700 | −20% |
-| Both sides: cold h, conjugate wall (W/m²K) | 3754 | 4700 | −20% |
-| Both sides: hot pressure drop (Pa) | 28.2 | 24.4 | +16% |
-| Both sides: cold pressure drop (Pa) | 27.9 | 24.4 | +14% |
+| Hot side alone: pressure drop (Pa) | 35.6 | 24.4 | +46% |
+| Hot side alone: h, isothermal wall (W/m²K) | 6330 | 4700 | +35% |
+| Both sides: UA over two cells (W/K) | 3.609 | 2.799 | +29% |
+| Both sides: hot h, conjugate wall (W/m²K) | 5908 | 4700 | +26% |
+| Both sides: cold h, conjugate wall (W/m²K) | 5909 | 4700 | +26% |
+| Both sides: hot pressure drop (Pa) | 33.3 | 24.4 | +36% |
+| Both sides: cold pressure drop (Pa) | 33.1 | 24.4 | +36% |
 
-The heat balance closes to 3.4% (the hot side gives 68.2 W, the cold side takes 70.6 W). In the model the wall is 1% of the resistance.
+The heat balance closes to 0.2% (the hot side gives 107.2 W, the cold side takes 107.0 W). In the model the wall is 1% of the resistance.
 
 ### Why they differ
 
-**Heat transfer.** With the wall held at one temperature, Wakao-Kaguei is within 6% of the CFD. That is close to the condition the correlation was built from: beds of particles, each near one temperature. In the exchanger, the wall carries heat from one flow to the other, and its temperature varies over the surface with the two flows on either side. The two flows meet each patch of wall at different speeds: where one side scrubs the wall hard, the other side may be slow, and a series path is only as good as its weaker side at each point. Measured against its own wetted wall at its mean temperature, each side's h falls to about 3750 W/m²K, which is 25% below the isothermal value. That one effect accounts for the UA gap: 3750 / 4996 = 0.75 and 2.117 / 2.799 = 0.76. The wall's conduction does not: it is 1% of the resistance, and the mesh's wetted area matches the SDF's to within 2%.
+**The correlations under-predict a gyroid.** Wakao-Kaguei and Ergun were fitted to random beds of particles. In a gyroid labyrinth the channel turns continuously and the flow never settles, so its wall gradients stay steep. At Re_p ≈ 340 the CFD gives 35% more heat transfer and 46% more pressure drop than a bed with the same porosity and area. The extra drag is the price of the extra transfer: the ratio of h to pressure drop is about the same as the model's (6330 / 35.6 against 4700 / 24.4, within 8%).
 
-**Pressure drop.** Ergun under-predicts by 14–22%. Ergun is a fit to random packed beds. A gyroid channel turns continuously, and at Re_p ≈ 340 its inertial term is larger than in a bed of spheres with the same porosity and area. The conjugate case reads a little lower than the flow case, probably because its planes are a full cell from the ends rather than half a cell, which leaves out more of the entry.
+**Coupling the wall costs little.** With the wall carrying heat from one flow to the other rather than held at one temperature, each side's h is 7% below its isothermal value (5908 against 6330). UA follows the conjugate h (29% above the model against 26%). The wall's conduction is 1% of the resistance, and the mesh's wetted area matches the SDF's to within 2%, so neither the wall nor the geometry explains the difference. The conjugate case's pressure drop reads lower than the flow case's, probably because its planes are a full cell from the ends rather than half a cell, which leaves out more of the entry.
 
 ### Mesh
 
-The table above is from the reference mesh (0.25 mm at the walls, `refine=1`). Halving the wall cells (`refine=2`, 518,000 cells in the flow case) moves the flow case a long way:
+The numbers above are not mesh-independent. On a mesh with wall cells twice as large (`refine=1`), everything is lower:
 
-| Flow case | 0.25 mm | 0.125 mm | Model |
+| | 0.25 mm | 0.125 mm | Model |
 |---|---|---|---|
-| Pressure drop (Pa) | 29.9 | 35.6 | 24.4 |
-| h, isothermal wall (W/m²K) | 4996 | 6330 | 4700 |
+| Flow case: pressure drop (Pa) | 29.9 | 35.6 | 24.4 |
+| Flow case: h, isothermal wall (W/m²K) | 4996 | 6330 | 4700 |
+| Conjugate case: UA (W/K) | 2.117 | 3.609 | 2.799 |
+| Conjugate case: h per side (W/m²K) | 3750 | 5908 | 4700 |
 
-So the reference mesh is not mesh-independent. Its absolute h and pressure drop are low: the gradients at the wall are under-resolved, and a Prandtl number of 4.3 makes the thermal boundary layer thinner still. Treat the absolute differences in the first table as lower bounds. The finding that holds on one mesh is the ratio: with the wall coupled to a second flow, each side's h is 25% below its isothermal value, because the two cases share a mesh and its error.
+The conjugate case moves the most, because on the coarse mesh the 0.47 mm wall is only about two cells thick, and the interface cells on both sides blur the wall's temperature. On that mesh the conjugate h was 25% below the isothermal one, which looked like a large penalty for coupling the wall. It was mostly mesh error. The flow case's h is sensitive too, because a Prandtl number of 4.3 makes the thermal boundary layer thinner than the velocity one.
 
+Between the two meshes, the pressure drop changed by 19% and h by 27%. So the 0.125 mm figures are probably still low by several per cent. The direction of every difference from the model is settled by the finer mesh: CFD is above the model on h, UA and pressure drop.
 
 ### What it means for the part
 
-On the finer mesh, CFD runs above the porous-medium model: it gives higher h and higher pressure drop. Wakao-Kaguei and Ergun, fitted to beds of spheres, under-predict a gyroid's transfer and drag alike at Re_p ≈ 340. The conjugate penalty then takes back most of the heat-transfer gain. Both effects lie inside the sensitivity bracket that `thermal_report(h_scale=0.5, dp_scale=2)` prints. Use the bracket for design, not a single scale factor from one section on one mesh.
+At this design point the porous-medium model is conservative on heat transfer (UA 29% low) and optimistic on pressure drop (35–46% low). For the exchanger, that means more duty than reported at more pumping power. Both lie inside the sensitivity bracket that `thermal_report(h_scale=0.5, dp_scale=2)` prints. Use the bracket for design, not a single scale factor from one section on one mesh.
 
 ## Reproducing it
 
@@ -88,7 +91,7 @@ python Examples/Advanced/example_heat_exchanger.py --openfoam cases --run
 python Examples/Advanced/example_heat_exchanger.py --cfd-report cases
 ```
 
-The first command writes `cases/flow` and `cases/cht`, solves both in Docker (about an hour on 8 cores) and prints the table. The second reprints the table from cases already solved. The function objects' output from the reference run, trimmed to the averaged iterations, is kept in `Examples/Advanced/cfd_reference`:
+The first command writes `cases/flow` and `cases/cht`, solves both in Docker (about two hours on 8 cores) and prints the table. The second reprints the table from cases already solved. The function objects' output from the reference run, trimmed to the averaged iterations, is kept in `Examples/Advanced/cfd_reference`:
 
 ```bash
 python Examples/Advanced/example_heat_exchanger.py --cfd-report Examples/Advanced/cfd_reference
@@ -99,4 +102,4 @@ python Examples/Advanced/example_heat_exchanger.py --cfd-report Examples/Advance
 - Laminar and steady, with constant properties. This suits the lattices at the Reynolds numbers they run at, but not turbulent channels.
 - `slip` sides represent a section cut from a larger core, not a whole part: headers, ports and the shell's walls are not in it. Run a whole part only if it is small. Mesh size grows with the wetted area.
 - The STL is the marching-cubes surface of the SDF, so features thinner than about two voxels are lost. The default voxel is half the finest cell (`cell` / 2^`refine` / 2).
-- Check results at `refine=2` before relying on a number: on lattices the wall cells must be fine enough for the thermal boundary layer. Each halving costs about 4× the cells and time.
+- Mesh matters more than anything else here. Give a conjugate wall at least four cells across, and compare two meshes before relying on a number. Each halving of the wall cells costs about 4× the cells and time.

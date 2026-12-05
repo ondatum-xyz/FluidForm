@@ -22,18 +22,18 @@
     "cp": 4179.0
   },
   "cell": 0.5,
-  "refine": 1,
+  "refine": 2,
   "sides": "slip",
   "planes": [
     8.5,
     22.5
   ],
   "location": [
-    1.503075,
-    1.505425,
-    1.507775
+    1.5015375,
+    1.5027125,
+    1.5038875
   ],
-  "stl_triangles": 29202,
+  "stl_triangles": 81920,
   "notes": {
     "example": "example_heat_exchanger",
     "cell": 7.0,
