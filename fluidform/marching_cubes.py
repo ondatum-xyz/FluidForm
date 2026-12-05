@@ -1,8 +1,13 @@
-import logging
 import contextlib
+import itertools
+import logging
+import math
 
 import numpy as np
 import trimesh
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 from skimage import measure
 
 from . import scene_sampling
@@ -16,9 +21,10 @@ def _array(v) -> np.ndarray:
     return np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v, np.float64)
 
 
-def _sampling_grid(scene, resolution):
+def _sampling_grid(scene, resolution, voxel=None):
     """Where to sample: (origin, step, shape). Cubic voxels, `resolution`
-    samples along the longest axis, over the scene's geometry.
+    samples along the longest axis (or voxels of side ``voxel``), over the
+    scene's geometry.
 
     The bounds are the scene box's (the objects' own boxes, so tight on the
     part, issue #92), clipped to the build volume when there is one (it
@@ -62,7 +68,7 @@ def _sampling_grid(scene, resolution):
         lo, hi = np.full(3, -50.0), np.full(3, 50.0)
     pad = (hi - lo) * 0.05
     lo, hi = lo - pad, hi + pad
-    step = float(np.max(hi - lo)) / (resolution - 1)
+    step = float(voxel) if voxel else float(np.max(hi - lo)) / (resolution - 1)
     shape = tuple(int(n) for n in np.maximum(np.ceil((hi - lo) / step).astype(int) + 1, 2))
     return lo.astype(np.float32), np.full(3, step, np.float32), shape
 
@@ -76,6 +82,179 @@ def _to_mesh(grid, origin, step):
     return trimesh.Trimesh(vertices=verts * step + origin, faces=faces, vertex_normals=normals)
 
 
+# Grids up to this many cells along every axis are meshed in one piece (as
+# before #309); larger ones in blocks of BLOCK cells.
+SINGLE_MAX = 256
+BLOCK = 128
+
+
+def _trilinear(grid, origin, step):
+    """``f(points)``: the grid's value at world points, trilinear (clamped to the grid)."""
+    g = np.asarray(grid, np.float32)
+    o = np.asarray(origin, np.float64)
+    st = float(np.asarray(step, np.float64).ravel()[0])
+    hi = np.array(g.shape) - 2
+
+    def f(pts):
+        x = (np.asarray(pts, np.float64) - o) / st
+        i = np.clip(np.floor(x).astype(np.int64), 0, hi)
+        t = np.clip(x - i, 0.0, 1.0)
+        out = np.zeros(len(x))
+        for dx in (0, 1):
+            wx = t[:, 0] if dx else 1 - t[:, 0]
+            for dy in (0, 1):
+                wy = t[:, 1] if dy else 1 - t[:, 1]
+                for dz in (0, 1):
+                    wz = t[:, 2] if dz else 1 - t[:, 2]
+                    out += wx * wy * wz * g[i[:, 0] + dx, i[:, 1] + dy, i[:, 2] + dz]
+        return out
+    return f
+
+
+def _simplified(mesh, tolerance, grid, origin, step):
+    """``mesh`` simplified to ``tolerance`` against the grid's surface."""
+    from .mesh_simplify import simplify
+    v, f, _ = simplify(mesh.vertices, mesh.faces, tolerance, distance=_trilinear(grid, origin, step))
+    return trimesh.Trimesh(vertices=v, faces=f, process=False)
+
+
+def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
+    """Mesh ``count`` fields over one grid: ``sample(origin, step, shape)``
+    returns a list of ``count`` grids. One piece when the grid is small
+    (exactly as before #309); otherwise in blocks of BLOCK cells, skipping
+    blocks a coarse pass shows no surface can reach, and welding the blocks
+    at their seams, so memory follows the block, not the part. With
+    ``tolerance`` each piece is simplified against its own sampled grid
+    (`mesh_simplify`), its seam vertices fixed so the blocks still meet.
+    Returns a list of ``count`` trimesh meshes (None where there's no surface)."""
+    origin = np.asarray(origin, np.float64)
+    st = float(np.asarray(step, np.float64).ravel()[0])
+    shape = tuple(int(n) for n in shape)
+    cells = np.array(shape) - 1
+    if np.all(cells <= SINGLE_MAX):
+        grids = sample(origin, np.full(3, st, np.float32), shape)
+        out = []
+        for grid in grids:
+            mesh = _to_mesh(grid, origin.astype(np.float32), np.full(3, st, np.float32))
+            if mesh is not None and tolerance:
+                mesh = _simplified(mesh, tolerance, grid, origin, st)
+            out.append(mesh)
+        return out
+
+    nb = -(-cells // BLOCK)
+    coarse = sample(origin, np.full(3, st * BLOCK, np.float32), tuple(int(n) + 1 for n in nb))
+    reach = BLOCK * st * math.sqrt(3.0)
+    pieces = [[] for _ in range(count)]            # (vertices, faces, keys) per field
+    total = int(np.prod(nb))
+    meshed = 0
+    for bi, bj, bk in itertools.product(*(range(int(n)) for n in nb)):
+        lo = np.array([bi, bj, bk]) * BLOCK
+        hi = np.minimum(lo + BLOCK, cells)
+        near = [float(np.abs(c[bi:bi + 2, bj:bj + 2, bk:bk + 2]).min()) <= reach for c in coarse]
+        if not any(near):
+            continue                               # no surface can reach this block (SDFs are lower bounds)
+        meshed += 1
+        b_origin = origin + lo * st
+        grids = sample(b_origin, np.full(3, st, np.float32), tuple(int(n) for n in hi - lo + 1))
+        for k, grid in enumerate(grids):
+            if not near[k]:
+                continue
+            # A value at or near zero puts vertices on or next to a sample, where
+            # marching cubes makes several almost at one point (and the weld
+            # below could join the wrong ones); push it a thousandth of a cell
+            # off zero, keeping its sign, so distinct vertices stay apart.
+            eps = np.float32(1e-3 * st)
+            grid = np.where(np.abs(grid) < eps, np.where(grid < 0, -eps, eps), grid)
+            try:
+                verts, faces, _, _ = measure.marching_cubes(grid, level=0.0)
+            except ValueError:
+                continue
+            local = verts.astype(np.float64)
+            # Seam vertices lie on a face of the block, where their coordinate
+            # is exactly 0 or the block's size; both blocks that share the face
+            # compute them from the same samples (to the last few bits).
+            seam = ((local == 0) | (local == (hi - lo))).any(axis=1)
+            g = local + lo
+            world = origin + g * st
+            if tolerance:
+                from .mesh_simplify import simplify
+                world, faces, kept = simplify(world, faces, tolerance, distance=_trilinear(grid, b_origin, st))
+                g, seam = g[kept], seam[kept]          # seam vertices never move
+            pieces[k].append((world, np.asarray(faces, np.int64), g, seam, len(pieces[k])))
+        if meshed % 20 == 0:
+            log.info(f"[MarchingCubes] {meshed} blocks meshed (of up to {total})")
+    log.info(f"[MarchingCubes] Meshed {meshed} of {total} blocks of {BLOCK} cells")
+
+    out = []
+    for parts in pieces:
+        if not parts:
+            out.append(None)
+            continue
+        offsets = np.cumsum([0] + [len(p[0]) for p in parts])
+        world = np.concatenate([p[0] for p in parts])
+        g = np.concatenate([p[2] for p in parts])
+        seam = np.concatenate([p[3] for p in parts])
+        block = np.concatenate([np.full(len(p[0]), p[4]) for p in parts])
+        # Weld: seam vertices of different blocks within 1e-4 of a cell of each
+        # other are one vertex; the rest stay as they are.
+        ids = np.empty(len(world), np.int64)
+        s_idx = np.flatnonzero(seam)
+        pairs = cKDTree(g[s_idx]).query_pairs(1e-4, output_type="ndarray")
+        pairs = pairs[block[s_idx[pairs[:, 0]]] != block[s_idx[pairs[:, 1]]]]
+        graph = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(s_idx),) * 2)
+        n_seam, label = connected_components(graph, directed=False)
+        ids[s_idx] = label
+        first = np.zeros(n_seam, np.int64)
+        first[label[::-1]] = s_idx[::-1]               # one vertex per welded group
+        inner = np.flatnonzero(~seam)
+        ids[inner] = n_seam + np.arange(len(inner))
+        verts = np.concatenate([world[first], world[inner]])
+        faces = ids[np.concatenate([p[1] + o for p, o in zip(parts, offsets[:-1])])]
+        mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+        out.append(mesh)
+    return out
+
+
+def _mesh_settings(tolerance, voxel) -> dict:
+    """The meshing settings a build record keeps, when they're set (records
+    from before #309 stay as they were)."""
+    out = {}
+    if tolerance:
+        out["tolerance"] = float(tolerance)
+    if voxel:
+        out["voxel"] = float(voxel)
+    return out
+
+
+def _material_groups(scene, objects) -> dict:
+    """Object indices grouped by colour (rounded to 2 dp), in first-seen order."""
+    from collections import defaultdict
+    groups = defaultdict(list)
+    for idx, obj in objects:
+        groups[tuple(np.round(_array(obj.material.color), 2))].append(idx)
+    return dict(groups)
+
+
+def _group_sampler(scene, groups):
+    """``sample(origin, step, shape)`` for multi-material meshing: each
+    group's SDF, the union (minimum) of its objects'. With grid edits pending,
+    each group gets the part of the edited grid nearer its objects than any
+    other group's (the edits aren't per object, so they're shared out by
+    distance: half the gap to the nearest other group's SDF is negative on
+    its side of the bisector)."""
+    def sample(origin, step, shape):
+        fields = [scene_sampling.sample_grid(scene, origin, step, shape, only=set(ix)) for ix in groups.values()]
+        if not scene.has_grid_edits:
+            return fields
+        edited = scene_sampling.sample_grid(scene, origin, step, shape, rendered=True)
+        out = []
+        for k, own in enumerate(fields):
+            others = [g for n, g in enumerate(fields) if n != k]
+            out.append(np.maximum(edited, (own - np.minimum.reduce(others)) * 0.5) if others else edited)
+        return out
+    return sample
+
+
 class MarchingCubes:
     """Meshes a scene's surface by marching cubes. Its methods are called on the class.
 
@@ -85,17 +264,24 @@ class MarchingCubes:
         ```
     """
     @staticmethod
-    def mesh_scene(scene, resolution=128, printed_only=False):
+    def mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None):
         """The Scene's isosurface as a ``trimesh.Trimesh`` (outward normals),
         without writing a file; None if there is no surface in its bounds.
-        Same sampling as export_sdf_to_stl, which writes this mesh."""
+        Same sampling as export_sdf_to_stl, which writes this mesh.
+
+        ``voxel`` (mm) sets the sample spacing instead of ``resolution``.
+        Grids over 256 cells along an axis are meshed in blocks (memory
+        follows the block, and blocks no surface reaches are skipped).
+        ``tolerance`` (mm) simplifies the mesh: edges collapse while the
+        surface stays within it of the sampled SDF (`mesh_simplify`)."""
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape = _sampling_grid(scene, resolution)
-            data = scene_sampling.sample_grid(scene, origin, step, shape, rendered=True)
-        return _to_mesh(data, origin, step)
+            origin, step, shape = _sampling_grid(scene, resolution, voxel)
+            sample = lambda o, st, shp: [scene_sampling.sample_grid(scene, o, st, shp, rendered=True)]  # noqa: E731
+            return _mesh_fields(sample, 1, origin, step, shape, tolerance)[0]
 
     @staticmethod
-    def export_sdf_to_stl(scene, filename, resolution=128, printed_only=False, record=False):
+    def export_sdf_to_stl(scene, filename, resolution=128, printed_only=False, record=False,
+                          tolerance=None, voxel=None):
         """Extract an isosurface from the Scene's SDF and save to STL.
 
         Parameters
@@ -111,6 +297,13 @@ class MarchingCubes:
                              (see ``Scene.printed_only``), e.g. fluids.
         record     : bool or str — also write a build record (``fluidform.build_record``):
                              True for ``<filename>.build.json``, or a path.
+        tolerance  : float — simplify the mesh to this many mm off the
+                             sampled surface (default None: every marching-cubes
+                             triangle). Flat and gently curved regions thin out,
+                             tight curves keep their triangles.
+        voxel      : float — sample spacing in mm, instead of ``resolution``
+                             (e.g. ``voxel=0.05`` for print resolution). Large
+                             grids are meshed in blocks.
 
         Returns
         -------
@@ -124,7 +317,7 @@ class MarchingCubes:
         as rendered, rather than the objects (issue #99).
         """
         log.info(f"[MarchingCubes] Exporting '{filename}' at resolution={resolution} …")
-        mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only)
+        mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only, tolerance, voxel)
         if mesh is None:
             log.warning("[MarchingCubes] Nothing exported: no isosurface found at level 0.0.")
             return None
@@ -133,13 +326,15 @@ class MarchingCubes:
         if record:
             from .build_record import record_export
             import os
-            record_export(scene, [filename], {"kind": "stl", "file": os.path.basename(filename),
-                                              "resolution": int(resolution), "printed_only": bool(printed_only)},
+            record_export(scene, [filename], dict({"kind": "stl", "file": os.path.basename(filename),
+                                                   "resolution": int(resolution), "printed_only": bool(printed_only)},
+                                                  **_mesh_settings(tolerance, voxel)),
                           record)
         return mesh
 
     @staticmethod
-    def export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False, record=False):
+    def export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False, record=False,
+                                  tolerance=None, voxel=None):
         """Export one STL mesh per material in the scene.
 
         Each object's SDF is sampled individually and meshed separately,
@@ -159,6 +354,7 @@ class MarchingCubes:
         record        : bool or str — also write one build record for every
                                 file (``fluidform.build_record``): True for
                                 ``<base_filename>.build.json``, or a path.
+        tolerance, voxel : as for ``export_sdf_to_stl``.
 
         Notes
         -----
@@ -176,33 +372,14 @@ class MarchingCubes:
             log.warning("[MarchingCubes] No objects to export.")
             return []
 
-        from collections import defaultdict
-        groups = defaultdict(list)
-        for idx, obj in objects:
-            groups[tuple(np.round(_array(obj.material.color), 2))].append(idx)
-
+        groups = _material_groups(scene, objects)
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape = _sampling_grid(scene, resolution)
+            origin, step, shape = _sampling_grid(scene, resolution, voxel)
             log.info(f"[MarchingCubes] Multi-material export: {len(groups)} material group(s), "
                   f"resolution={resolution}")
-            # Each group's SDF: the union (minimum) of its objects' SDFs.
-            group_sdfs = []
-            for obj_indices in groups.values():
-                group_sdfs.append(scene_sampling.sample_grid(scene, origin, step, shape, only=set(obj_indices)))
-            edited = None
-            if scene.has_grid_edits:
-                edited = scene_sampling.sample_grid(scene, origin, step, shape, rendered=True)
+            meshes = _mesh_fields(_group_sampler(scene, groups), len(groups), origin, step, shape, tolerance)
             written = []
-            for mat_idx, color_key in enumerate(groups):
-                combined = group_sdfs[mat_idx]
-                if edited is not None:
-                    # The edited grid, where this group is the nearest:
-                    # half the gap to the nearest other group's SDF is
-                    # negative on its side of the bisector.
-                    others = [g for n, g in enumerate(group_sdfs) if n != mat_idx]
-                    combined = (np.maximum(edited, (combined - np.minimum.reduce(others)) * 0.5)
-                                if others else edited)
-                mesh = _to_mesh(combined, origin, step)
+            for mat_idx, (color_key, mesh) in enumerate(zip(groups, meshes)):
                 if mesh is None:
                     log.info(f"  [mat {mat_idx}] no isosurface — skipping.")
                     continue
@@ -214,7 +391,66 @@ class MarchingCubes:
         log.info(f"[MarchingCubes] Done — {len(written)} file(s) written.")
         if record:
             from .build_record import record_export
-            record_export(scene, written, {"kind": "stl-multi", "base": str(base_filename),
-                                           "resolution": int(resolution), "printed_only": bool(printed_only)},
+            record_export(scene, written, dict({"kind": "stl-multi", "base": str(base_filename),
+                                                "resolution": int(resolution), "printed_only": bool(printed_only)},
+                                               **_mesh_settings(tolerance, voxel)),
                           record)
         return written
+
+    @staticmethod
+    def export_3mf(scene, filename, resolution=128, printed_only=False, record=False,
+                   tolerance=None, voxel=None, z_up=True):
+        """Export the scene as a 3MF file: one mesh object per material
+        (objects sharing a colour, rounded to 2 dp, share one), each with its
+        colour, in millimetres.
+
+        3MF keeps the unit and the colours, and stores indexed, compressed
+        meshes, so a large part is a fraction of its STL's size. Slicers
+        (PrusaSlicer, Bambu Studio, Cura) open it as one part per object.
+
+        Parameters
+        ----------
+        scene, filename, resolution, printed_only, tolerance, voxel :
+            as for ``export_sdf_to_stl`` (``filename`` e.g. ``"part.3mf"``).
+        record : bool or str — also write a build record: True for
+                 ``<filename>.build.json``, or a path.
+        z_up   : bool — turn the parts to stand Z-up, as 3MF's build plate
+                 expects (FluidForm is Y-up; default True).
+
+        Returns
+        -------
+        str or None — the path written, or None if there was no surface.
+        """
+        from .threemf import write_3mf
+        objects = [(i, o) for i, o in enumerate(scene.objects)
+                   if getattr(o, "enabled", True) and (not printed_only or getattr(o, "printed", True))]
+        if not objects:
+            log.warning("[MarchingCubes] No objects to export.")
+            return None
+        groups = _material_groups(scene, objects)
+        with scene.printed_only() if printed_only else contextlib.nullcontext():
+            origin, step, shape = _sampling_grid(scene, resolution, voxel)
+            meshes = _mesh_fields(_group_sampler(scene, groups), len(groups), origin, step, shape, tolerance)
+        parts = []
+        for k, ((color, idx), mesh) in enumerate(zip(groups.items(), meshes)):
+            if mesh is None:
+                continue
+            names = [getattr(scene.objects[i], "name", None) for i in idx]
+            names = [n for n in names if n]
+            label = names[0] if len(names) == 1 else (", ".join(names[:3]) + (" …" if len(names) > 3 else "")
+                                                      if names else f"Material {k}")
+            parts.append((label, mesh, color))
+        if not parts:
+            log.warning("[MarchingCubes] Nothing exported: no isosurface found at level 0.0.")
+            return None
+        write_3mf(filename, parts, z_up=z_up, name=getattr(scene, "name", None) or "FluidForm")
+        log.info(f"[MarchingCubes] Exported {len(parts)} object(s), "
+                 f"{sum(len(m.faces) for _, m, _ in parts):,} triangles → {filename}")
+        if record:
+            from .build_record import record_export
+            import os
+            record_export(scene, [filename], dict({"kind": "3mf", "file": os.path.basename(filename),
+                                                   "resolution": int(resolution), "printed_only": bool(printed_only),
+                                                   "z_up": bool(z_up)}, **_mesh_settings(tolerance, voxel)),
+                          record)
+        return str(filename)

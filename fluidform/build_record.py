@@ -1,7 +1,8 @@
 """Build records: what made an exported part, and a way to make it again (issue #310).
 
 Every export path (``MarchingCubes.export_sdf_to_stl``,
-``MarchingCubes.export_multi_material_stl``, ``Scene.export_step``) takes
+``MarchingCubes.export_multi_material_stl``, ``MarchingCubes.export_3mf``,
+``Scene.export_step``) takes
 ``record=True`` and then writes a JSON build record beside its files:
 
 * the software: FluidForm's version and git commit (with a flag when the
@@ -89,10 +90,17 @@ def software() -> dict:
 
 
 def _mesh_stats(path) -> Optional[dict]:
-    if Path(path).suffix.lower() != ".stl":
+    suffix = Path(path).suffix.lower()
+    if suffix not in (".stl", ".3mf"):
         return None
     import trimesh
-    mesh = trimesh.load(str(path), force="mesh")
+    if suffix == ".3mf":
+        from .threemf import read_3mf
+        objects, _ = read_3mf(path)
+        mesh = trimesh.util.concatenate([trimesh.Trimesh(v, f, process=False) for _, v, f, _ in objects])
+        mesh.merge_vertices()
+    else:
+        mesh = trimesh.load(str(path), force="mesh")
     lo, hi = mesh.bounds
     return {"triangles": int(len(mesh.faces)), "vertices": int(len(mesh.vertices)),
             "volume": float(mesh.volume), "area": float(mesh.area),
@@ -212,19 +220,26 @@ def verify(record_or_path, directory=None) -> CheckResult:
 def _export(scene, export: dict, directory: Path) -> list:
     from .marching_cubes import MarchingCubes
     kind = export["kind"]
+    mesh = {"tolerance": export.get("tolerance"), "voxel": export.get("voxel")}
     if kind == "stl":
         path = directory / export["file"]
         MarchingCubes.export_sdf_to_stl(scene, str(path), resolution=export["resolution"],
-                                        printed_only=export.get("printed_only", False))
+                                        printed_only=export.get("printed_only", False), **mesh)
         return [path]
     if kind == "stl-multi":
         base = directory / Path(export["base"]).name
         return [Path(p) for p in MarchingCubes.export_multi_material_stl(
             scene, str(base), resolution=export["resolution"],
-            printed_only=export.get("printed_only", False))]
+            printed_only=export.get("printed_only", False), **mesh)]
+    if kind == "3mf":
+        path = directory / export["file"]
+        MarchingCubes.export_3mf(scene, str(path), resolution=export["resolution"],
+                                 printed_only=export.get("printed_only", False),
+                                 z_up=export.get("z_up", True), **mesh)
+        return [path]
     if kind == "step":
         path = directory / export["file"]
-        scene.export_step(str(path), resolution=export["resolution"], analytic=export.get("analytic"))
+        scene.export_step(str(path), resolution=export["resolution"], analytic=export.get("analytic"), **mesh)
         return [path]
     raise ValueError(f"unknown export kind {kind!r}")
 

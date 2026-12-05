@@ -398,7 +398,8 @@ London ducts): at 1 L/min the lattice gives 8% lower thermal resistance at
 about twice the pressure drop, and the water's own heat capacity sets most
 of the resistance of both. Reduced-order estimates for comparing designs,
 not a validation (issue #308 tracks CFD). `--stl PATH` writes an STL with a
-build record beside it.
+build record beside it; `--3mf PATH` writes the plate at print resolution
+(0.1 mm grid simplified to 0.01 mm: 1.5 million triangles, 16 MB).
 
 ---
 

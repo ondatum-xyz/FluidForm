@@ -125,6 +125,7 @@ Command line arguments:
 | | `--report` | Print the thermal and hydraulic comparison with a skived-fin plate, and the printability checks. |
 | | `--render PATH`, `--quick` | Write an image of the plate with the lid off. |
 | | `--stl PATH` | Write an STL with a build record beside it. |
+| | `--3mf PATH` | Write a print-resolution 3MF (0.1 mm grid, simplified to 0.01 mm) with a build record. |
 
 Each script's docstring gives the exact usage.
 

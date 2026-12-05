@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Lattice export (#309).** Large and fine meshes: a grid over 256 cells per axis is meshed in blocks of 128
+  (memory follows the block, empty blocks skipped, seams welded watertight to the one-piece mesh), `voxel=` sets
+  the cell size in mm, and `tolerance=` simplifies by quadric edge collapse checked against the sampled SDF
+  (`fluidform.mesh_simplify`, NumPy; watertight, genus kept). `MarchingCubes.export_3mf`: one coloured, named
+  object per material, millimetres, Z-up, deterministic bytes. `export_step` writes `Cone` (frustum), `Torus`,
+  `Pipe` and `Capsule` exactly, and `analytic="mixed"` writes the exact envelope with the lattice as a tessellated
+  body in one file. Fixed: the analytic sphere's south half faced inward and the cylinder's side face used its
+  bottom edge the wrong way round, so CAD read a sphere of no volume and an open cylinder. Suite
+  `issue309_lattice_export`.
 - **Build records (#310).** `record=True` on `MarchingCubes.export_sdf_to_stl`, `export_multi_material_stl`
   and `Scene.export_step` writes `<file>.build.json`: FluidForm's version and git commit, library versions,
   the export settings, the scene, and each file's hash and mesh statistics. `fluidform.build_record.verify`

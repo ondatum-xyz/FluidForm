@@ -1777,17 +1777,27 @@ class Scene:
     # ── Phase 13: STEP / BREP Export ─────────────────────────────────────────
 
     def export_step(self, path: str, resolution: int = 128,
-                    analytic: bool | None = None, record=False) -> bool:
+                    analytic: bool | str | None = None, record=False,
+                    tolerance: float | None = None, voxel: float | None = None) -> bool:
         """Export the scene to a STEP (.step / .stp) file.
 
         Two export strategies are available:
 
         **Analytic path** (``analytic=True`` or auto-detected)
           Writes exact B-Rep geometry (centre and orientation applied) for
-          scenes composed entirely of unmodified ``Box``, ``Sphere``, and
-          ``Cylinder`` primitives.  No external dependencies required.
+          scenes composed entirely of unmodified primitives: ``Box``,
+          ``Sphere``, ``Cylinder``, ``Cone`` (a frustum), ``Torus``, ``Pipe``
+          and ``Capsule``.  No external dependencies required.
           CSG-combined/deformed objects and unsupported primitive types are
           skipped and named in a ``[StepWriter] SKIPPED`` line.
+
+        **Mixed** (``analytic="mixed"``)
+          Exact solids for the objects the analytic path can write, and the
+          rest (a lattice, a CSG body) meshed and written as tessellated
+          solids in the same file: a lattice part's envelope opens in CAD as
+          editable faces, the lattice beside it as a faceted body. They are
+          separate, overlapping bodies; union them in CAD for one. With grid
+          edits pending it falls back to the tessellated path.
 
         Grid-level edits (``shell``, ``offset``, ``bool_*``, filters …)
         live only in the baked SDF grid, which the analytic writer can't
@@ -1813,8 +1823,14 @@ class Scene:
         ----------
         path       : str   — output file path (e.g. ``"scene.step"``).
         resolution : int   — voxel resolution for the tessellated path (default 128).
-        analytic   : bool or None — force analytic (True), tessellated (False),
-                     or auto-detect (None).
+        analytic   : bool, "mixed" or None — force analytic (True), tessellated
+                     (False), exact where possible and tessellated for the rest
+                     ("mixed"), or auto-detect (None).
+        tolerance  : float — simplify the tessellated mesh to this many mm off
+                     the sampled surface (``MarchingCubes.export_sdf_to_stl``):
+                     far fewer faces for CAD to read.
+        voxel      : float — sample spacing in mm for the tessellated mesh,
+                     instead of ``resolution``.
         record     : bool or str — also write a build record
                      (``fluidform.build_record``): True for
                      ``<path>.build.json``, or a path.
@@ -1823,15 +1839,33 @@ class Scene:
         -------
         bool — True only if a STEP file with at least one solid was written.
         """
-        ok = self._export_step(path, resolution, analytic)
+        ok = self._export_step(path, resolution, analytic, tolerance, voxel)
         if ok and record:
             import os
             from .build_record import record_export
-            record_export(self, [path], {"kind": "step", "file": os.path.basename(path),
-                                         "resolution": int(resolution), "analytic": analytic}, record)
+            from .marching_cubes import _mesh_settings
+            record_export(self, [path], dict({"kind": "step", "file": os.path.basename(path),
+                                              "resolution": int(resolution), "analytic": analytic},
+                                             **_mesh_settings(tolerance, voxel)), record)
         return ok
 
-    def _export_step(self, path: str, resolution: int, analytic) -> bool:
+    @contextlib.contextmanager
+    def _switched_off(self, objects):
+        """Within this block the given (enabled) objects are disabled."""
+        objects = [o for o in objects if getattr(o, "enabled", True)]
+        for o in objects:
+            o.enabled = False
+        if objects:
+            self.sync_objects_to_gpu()
+        try:
+            yield
+        finally:
+            for o in objects:
+                o.enabled = True
+            if objects:
+                self.sync_objects_to_gpu()
+
+    def _export_step(self, path: str, resolution: int, analytic, tolerance=None, voxel=None) -> bool:
         from .step_writer import write_scene_step, step_unsupported_reason
 
         # Class name alone isn't enough: a Box with a subtraction() is still
@@ -1841,6 +1875,15 @@ class Scene:
             for obj in self.objects if getattr(obj, "enabled", True)
         )
 
+        if analytic == "mixed":
+            if self._grid_edits:
+                log.warning("[export_step] grid edits are pending, so the part can't be split into "
+                            "exact and tessellated solids: writing it tessellated.")
+                analytic = False
+            else:
+                return self._export_step_mixed(path, resolution, tolerance, voxel)
+        elif isinstance(analytic, str):
+            raise ValueError(f"analytic must be True, False, None or 'mixed', not {analytic!r}")
         use_analytic = analytic if analytic is not None else (all_supported and not self._grid_edits)
 
         if use_analytic:
@@ -1869,13 +1912,28 @@ class Scene:
 
         from .marching_cubes import MarchingCubes
         from .step_writer import write_mesh_step
-        mesh = MarchingCubes.mesh_scene(self, resolution)
+        mesh = MarchingCubes.mesh_scene(self, resolution, tolerance=tolerance, voxel=voxel)
         if mesh is None:
             log.warning("[export_step] MarchingCubes produced no mesh — nothing written.")
             return False
         ok = write_mesh_step(mesh, path, name=self.name or "Scene")
         if not ok:
             log.warning("[export_step] The mesh has no closed bodies — nothing written.")
+        return ok
+
+    def _export_step_mixed(self, path, resolution, tolerance, voxel) -> bool:
+        from .marching_cubes import MarchingCubes
+        from .step_writer import step_unsupported_reason, write_mixed_step
+        live = [o for o in self.objects if getattr(o, "enabled", True)]
+        exact = [o for o in live if step_unsupported_reason(o) is None]
+        rest = [o for o in live if step_unsupported_reason(o) is not None]
+        mesh = None
+        if rest:
+            with self._switched_off(exact):
+                mesh = MarchingCubes.mesh_scene(self, resolution, tolerance=tolerance, voxel=voxel)
+        ok = write_mixed_step(exact, mesh, path, name=self.name or "Scene")
+        if not ok:
+            log.warning("[export_step] Nothing to write.")
         return ok
 
     # -------------------------------------------------------------------------
