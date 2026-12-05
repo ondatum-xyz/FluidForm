@@ -37,6 +37,7 @@ EXAMPLES = [
     ("mechanical_assembly", "Printed gearbox housing"),
     ("scan_to_casting", "Scan to casting: the sand mould"),
     ("am_showcase", "SCARA arm link"),
+    ("ct_vertebra", "CT vertebra with a gyroid core"),
 ]
 
 TILE = (640, 400)          # each render, scaled from 1600 x 1000

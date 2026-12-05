@@ -207,7 +207,7 @@ def report(volume: ImageVolume, objects, step=0.4, verbose=True):
 
 # ── Scene ───────────────────────────────────────────────────────────────────
 
-def build_scene(volume, *, headless=False, res=(1280, 720), show_controls=True, cut=False):
+def build_scene(volume, *, headless=False, res=(1280, 720), show_controls=True, cut=False, **scene_kw):
     bone, shell, core = build_objects(volume)
     parts = [shell, core]
     lo, hi = bone.bounds_min.to_numpy(), bone.bounds_max.to_numpy()
@@ -221,14 +221,28 @@ def build_scene(volume, *, headless=False, res=(1280, 720), show_controls=True, 
     span = float(np.max(hi - lo))
     camera = Camera(pos=(c[0] + 0.85 * span, c[1] + 0.65 * span, c[2] + 0.75 * span), target=tuple(c))
     build_volume = None if headless else BuildVolume(center=[0.0, c[1], 0.0], size=[span * 1.6] * 3, shape="box")
+    scene_kw.setdefault("theme", "Classic")
     return Scene(name="CT Vertebra", res=res, camera=camera, objects=parts, build_volume=build_volume,
-                 theme="Classic", show_controls=show_controls, headless=headless)
+                 show_controls=show_controls, headless=headless, **scene_kw)
 
 
-def render(volume, path, quick=False):
-    res, spp = ((800, 600), 24) if quick else ((1600, 1200), 256)
-    scene = build_scene(volume, headless=True, res=res, show_controls=False, cut=True)
+def render(path, quick=False, volume=None):
+    """A headless path-traced picture of the model cut in half. ``volume``
+    defaults to the sample scan if it has been downloaded (``--report`` fetches
+    it), else the phantom."""
+    if volume is None:
+        if (cache_dir() / SAMPLE["name"] / ".complete").exists():
+            volume = load_volume(_args([]))
+        else:
+            print("  the sample scan is not downloaded (run --report once): rendering the phantom")
+            volume = phantom_ct()
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
+    scene = build_scene(volume, headless=True, res=res, show_controls=False, cut=True,
+                        background_color=(0.02, 0.02, 0.03), use_gradient=False)
     scene.show_bbox = False
+    scene.show_floor = False
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
+    scene.set_sun_lighting(direction=(0.6, 0.7, -0.4), color=(1.0, 0.97, 0.92), intensity=3.0)
     scene.render_mode = "full"
     scene.save_image(path, samples=spp, bounces=4)
     print(f"  wrote {path}")
@@ -268,7 +282,7 @@ if __name__ == "__main__":
     elif args.export:
         export(vol, args.export)
     elif args.render:
-        render(vol, args.render, quick=args.quick)
+        render(args.render, quick=args.quick, volume=vol)
     else:
         report(vol, build_objects(vol))
         build_scene(vol).start()
