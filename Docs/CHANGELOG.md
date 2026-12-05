@@ -14,7 +14,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `fluidform_case.json`. `run_case` runs one in the `opencfd/openfoam-default` Docker image;
   `read_flow_results` / `read_cht_results` read pressure drop, NTU, h, UA = q / LMTD back. The heat exchanger
   example gains `--openfoam DIR [--run]` and `--cfd-report DIR`; on a section of its core (0.125 mm wall cells), CFD
-  gives a UA 29% above the porous-medium model's and a pressure drop 36-46% above it, with a two-mesh study (manual page Flow and Thermal Validation; reference results in
+  gives a UA 29% above the porous-medium model's and a pressure drop 36-46% above it, with a mesh study across three meshes (manual page Flow and Thermal Validation; reference results in
   `Examples/Advanced/cfd_reference`). Suite `issue308_openfoam`.
 - **Lattice export (#309).** Large and fine meshes: a grid over 256 cells per axis is meshed in blocks of 128
   (memory follows the block, empty blocks skipped, seams welded watertight to the one-piece mesh), `voxel=` sets

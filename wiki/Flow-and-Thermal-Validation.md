@@ -64,22 +64,22 @@ The heat balance closes to 0.2% (the hot side gives 107.2 W, the cold side takes
 
 ### Mesh
 
-The numbers above are not mesh-independent. On a mesh with wall cells twice as large (`refine=1`), everything is lower:
+The numbers above are not mesh-independent. The flow case was also run with wall cells twice as large (`refine=1`) and half as large (`refine=3`, 2.2 million cells, under two hours on 8 cores). The conjugate case was run on the first two meshes only: at `refine=3` it would be about 7 million cells.
 
-| | 0.25 mm | 0.125 mm | Model |
-|---|---|---|---|
-| Flow case: pressure drop (Pa) | 29.9 | 35.6 | 24.4 |
-| Flow case: h, isothermal wall (W/m²K) | 4996 | 6330 | 4700 |
-| Conjugate case: UA (W/K) | 2.117 | 3.609 | 2.799 |
-| Conjugate case: h per side (W/m²K) | 3750 | 5908 | 4700 |
+| | 0.25 mm | 0.125 mm | 0.0625 mm | Model |
+|---|---|---|---|---|
+| Flow case: pressure drop (Pa) | 29.9 | 35.6 | 37.6 | 24.4 |
+| Flow case: h, isothermal wall (W/m²K) | 4996 | 6330 | 5940 | 4700 |
+| Conjugate case: UA (W/K) | 2.117 | 3.609 | | 2.799 |
+| Conjugate case: h per side (W/m²K) | 3750 | 5908 | | 4700 |
 
 The conjugate case moves the most, because on the coarse mesh the 0.47 mm wall is only about two cells thick, and the interface cells on both sides blur the wall's temperature. On that mesh the conjugate h was 25% below the isothermal one, which looked like a large penalty for coupling the wall. It was mostly mesh error. The flow case's h is sensitive too, because a Prandtl number of 4.3 makes the thermal boundary layer thinner than the velocity one.
 
-Between the two meshes, the pressure drop changed by 19% and h by 27%. So the 0.125 mm figures are probably still low by several per cent. The direction of every difference from the model is settled by the finer mesh: CFD is above the model on h, UA and pressure drop.
+The pressure drop is converging from below: it rose 19% from the first mesh to the second and 6% from the second to the third, so the mesh-independent value is probably about 39 Pa, some 60% above the model. h rose 27% and then fell 6%, so it has settled to within a few per cent of about 6000 W/m²K, some 25–30% above the model. On the finest mesh the isothermal h (5940) is within 1% of the conjugate h on the middle mesh (5908), so the 7% coupling penalty above is about the size of the mesh error and should not be relied on. The direction of every difference from the model holds on every mesh past the first: CFD is above the model on h, UA and pressure drop.
 
 ### What it means for the part
 
-At this design point the porous-medium model is conservative on heat transfer (UA 29% low) and optimistic on pressure drop (35–46% low). For the exchanger, that means more duty than reported at more pumping power. Both lie inside the sensitivity bracket that `thermal_report(h_scale=0.5, dp_scale=2)` prints. Use the bracket for design, not a single scale factor from one section on one mesh.
+At this design point the porous-medium model is conservative on heat transfer (UA 29% low) and optimistic on pressure drop (the model is 35–46% below CFD on the middle mesh and about 60% below the mesh-independent estimate). For the exchanger, that means more duty than reported at more pumping power. Both lie inside the sensitivity bracket that `thermal_report(h_scale=0.5, dp_scale=2)` prints. Use the bracket for design, not a single scale factor from one section on one mesh.
 
 ## Reproducing it
 
@@ -102,4 +102,4 @@ python Examples/Advanced/example_heat_exchanger.py --cfd-report Examples/Advance
 - Laminar and steady, with constant properties. This suits the lattices at the Reynolds numbers they run at, but not turbulent channels.
 - `slip` sides represent a section cut from a larger core, not a whole part: headers, ports and the shell's walls are not in it. Run a whole part only if it is small. Mesh size grows with the wetted area.
 - The STL is the marching-cubes surface of the SDF, so features thinner than about two voxels are lost. The default voxel is half the finest cell (`cell` / 2^`refine` / 2).
-- Mesh matters more than anything else here. Give a conjugate wall at least four cells across, and compare two meshes before relying on a number. Each halving of the wall cells costs about 4× the cells and time.
+- Mesh matters more than anything else here. Give a conjugate wall at least four cells across, and compare at least two meshes before relying on a number. Each halving of the wall cells costs about 4× the cells and time.
