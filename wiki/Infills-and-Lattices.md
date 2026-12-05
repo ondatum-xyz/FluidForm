@@ -215,6 +215,46 @@ Points to know:
 - Call `set_field_driven()` once. Each call advances an internal mode number, so a second call silently switches the lattice to type-driven.
 - Field driving applies to the seven TPMS classes only. `GyroidShell`, `GridLattice` and the curvilinear gyroids ignore it without warning.
 
+## Measuring a lattice
+
+```text
+analyse_lattice(target, region=None, resolution=128, margin=0.2, keep_fields=False)
+```
+
+`analyse_lattice` samples a lattice on a voxel grid and returns a `LatticeReport` with the measures a porous part is specified by. `target` is any geometry object (a lattice on its own, or a lattice intersected with a body) or a `Scene`. A lattice fills all space, so give a `region`, `(min_corner, max_corner)`, for an object; a scene defaults to its own bounds.
+
+```python
+from fluidform import Gyroid, analyse_lattice
+
+report = analyse_lattice(Gyroid(period=4.0, thickness=0.6),
+                         region=((0, 0, 0), (8, 8, 8)), resolution=96)
+report.print_summary()
+# Solid fraction  0.390, surface density 1.397 /mm,
+# pore size median 1.26 mm, strut thickness median 0.601 mm, 100% of the void open
+```
+
+| `LatticeReport` member | Meaning |
+|---|---|
+| `solid_fraction`, `porosity` | Solid volume over the region's volume, and one minus it. |
+| `surface_area` | Area of the solid's surface inside the region, in mm². The region's own faces are not counted. |
+| `surface_density` | Surface area per total volume, in 1/mm: the wetted area per volume of a heat exchanger. |
+| `specific_surface` | Surface area per solid volume, in 1/mm. |
+| `pore_size`, `strut_thickness` | `SizeStats` (`mean`, `min`, `p10`, `median`, `p90`, `max`, in mm) of the local thickness of the void and of the solid: the diameter of the largest sphere that fits inside the phase and covers each voxel, weighted by volume. |
+| `interconnectivity` | The share of the void connected to the region's boundary. 1.0 means every pore is open. |
+| `n_closed_pores`, `closed_pore_fraction` | Sealed pockets of void, and their volume over the region's. They trap powder or resin. |
+| `resolution_ok` | `False` when the median strut or pore is under four voxels across. |
+| `to_dict()`, `print_summary()` | The scalars as a dict, and a printed report. |
+
+With `keep_fields=True` the report also holds the per-voxel local-thickness fields, `pore_thickness` and `strut_thickness_field`.
+
+Things to know:
+
+- Put the region inside the lattice. Around a whole part, the air outside counts as pore and the skin as strut.
+- `margin` samples past the region (a fraction of its longest axis), so struts and pores cut by its faces are sized whole. Everything else is counted inside the region only.
+- Sizes are accurate to one or two voxels. A curved pore whose centre falls between voxel centres reads up to about two voxels small. Aim for ten voxels across the features that matter.
+- The solid is 26-connected and the void 6-connected, so pores that touch only at an edge or a corner count as separate.
+- The cost grows with the resolution cubed and with the size of the largest pore in voxels: about ten seconds at 96 for the example above.
+
 ## Fine lattices and the baked grid
 
 A lattice with `period` below 4 mm sets its `bakeable` attribute to `False`. Such a lattice is left out of the scene's baked distance grid, because the grid cannot resolve it, and is evaluated directly instead. The practical effect is that grid edits do not act on it. See [Grid Edits](Grid-Edits.md).
@@ -224,3 +264,4 @@ A lattice with `period` below 4 mm sets its `bakeable` attribute to `False`. Suc
 - `Examples/Basic/example_lattices.py`: several lattice types side by side.
 - `Examples/Features/example_field_infill.py`: a field-driven infill.
 - [Printability](Printability.md) for checking wall thickness and overhangs of a lattice part.
+- [Measuring a lattice](#measuring-a-lattice) for porosity, pore size, strut thickness and surface area.

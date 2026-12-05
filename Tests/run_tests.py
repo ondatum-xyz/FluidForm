@@ -626,6 +626,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue311_lattice_metrics",
+        "file":    "test_issue311_lattice_metrics.py",
+        "desc":    "Issue #311: analyse_lattice against known answers: 2 mm slab thickness and surface density, a sealed 4 mm pore (closed, sized, its volume), gyroid minimal-surface area (Schoen's 3.0915/a), the manual's gyroid solid fractions, sizes scaling with the period, grid-lattice struts and cell-centre pore, a Scene target, report/errors",
+        "timeout": 300,
+    },
+    {
         "name":    "issue98_printability_controls",
         "file":    "test_issue98_printability_controls.py",
         "desc":    "Issue #98: Build tab (Printability overlay settings and Analyse, Printed Objects mask, Export files), Shortcuts list, Title Case labels across every tab, Render Quality Bounces slider",

@@ -1,6 +1,6 @@
 # Export and analysis
 
-Meshing, voxelising and printability checks.
+Meshing, voxelising, printability checks and lattice metrology.
 
 ::: fluidform.marching_cubes.MarchingCubes
 
@@ -13,3 +13,9 @@ Meshing, voxelising and printability checks.
 ::: fluidform.printability.FeatureSizeChecker
 
 ::: fluidform.printability.FeatureSizeReport
+
+::: fluidform.lattice_metrics.analyse_lattice
+
+::: fluidform.lattice_metrics.LatticeReport
+
+::: fluidform.lattice_metrics.SizeStats

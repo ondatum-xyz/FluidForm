@@ -54,6 +54,8 @@ _EXPORTS = {
     "MarchingCubes": "marching_cubes", "SceneVoxelizer": "voxelizer",
     "PrintabilityAnalyser": "printability", "PrintabilityReport": "printability",
     "FeatureSizeChecker": "printability", "FeatureSizeReport": "printability",
+    "analyse_lattice": "lattice_metrics", "LatticeReport": "lattice_metrics",
+    "SizeStats": "lattice_metrics",
     # Runtime
     "init": "_runtime", "enable_console_logging": "_runtime",
 }
