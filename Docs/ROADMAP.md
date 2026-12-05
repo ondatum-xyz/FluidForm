@@ -11,6 +11,33 @@ fields or compile times describe the pre-0.4 renderer and are kept as history.
 
 ---
 
+## Capability gaps — December 2026 (open issues)
+
+A review of what FluidForm needs before it can carry heat-exchanger and
+biomedical design work. Each item is a GitHub issue; this list is the index.
+
+**Validation and analysis**
+- [ ] #308 Flow and thermal validation: OpenFOAM case export and conjugate heat transfer (L)
+- [ ] #114 Structural optimisation, including voxel FEA and its validation (L; see the section below)
+
+**Export and traceability**
+- [ ] #309 Lattice export: adaptive meshing, larger STL/3MF, analytic STEP for the solid envelope (L)
+- [ ] #310 Traceability: a build record (version, parameters, hashes) beside every export (M)
+
+**Lattices and input**
+- [ ] #311 Lattice metrology: pore size, strut thickness, specific surface area, interconnectivity (M)
+- [ ] #312 Medical imaging input: DICOM / NIfTI volumes as SDF objects (M)
+
+**Examples**
+- [ ] #313 A lattice cold plate with a thermal report (M)
+- [ ] #314 A porous scaffold and a lattice implant block (M; needs #311)
+
+**Platform and release**
+- [ ] #315 Test the renderer on Vulkan and Direct3D 12 (M)
+- [ ] #316 Publish FluidForm to PyPI (S; steps in `RELEASE_ROADMAP.md`)
+
+---
+
 ## Structural Optimisation — a new `fluidform/physics/` (L)
 
 Tracked in GitHub issue #114.
