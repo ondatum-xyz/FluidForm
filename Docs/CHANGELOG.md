@@ -21,6 +21,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
   skeletal-gyroid bone scaffold (50% to 66% porosity, rim to core) and a lattice interbody cage in
   Ti-6Al-4V, each zone solved for its porosity and measured with `analyse_lattice` against typical
   published targets (`--report`; suite `porous_implant`). Design studies, not medical devices.
+- **Lattice cold plate (#313).** `Examples/Advanced/example_cold_plate.py`: a printed copper cold plate whose
+  gyroid is graded towards the die (58% to 66% porosity), measured with `analyse_lattice`, with a reduced-order
+  thermal and hydraulic report against a skived-fin plate (`--report`: 8% lower thermal resistance at about twice
+  the pressure drop at 1 L/min), printability checks, and `--stl` with a build record. Suite `cold_plate`;
+  in the advanced gallery.
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,

@@ -384,6 +384,22 @@ checks; `--cut` shows the scaffold's grading in section. **Design studies,
 not medical devices**: nothing here is tested, cleaned, sterilised or
 cleared.
 
+### `Advanced/example_cold_plate.py`
+**Lattice Cold Plate**: a 60 x 60 x 8 mm copper liquid cold plate for a
+300 W package on a 40 x 40 mm die. Water crosses a 4 mm skeletal-gyroid
+cavity from one plenum to the other; the gyroid ties base to lid, so every
+wall is a fin fed from both faces. It is graded towards the hot spot: 58%
+porosity over the die, 66% outside, each zone measured with
+`analyse_lattice` (porosity, wetted area per volume, struts 0.31-0.38 mm,
+pores 0.79-0.84 mm). `--report` models the lattice as a porous medium
+(Wakao & Kaguei heat transfer, Ergun pressure drop, porous-fin efficiency,
+effectiveness-NTU) against a skived-fin plate in the same envelope (Shah &
+London ducts): at 1 L/min the lattice gives 8% lower thermal resistance at
+about twice the pressure drop, and the water's own heat capacity sets most
+of the resistance of both. Reduced-order estimates for comparing designs,
+not a validation (issue #308 tracks CFD). `--stl PATH` writes an STL with a
+build record beside it.
+
 ---
 
 ## Features — single-subsystem demos

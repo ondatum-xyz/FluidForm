@@ -693,6 +693,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "cold_plate",
+        "file":    "test_cold_plate.py",
+        "desc":    "Lattice cold plate (issue #313): each gyroid zone at its target porosity, thicker walls over the die; struts and powder-removal pores pass; the reduced-order model (fin efficiency, coolant floor, Ergun growth with flow, Shah & London parallel-plate limit); plenums open, port bores through, base solid, zones meet at the hot-spot radius, the cut takes the lid off; the scene",
+        "timeout": 300,
+    },
+    {
         "name":    "midsole",
         "file":    "test_midsole.py",
         "desc":    "Graded lattice midsole example (CustomSDF): WGSL/NumPy parity, solid fraction drawn = asked, grading from the pressure map, printable struts, 1-Lipschitz, bounds, skins and open sides, footprint, cut, the comparison with uniform lattices and EVA, a measured pressure CSV, the --render setup",
