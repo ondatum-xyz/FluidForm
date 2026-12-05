@@ -94,6 +94,8 @@ Command line arguments:
 |---|---|---|
 | `example_heat_exchanger.py` | `--report` | Print the comparison and exit. |
 | | `--render PATH`, `--quick` | Write an image of the half-section. |
+| | `--openfoam DIR`, `--run` | Write OpenFOAM cases of a core section (and run them in Docker). See [Flow and Thermal Validation](Flow-and-Thermal-Validation.md). |
+| | `--cfd-report DIR` | Print solved cases against the model. |
 | `example_midsole.py` | `--cut` | Cut the lateral half away. |
 | | `--compare` | Print the comparison with uniform lattices and EVA. |
 | | `--render PATH`, `--quick` | Write an image of the cut sole. |

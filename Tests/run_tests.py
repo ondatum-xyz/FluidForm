@@ -626,6 +626,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue308_openfoam",
+        "file":    "test_issue308_openfoam.py",
+        "desc":    "Issue #308: OpenFOAM case export (laminar simpleFoam flow case with a passive temperature; counterflow chtMultiRegionSimpleFoam case with hot, wall and cold regions), STL in metres, snappyHexMesh points inside each region, every patch given a condition; readers average the tail and merge restarts (pressure drop, NTU, UA by LMTD); the heat exchanger's reference CFD results reproduce the manual's comparison; a real run with FLUIDFORM_OPENFOAM=1",
+        "timeout": 300,
+    },
+    {
         "name":    "issue309_lattice_export",
         "file":    "test_issue309_lattice_export.py",
         "desc":    "Issue #309: error-bounded simplification (sphere within tolerance, box and gyroid, genus kept); block meshing welds watertight to the one-piece mesh; voxel=; 3MF (mm, named coloured objects, Z-up, deterministic, rebuilds); analytic STEP for cone, torus, pipe and capsule with every edge used once each way and outward sphere faces; mixed STEP (exact envelope, tessellated lattice); records keep tolerance and voxel",
