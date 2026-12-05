@@ -626,6 +626,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue309_lattice_export",
+        "file":    "test_issue309_lattice_export.py",
+        "desc":    "Issue #309: error-bounded simplification (sphere within tolerance, box and gyroid, genus kept); block meshing welds watertight to the one-piece mesh; voxel=; 3MF (mm, named coloured objects, Z-up, deterministic, rebuilds); analytic STEP for cone, torus, pipe and capsule with every edge used once each way and outward sphere faces; mixed STEP (exact envelope, tessellated lattice); records keep tolerance and voxel",
+        "timeout": 600,
+    },
+    {
         "name":    "issue310_build_record",
         "file":    "test_issue310_build_record.py",
         "desc":    "Issue #310: record=True on every export writes a build record (software and commit, settings, scene, file hashes, mesh stats); verify and rebuild match for STL, multi-material STL, analytic and tessellated STEP (FILE_NAME left out of STEP hashes); a changed file fails verify; a CustomSDF or grid edit makes it not rebuildable, named; record=path; the CLI exit codes; the geometry hash ignores the camera",

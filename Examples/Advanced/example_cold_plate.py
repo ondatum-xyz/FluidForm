@@ -56,6 +56,13 @@ Run
     python Examples/Advanced/example_cold_plate.py --report         # thermal and hydraulic report
     python Examples/Advanced/example_cold_plate.py --render out.png [--quick]
     python Examples/Advanced/example_cold_plate.py --stl plate.stl  # with a build record beside it
+    python Examples/Advanced/example_cold_plate.py --3mf plate.3mf  # print resolution, with a build record
+
+--3mf samples every 0.1 mm and simplifies to 0.01 mm (about six minutes):
+1.5 million triangles, a 16 MB file, watertight, where the unsimplified
+mesh is 9.6 million (an 87 MB 3MF, about 480 MB as STL). On struts 0.3 mm
+across, a 0.1 mm grid puts the surface within about 0.01 mm, a third of an
+L-PBF layer.
 """
 
 import math
@@ -334,6 +341,10 @@ if __name__ == "__main__":
         print_report(report())
     elif "--render" in args:
         render(args[args.index("--render") + 1], quick="--quick" in args)
+    elif "--3mf" in args:
+        plate = build_plate()
+        scene = Scene(headless=True, objects=plate.objects, name="Lattice Cold Plate")
+        MarchingCubes.export_3mf(scene, args[args.index("--3mf") + 1], voxel=0.1, tolerance=0.01, record=True)
     elif "--stl" in args:
         plate = build_plate()
         scene = Scene(headless=True, objects=plate.objects)
