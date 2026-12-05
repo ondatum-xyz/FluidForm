@@ -85,6 +85,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
 | `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
 | `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
+| `example_porous_implant.py` | A graded gyroid bone scaffold and a lattice interbody cage, checked with lattice metrology. Design studies, not medical devices. |
 
 Command line arguments:
 
@@ -116,6 +117,9 @@ Command line arguments:
 | `example_am_showcase.py` | `--printed` | Show the part as built, with the overhang overlay. |
 | | `--report` | Print the report. |
 | | `--render PATH`, `--quick` | Write an image of the cut-away link. |
+| `example_porous_implant.py` | `--cut` | Cut the scaffold's front half away to show the grading. |
+| | `--report` | Print each zone's porosity, pore size, strut thickness and surface density against the targets. |
+| | `--render PATH`, `--quick` | Write an image of the cut scaffold and the cage. |
 
 Each script's docstring gives the exact usage.
 

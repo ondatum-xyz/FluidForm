@@ -3,7 +3,7 @@
 
 Runs each example in Examples/Advanced with ``--render`` (one process each,
 one after another: they share the GPU), keeps the full-size PNGs in
-``--out`` (not committed), and tiles them three by three, each captioned,
+``--out`` (not committed), and tiles them three across, each captioned,
 into ``Renders/advanced_examples.jpg`` for the README and the wiki.
 
     python Renders/generate_advanced_gallery.py                  # 1600 x 1000, 256 spp each (an hour or so)
@@ -37,6 +37,7 @@ EXAMPLES = [
     ("mechanical_assembly", "Printed gearbox housing"),
     ("scan_to_casting", "Scan to casting: the sand mould"),
     ("am_showcase", "SCARA arm link"),
+    ("porous_implant", "Graded scaffold and lattice cage"),
 ]
 
 TILE = (640, 400)          # each render, scaled from 1600 x 1000

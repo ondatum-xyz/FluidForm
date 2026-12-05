@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Lattice metrology (#311).** `analyse_lattice(target, region, resolution)` returns a `LatticeReport`:
+  solid fraction and porosity, surface area per total and per solid volume, pore-size and strut-thickness
+  distributions (local thickness, `SizeStats`), interconnectivity and closed pores. Checked against a slab,
+  a sealed sphere, Schoen's gyroid area constant, the manual's gyroid fractions and a grid lattice
+  (suite `issue311_lattice_metrics`); documented under "Measuring a lattice" in Infills and Lattices.
+- **Porous implant design studies (#314).** `Examples/Advanced/example_porous_implant.py`: a graded
+  skeletal-gyroid bone scaffold (50% to 66% porosity, rim to core) and a lattice interbody cage in
+  Ti-6Al-4V, each zone solved for its porosity and measured with `analyse_lattice` against typical
+  published targets (`--report`; suite `porous_implant`). Design studies, not medical devices.
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,

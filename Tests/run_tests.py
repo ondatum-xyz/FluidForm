@@ -626,6 +626,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue311_lattice_metrics",
+        "file":    "test_issue311_lattice_metrics.py",
+        "desc":    "Issue #311: analyse_lattice against known answers: 2 mm slab thickness and surface density, a sealed 4 mm pore (closed, sized, its volume), gyroid minimal-surface area (Schoen's 3.0915/a), the manual's gyroid solid fractions, sizes scaling with the period, grid-lattice struts and cell-centre pore, a Scene target, report/errors",
+        "timeout": 300,
+    },
+    {
         "name":    "issue98_printability_controls",
         "file":    "test_issue98_printability_controls.py",
         "desc":    "Issue #98: Build tab (Printability overlay settings and Analyse, Printed Objects mask, Export files), Shortcuts list, Title Case labels across every tab, Render Quality Bounces slider",
@@ -672,6 +678,12 @@ SUITES: list[dict] = [
         "name":    "example_pipes",
         "file":    "test_example_pipes.py",
         "desc":    "Basic pipes example: Pipe wall/bore and tilted pipe on the plate, hollow Spline open along its bore and at both ends with a solid wall, branching Spline union and crotch, PipeNetwork pipes per edge and joints only where edges meet, objects build in seconds",
+        "timeout": 300,
+    },
+    {
+        "name":    "porous_implant",
+        "file":    "test_porous_implant.py",
+        "desc":    "Porous implant design studies (issue #314): each scaffold zone and the cage at its target porosity; pore size, printable struts, rim denser than core (analyse_lattice); every pore open, no closed pockets; cage walls solid, window open top to bottom, tool hole empty; the cut; the scene",
         "timeout": 300,
     },
     {
