@@ -41,7 +41,7 @@ FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) 
 
 **Requirements:** Python 3.10–3.14 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/STEP export run on NumPy and need no GPU.
 
-**What's tested where:** CI runs the test suite on macOS (Python 3.10 at the minimum dependency versions, Python 3.14 at the latest) and an install-and-export smoke test on Python 3.10 and 3.14. The GPU path (wgpu) is tested on Metal on a self-hosted Mac; Vulkan and DirectX 12 are untested. Reports from those platforms are welcome.
+**What's tested where:** CI runs the test suite on macOS (Python 3.10 at the minimum dependency versions, Python 3.14 at the latest) and an install-and-export smoke test on Python 3.10 and 3.14. The GPU path (wgpu) is tested on Metal on a self-hosted Mac, and on Vulkan and Direct3D 12 through the software adapters (lavapipe, WARP) of GitHub's hosted runners. Reports from real Vulkan and Direct3D 12 GPUs are welcome.
 
 ---
 
@@ -143,7 +143,7 @@ The **Controls panel** (`show_controls=True`) exposes rendering quality, lightin
 
 ## Contributing
 
-Bug reports, and reports from Vulkan and Direct3D 12 machines, are the most
+Bug reports, and reports from Vulkan and Direct3D 12 GPUs, are the most
 useful thing right now. [CONTRIBUTING.md](CONTRIBUTING.md) covers setting up,
 running the tests and what a pull request needs;
 [SECURITY.md](SECURITY.md) covers reporting a vulnerability privately.

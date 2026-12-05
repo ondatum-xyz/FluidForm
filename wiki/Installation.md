@@ -10,7 +10,15 @@ FluidForm is installed from a clone of the repository. It is not on PyPI.
 | GPU, for rendering only | Any adapter that [wgpu](https://github.com/pygfx/wgpu-py) can open: Metal (macOS), Vulkan (Linux, Windows) or Direct3D 12 (Windows) |
 | GPU, for everything else | None. Building geometry, `obj.evaluate(points)`, voxel bakes and mesh export run on NumPy |
 
-The renderer has been tested on Metal. Vulkan and Direct3D 12 are supported by wgpu but have not been tested with FluidForm.
+The renderer is tested on Metal (Apple Silicon) by CI on every pull request. Vulkan and Direct3D 12 are tested
+by CI on the software adapters of GitHub's hosted runners, Mesa's lavapipe on Linux and Microsoft's WARP on
+Windows: the GPU suites and the golden images pass on both. That checks the shader translation and the backends'
+limits, not vendor drivers or speed; reports from real Vulkan and Direct3D 12 GPUs are welcome.
+
+On Windows, Direct3D 12 shaders compile with DXC (`dxcompiler.dll`), which FluidForm finds in the Windows SDK, in
+wgpu's own resources or at `FLUIDFORM_DXC_PATH`. wgpu's fallback compiler, FXC, builds shaders that lose the device
+on some scenes, so FluidForm warns when DXC is missing; install the Windows SDK or use Vulkan
+(`WGPU_BACKEND_TYPE=Vulkan`). A machine with no GPU renders on a software adapter, if one is installed.
 
 `pip` installs these dependencies (from `setup.cfg`):
 

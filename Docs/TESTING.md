@@ -80,6 +80,12 @@ it says nothing about NVIDIA, AMD or Intel hardware, or about speed. To run it
 by hand on a Linux machine: `sudo apt install mesa-vulkan-drivers`, then
 `WGPU_BACKEND_TYPE=Vulkan python Tests/gpu_adapter_check.py Vulkan`.
 
+On Windows the HLSL is compiled by DXC from the runner's Windows SDK
+(`wgsl_run._find_dxc`): under FXC, wgpu's default, several shaders lost the
+WARP device outright. The golden images run with
+`FLUIDFORM_GOLDEN_PIXEL_SLACK=0.001` (0.1% of pixels may pass the per-pixel
+limit; the mean error is held as usual), because the goldens are Metal's.
+
 ### Running CI locally
 
 `Tests/ci_local.sh` runs the same jobs on your machine, for when GitHub
