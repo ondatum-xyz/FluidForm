@@ -83,6 +83,11 @@ jobs:
             python Tests/run_tests.py $suites
           fi
 
+      # The goldens are Metal's renders: allow 0.1% of pixels (65 of 256 x 256)
+      # past the per-pixel limit for the backends' last-bit differences. The
+      # mean error is held to the usual limit.
       - name: Golden images
         if: success() || failure()
+        env:
+          FLUIDFORM_GOLDEN_PIXEL_SLACK: "0.001"
         run: python -m pytest Tests/test_goldens.py -q

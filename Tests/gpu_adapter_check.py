@@ -68,6 +68,51 @@ def check(backend: str) -> int:
     if not np.isfinite(img).all() or float(img.std()) == 0.0:
         print("FAIL: blank or non-finite render")
         return 1
+    return check_grid(wgsl_run)
+
+
+def check_grid(wgsl_run) -> int:
+    """The scene's baked grid, a step at a time: the bake (WGSL vs NumPy), the
+    WGSL lookup vs scene_sampling.grid_values, and a cached render vs the
+    analytic one."""
+    import numpy as np
+    from fluidform import Box, Scene, Sphere
+    from fluidform.ir.from_scene import wgsl_inputs
+    from fluidform.scene_sampling import grid_values, sample_grid
+    from fluidform.grid_store import scene_grid
+
+    objs = [Box(center=(0.0, 0.0, 0.0), bounds=(1.0, 0.6, 0.8)), Sphere(center=(1.2, 0.4, 0.0), radius=0.5)]
+    sc = Scene(name="grid", res=(64, 48), objects=objs, headless=True, sdf_cache=True)
+    sc.sync_objects_to_gpu()
+    sc._ensure_grid_clean()
+    g = sc.grid_store.array
+    lo, hi = sc.grid_bounds()
+    gmin = np.asarray(sc.grid_bounds_min, np.float64)
+    step = np.asarray(sc.grid_size, np.float64) / (np.array(g.shape) - 1.0)
+    ref = sample_grid(sc, gmin, step, g.shape, backend="numpy")
+    e_bake = float(np.abs(g - ref).max())
+    print(f"grid: {g.shape}, bake vs NumPy max {e_bake:.2e}")
+
+    rng = np.random.default_rng(1)
+    lo, hi = np.asarray(lo, np.float32), np.asarray(hi, np.float32)
+    pts = (lo + rng.random((4000, 3)) * (hi - lo)).astype(np.float32)
+    got = sc.grid_store.sample_wgsl(pts, lo, hi)
+    want = grid_values(g, lo, hi, pts)
+    e_look = float(np.abs(got - want).max())
+    print(f"grid: WGSL lookup vs NumPy max {e_look:.2e}")
+
+    gr = scene_grid(sc)
+    trees = [o.to_ir() for o in objs]
+    _, mats, lights, env = wgsl_inputs(sc)
+    cam, tgt = (3.0, 2.2, -4.5), (0.3, 0.0, 0.0)
+    a = wgsl_run.WgslScene(trees, grid=gr, grid_store=sc.grid_store).path_trace(cam, tgt, mats, lights, env, (64, 48), samples=16)
+    b = wgsl_run.WgslScene(trees).path_trace(cam, tgt, mats, lights, env, (64, 48), samples=16)
+    e_img = float(np.abs(a - b).mean())
+    print(f"grid: cached render vs analytic MAE {e_img:.4f}")
+    bad = [n for n, ok in (("bake", e_bake < 1e-3), ("lookup", e_look < 1e-4), ("render", e_img < 0.02)) if not ok]
+    if bad:
+        print("FAIL: grid " + ", ".join(bad))
+        return 1
     print("OK")
     return 0
 
