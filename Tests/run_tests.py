@@ -874,14 +874,17 @@ def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
     if result.returncode == 0:
         return "pass"
     else:
-        if not verbose and result.stdout:
-            # Show last 40 lines of output on failure for context
-            lines = result.stdout.decode(errors="replace").splitlines()
-            excerpt = lines[-40:] if len(lines) > 40 else lines
-            print("    ┌─ last output ─────────────────────────────")
-            for ln in excerpt:
-                print(f"    │ {ln}")
-            print("    └───────────────────────────────────────────")
+        if not verbose:
+            # Show the last 40 lines of each stream on failure for context
+            # (a suite that raises leaves its traceback on stderr)
+            for label, stream in (("last output", result.stdout), ("stderr", result.stderr)):
+                lines = (stream or b"").decode(errors="replace").splitlines()
+                if not lines:
+                    continue
+                print(f"    ┌─ {label} " + "─" * (40 - len(label)))
+                for ln in lines[-40:]:
+                    print(f"    │ {ln}")
+                print("    └───────────────────────────────────────────")
         return "fail"
 
 

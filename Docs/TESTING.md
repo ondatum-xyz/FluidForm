@@ -60,6 +60,7 @@ Benchmarks and profiling scripts are not suites: they live in `Tests/bench/` (ru
 | `ci.yml` | self-hosted Mac (`ci`); GitHub-hosted `macos-latest` for fork PRs | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS × py3.10/3.14 (`Tests/ci_smoke.py`); suites on py3.10 at minimum dependency versions and py3.14 at the latest (py3.14 only on pushes to `main`; skipped on draft PRs), skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
 | `weekly.yml` | self-hosted Mac (`ci`) | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
 | `gpu-metal.yml` | self-hosted Mac (`metal`) | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
+| `gpu-software.yml` | GitHub-hosted `ubuntu-24.04` and `windows-2022` | every PR (drafts and forks too), pushes to `main`, 03:00 UTC Sundays, manual | the wgpu suites (`python Tests/gpu_adapter_check.py --suites`: tagged `gpu`/`needs_gpu` or named `wgsl_*`/`wgpu_*`, less `slow`, `macos`, `timing`) on Vulkan through Mesa's lavapipe and on Direct3D 12 through WARP, both software adapters; `WGPU_BACKEND_TYPE` picks the backend and `Tests/gpu_adapter_check.py` checks it first |
 
 **Fork pull requests never run on the self-hosted Mac.** Every self-hosted job in `ci.yml` is limited to this
 repository's own branches, and the `fork` job runs the build and the suites for forks on a GitHub-hosted runner
@@ -71,6 +72,13 @@ while the repository is private), and read a fork's changes to `.github/` before
 Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
 A suite that only fails without a GPU gets `needs_gpu`; one that should run
 on the real GPU (Metal) gets `gpu` so the Metal job runs it there.
+
+The software-adapter job checks the two backends the Metal job can't reach:
+naga's translation of the WGSL to SPIR-V (Vulkan) and HLSL (Direct3D 12), each
+backend's limits, buffer layouts and read-back. It runs no vendor driver, so
+it says nothing about NVIDIA, AMD or Intel hardware, or about speed. To run it
+by hand on a Linux machine: `sudo apt install mesa-vulkan-drivers`, then
+`WGPU_BACKEND_TYPE=Vulkan python Tests/gpu_adapter_check.py Vulkan`.
 
 ### Running CI locally
 

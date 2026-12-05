@@ -27,6 +27,7 @@ overrides, and for grid scenes `sdf_cache` and an `edit` applied to the Scene.
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -169,8 +170,15 @@ def compare(pixels_wh: np.ndarray, golden_hw: np.ndarray,
     mae     = float(diff.mean())
     max_abs = float(diff.max())
 
-    ok = (mae <= tol_mae) and (max_abs <= tol_max)
+    # FLUIDFORM_GOLDEN_PIXEL_SLACK: the fraction of pixels allowed past tol_max
+    # (default 0). The goldens are Metal's; another GPU's sin, atan2 and the like
+    # may differ in the last bits, which moves a few silhouette pixels.
+    slack = float(os.environ.get("FLUIDFORM_GOLDEN_PIXEL_SLACK", "0") or 0)
+    over = float((diff.max(axis=-1) > tol_max).mean())
+    ok = (mae <= tol_mae) and (max_abs <= tol_max or over <= slack)
     detail = (f"MAE={mae:.5f} (tol {tol_mae:.5f}), "
               f"max={max_abs:.5f} (tol {tol_max:.5f})")
+    if over > 0:
+        detail += f", {100 * over:.3f}% of pixels past it (slack {100 * slack:.3f}%)"
     return CompareResult(ok=ok, mae=mae, max_abs=max_abs,
                          shape_match=True, detail=detail)

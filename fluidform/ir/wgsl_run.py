@@ -40,7 +40,15 @@ def _get_device():
     global _device
     if _device is None:
         import wgpu
-        adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        # WGPU_BACKEND_TYPE (Metal, Vulkan, D3D12) picks the backend. A machine
+        # with no GPU still gets a software adapter (lavapipe, WARP) if one is
+        # installed: slow, but it renders the same.
+        try:
+            adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        except RuntimeError:
+            adapter = None
+        if adapter is None:
+            adapter = wgpu.gpu.request_adapter_sync(force_fallback_adapter=True)
         # Ask for what the adapter has, not the WebGPU defaults: the path kernel
         # binds 10 storage buffers (the default is 8) and a scene grid is 64 MiB.
         want = ("max-storage-buffers-per-shader-stage", "max-storage-buffer-binding-size",
