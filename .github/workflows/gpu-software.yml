@@ -72,6 +72,17 @@ jobs:
         id: adapter
         run: python Tests/gpu_adapter_check.py "${{ matrix.backend }}"
 
+      # TEMP: which shaders lose the WARP device, under FXC and DXC
+      - name: D3D12 debug layer (TEMP)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+      - name: D3D12 diagnosis (TEMP)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: python Tests/_d3d12_diag.py
+
       - name: Check the scene grid (bake, lookup, render)
         if: steps.adapter.outcome == 'success'
         env:
