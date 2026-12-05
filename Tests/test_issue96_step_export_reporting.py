@@ -175,7 +175,7 @@ def test_modified_primitives_skipped():
     # path. Check its decision without building a Scene (no GPU compile).
     import inspect
     from fluidform.scene_renderer import Scene
-    src = inspect.getsource(Scene.export_step)
+    src = inspect.getsource(Scene._export_step)       # export_step wraps it (build records)
     _assert("step_unsupported_reason(obj) is None" in src,
             "Scene.export_step auto-detect uses step_unsupported_reason")
 

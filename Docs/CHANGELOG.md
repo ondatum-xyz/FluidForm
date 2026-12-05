@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Build records (#310).** `record=True` on `MarchingCubes.export_sdf_to_stl`, `export_multi_material_stl`
+  and `Scene.export_step` writes `<file>.build.json`: FluidForm's version and git commit, library versions,
+  the export settings, the scene, and each file's hash and mesh statistics. `fluidform.build_record.verify`
+  checks files against a record and `rebuild` makes them again from it (byte for byte for every export kind;
+  `python -m fluidform.build_record`). A record names what it can't rebuild (a `CustomSDF`, a mesh, grid edits).
+  `scene_io` gains `scene_to_dict` / `scene_from_dict`. Suite `issue310_build_record`.
 - **Lattice metrology (#311).** `analyse_lattice(target, region, resolution)` returns a `LatticeReport`:
   solid fraction and porosity, surface area per total and per solid volume, pore-size and strut-thickness
   distributions (local thickness, `SizeStats`), interconnectivity and closed pores. Checked against a slab,

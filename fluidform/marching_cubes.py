@@ -95,7 +95,7 @@ class MarchingCubes:
         return _to_mesh(data, origin, step)
 
     @staticmethod
-    def export_sdf_to_stl(scene, filename, resolution=128, printed_only=False):
+    def export_sdf_to_stl(scene, filename, resolution=128, printed_only=False, record=False):
         """Extract an isosurface from the Scene's SDF and save to STL.
 
         Parameters
@@ -109,6 +109,8 @@ class MarchingCubes:
                              128 (standard), 256 (high), 512 (very high).
         printed_only : bool — leave out objects with ``printed = False``
                              (see ``Scene.printed_only``), e.g. fluids.
+        record     : bool or str — also write a build record (``fluidform.build_record``):
+                             True for ``<filename>.build.json``, or a path.
 
         Returns
         -------
@@ -128,10 +130,16 @@ class MarchingCubes:
             return None
         mesh.export(filename)
         log.info(f"[MarchingCubes] Exported {len(mesh.faces):,} triangles → {filename}")
+        if record:
+            from .build_record import record_export
+            import os
+            record_export(scene, [filename], {"kind": "stl", "file": os.path.basename(filename),
+                                              "resolution": int(resolution), "printed_only": bool(printed_only)},
+                          record)
         return mesh
 
     @staticmethod
-    def export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False):
+    def export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False, record=False):
         """Export one STL mesh per material in the scene.
 
         Each object's SDF is sampled individually and meshed separately,
@@ -148,6 +156,9 @@ class MarchingCubes:
         resolution    : int   — samples along the longest axis (default 128);
                                 cubic voxels.
         printed_only  : bool  — leave out objects with ``printed = False``.
+        record        : bool or str — also write one build record for every
+                                file (``fluidform.build_record``): True for
+                                ``<base_filename>.build.json``, or a path.
 
         Notes
         -----
@@ -201,4 +212,9 @@ class MarchingCubes:
                 written.append(path)
 
         log.info(f"[MarchingCubes] Done — {len(written)} file(s) written.")
+        if record:
+            from .build_record import record_export
+            record_export(scene, written, {"kind": "stl-multi", "base": str(base_filename),
+                                           "resolution": int(resolution), "printed_only": bool(printed_only)},
+                          record)
         return written

@@ -253,14 +253,9 @@ def _serialise_obj(obj) -> Optional[Dict[str, Any]]:
 # Public API
 # ---------------------------------------------------------------------------
 
-def save_scene(scene, path: str) -> None:
-    """Serialise *scene* to a JSON file at *path*.
-
-    Parameters
-    ----------
-    scene : Scene — FluidForm scene instance.
-    path  : str   — output path, e.g. ``"design.json"``.
-    """
+def scene_to_dict(scene) -> Dict[str, Any]:
+    """*scene* as the dict `save_scene` writes (objects that can't be written
+    exactly are left out, with a warning)."""
     data: Dict[str, Any] = {
         "format_version": FORMAT_VERSION,
         # The FluidForm release that wrote the file (format 1 files have
@@ -322,7 +317,19 @@ def save_scene(scene, path: str) -> None:
         if rec is not None:
             objects_out.append(rec)
     data["objects"] = objects_out
+    return data
 
+
+def save_scene(scene, path: str) -> None:
+    """Serialise *scene* to a JSON file at *path*.
+
+    Parameters
+    ----------
+    scene : Scene — FluidForm scene instance.
+    path  : str   — output path, e.g. ``"design.json"``.
+    """
+    data = scene_to_dict(scene)
+    objects_out = data["objects"]
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -359,6 +366,15 @@ def load_scene(path: str, show_controls: bool = False, headless: bool = False):
     """
     with open(path) as f:
         data = json.load(f)
+    scene = scene_from_dict(data, show_controls=show_controls, headless=headless, source=path)
+    log.info(f"[SceneIO] Loaded {len(scene.objects)} objects from '{path}'")
+    return scene
+
+
+def scene_from_dict(data: Dict[str, Any], show_controls: bool = False, headless: bool = False,
+                    source: str = "scene"):
+    """A scene from a dict as `scene_to_dict` makes (and `save_scene` writes)."""
+    path = source
     if int(data.get("format_version", 1)) > FORMAT_VERSION:
         warnings.warn(
             f"[SceneIO] '{path}' is scene format {data['format_version']}, newer than "
@@ -430,8 +446,6 @@ def load_scene(path: str, show_controls: bool = False, headless: bool = False):
         objects=objects,
         headless=headless,
     )
-
-    log.info(f"[SceneIO] Loaded {len(objects)} objects from '{path}'")
     return scene
 
 

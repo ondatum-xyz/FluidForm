@@ -1777,7 +1777,7 @@ class Scene:
     # ── Phase 13: STEP / BREP Export ─────────────────────────────────────────
 
     def export_step(self, path: str, resolution: int = 128,
-                    analytic: bool | None = None) -> bool:
+                    analytic: bool | None = None, record=False) -> bool:
         """Export the scene to a STEP (.step / .stp) file.
 
         Two export strategies are available:
@@ -1815,11 +1815,23 @@ class Scene:
         resolution : int   — voxel resolution for the tessellated path (default 128).
         analytic   : bool or None — force analytic (True), tessellated (False),
                      or auto-detect (None).
+        record     : bool or str — also write a build record
+                     (``fluidform.build_record``): True for
+                     ``<path>.build.json``, or a path.
 
         Returns
         -------
         bool — True only if a STEP file with at least one solid was written.
         """
+        ok = self._export_step(path, resolution, analytic)
+        if ok and record:
+            import os
+            from .build_record import record_export
+            record_export(self, [path], {"kind": "step", "file": os.path.basename(path),
+                                         "resolution": int(resolution), "analytic": analytic}, record)
+        return ok
+
+    def _export_step(self, path: str, resolution: int, analytic) -> bool:
         from .step_writer import write_scene_step, step_unsupported_reason
 
         # Class name alone isn't enough: a Box with a subtraction() is still
