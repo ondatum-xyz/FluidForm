@@ -681,6 +681,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "porous_implant",
+        "file":    "test_porous_implant.py",
+        "desc":    "Porous implant design studies (issue #314): each scaffold zone and the cage at its target porosity; pore size, printable struts, rim denser than core (analyse_lattice); every pore open, no closed pockets; cage walls solid, window open top to bottom, tool hole empty; the cut; the scene",
+        "timeout": 300,
+    },
+    {
         "name":    "midsole",
         "file":    "test_midsole.py",
         "desc":    "Graded lattice midsole example (CustomSDF): WGSL/NumPy parity, solid fraction drawn = asked, grading from the pressure map, printable struts, 1-Lipschitz, bounds, skins and open sides, footprint, cut, the comparison with uniform lattices and EVA, a measured pressure CSV, the --render setup",

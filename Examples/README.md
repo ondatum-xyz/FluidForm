@@ -370,6 +370,20 @@ the overhang overlay; `--render PATH` path-traces it headless. Three
 `CustomSDF` objects (WGSL plus NumPy): the link, and the actuators and
 cable bundle as unprinted references.
 
+### `Advanced/example_porous_implant.py`
+**Porous Implant Design Studies**: two Ti-6Al-4V lattice parts of the kind
+printed for bone ingrowth. A 10 x 12 mm **graded scaffold** of skeletal
+gyroid, three radial zones stepping from 50% porosity at the rim to 66% in
+the core; and a 26 x 11 x 10 mm **interbody cage**, a solid frame with a
+tool hole round a lattice core open top and bottom. Each zone's thickness is
+solved for its target porosity, then `analyse_lattice` measures it: pores
+0.74-0.91 mm and struts 0.34-0.46 mm (median), every pore open, no closed
+pockets, against typical published targets (porosity 50-80%, pores
+0.3-1.0 mm, struts at least 0.3 mm). `--report` prints the table and the
+checks; `--cut` shows the scaffold's grading in section. **Design studies,
+not medical devices**: nothing here is tested, cleaned, sterilised or
+cleared.
+
 ---
 
 ## Features — single-subsystem demos
