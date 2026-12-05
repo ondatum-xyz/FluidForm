@@ -626,6 +626,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue310_build_record",
+        "file":    "test_issue310_build_record.py",
+        "desc":    "Issue #310: record=True on every export writes a build record (software and commit, settings, scene, file hashes, mesh stats); verify and rebuild match for STL, multi-material STL, analytic and tessellated STEP (FILE_NAME left out of STEP hashes); a changed file fails verify; a CustomSDF or grid edit makes it not rebuildable, named; record=path; the CLI exit codes; the geometry hash ignores the camera",
+        "timeout": 300,
+    },
+    {
         "name":    "issue311_lattice_metrics",
         "file":    "test_issue311_lattice_metrics.py",
         "desc":    "Issue #311: analyse_lattice against known answers: 2 mm slab thickness and surface density, a sealed 4 mm pore (closed, sized, its volume), gyroid minimal-surface area (Schoen's 3.0915/a), the manual's gyroid solid fractions, sizes scaling with the period, grid-lattice struts and cell-centre pore, a Scene target, report/errors",
@@ -684,6 +690,12 @@ SUITES: list[dict] = [
         "name":    "porous_implant",
         "file":    "test_porous_implant.py",
         "desc":    "Porous implant design studies (issue #314): each scaffold zone and the cage at its target porosity; pore size, printable struts, rim denser than core (analyse_lattice); every pore open, no closed pockets; cage walls solid, window open top to bottom, tool hole empty; the cut; the scene",
+        "timeout": 300,
+    },
+    {
+        "name":    "cold_plate",
+        "file":    "test_cold_plate.py",
+        "desc":    "Lattice cold plate (issue #313): each gyroid zone at its target porosity, thicker walls over the die; struts and powder-removal pores pass; the reduced-order model (fin efficiency, coolant floor, Ergun growth with flow, Shah & London parallel-plate limit); plenums open, port bores through, base solid, zones meet at the hot-spot radius, the cut takes the lid off; the scene",
         "timeout": 300,
     },
     {

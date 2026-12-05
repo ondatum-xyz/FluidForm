@@ -73,13 +73,14 @@ Things to know:
 | Method | Returns |
 |---|---|
 | `MarchingCubes.mesh_scene(scene, resolution=128, printed_only=False)` | A `trimesh.Trimesh`, or `None` when the scene has no surface. |
-| `MarchingCubes.export_sdf_to_stl(scene, filename, resolution=128, printed_only=False)` | The same mesh, after writing it to `filename`. |
-| `MarchingCubes.export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False)` | A list of the files written, one per material: `{base_filename}_mat0.stl`, `_mat1.stl`, ... |
+| `MarchingCubes.export_sdf_to_stl(scene, filename, resolution=128, printed_only=False, record=False)` | The same mesh, after writing it to `filename`. |
+| `MarchingCubes.export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False, record=False)` | A list of the files written, one per material: `{base_filename}_mat0.stl`, `_mat1.stl`, ... |
 
 | Parameter | Meaning |
 |---|---|
 | `resolution` | Samples along the longest axis of the export box. Cells are cubes, so the other axes get fewer samples. |
 | `printed_only` | `True` leaves out objects whose `printed` attribute is `False`. |
+| `record` | `True` also writes a [build record](#build-records) beside the file, or give a path. |
 
 The export box is the bounding box of the scene's objects, clipped to the build volume, plus 5%. Features thinner than one cell are lost or broken up; halve the cell size until the result stops changing.
 
@@ -110,7 +111,7 @@ A headless scene is enough for exports; no window is opened. Use `mesh_scene` wh
 ## Exporting STEP
 
 ```text
-scene.export_step(path, resolution=128, analytic=None) -> bool
+scene.export_step(path, resolution=128, analytic=None, record=False) -> bool
 ```
 
 There are two modes:
@@ -120,7 +121,7 @@ There are two modes:
 | Analytic | Every object is an unmodified `Box`, `Sphere` or `Cylinder`. | Exact B-rep solids: planes, spheres and cylinders. |
 | Tessellated | Anything else: other primitives, CSG, lattices, meshes, grid edits. | The marching cubes mesh written as a faceted solid, with coplanar triangles merged into larger faces. |
 
-`analytic=None` picks the analytic mode when it is possible. `analytic=False` forces the tessellated mode. `resolution` applies to the tessellated mode only and means the same as for `MarchingCubes`. The method returns `True` when a file was written.
+`analytic=None` picks the analytic mode when it is possible. `analytic=False` forces the tessellated mode. `resolution` applies to the tessellated mode only and means the same as for `MarchingCubes`. The method returns `True` when a file was written. `record=True` also writes a [build record](#build-records).
 
 ```python
 from fluidform import Scene, BuildVolume, Box, Cylinder, Sphere
@@ -207,6 +208,41 @@ When a scene holds [Grid Edits](Grid-Edits.md) (offset, shell, smoothen, grid bo
 - The export box is the grid's box, not the build volume.
 - `export_step` always uses the tessellated mode.
 - Detail is limited by the grid's cell size as well as by `resolution`.
+
+## Build records
+
+Pass `record=True` to `export_sdf_to_stl`, `export_multi_material_stl` or `scene.export_step` and FluidForm writes a JSON build record beside the export: `part.stl.build.json` for `part.stl`, or `part.build.json` for the files of a multi-material export. Give a path instead of `True` to write it elsewhere.
+
+```python
+from fluidform import MarchingCubes, build_record
+
+MarchingCubes.export_sdf_to_stl(scene, "part.stl", resolution=128, record=True)
+
+build_record.verify("part.stl.build.json").ok     # True: the file on disk is the one recorded
+build_record.rebuild("part.stl.build.json").ok    # True: the scene rebuilds the same file
+```
+
+| Record field | Meaning |
+|---|---|
+| `software` | FluidForm's version and git commit, `git_dirty` when the checkout had uncommitted changes, Python, the platform, and the versions of NumPy, SciPy, scikit-image, trimesh and wgpu. |
+| `export` | The export kind (`stl`, `stl-multi`, `step`) and its arguments. |
+| `files` | Each file's name, size and SHA-256, and for an STL its triangle count, volume, area, bounding box and whether it is watertight. |
+| `scene` | The whole scene, in the [scene-file](Scene-Files.md) format. |
+| `geometry_sha256` | A hash of the objects and build volume only, so a moved camera keeps it and a moved object changes it. |
+| `rebuildable`, `not_rebuildable_because` | Whether the record can make the part again, and if not, why. |
+
+`rebuild` loads the record's scene, runs the same export into a temporary folder and compares the hashes. `verify` checks the files beside the record. From a shell, each exits 0 on a match and 1 otherwise:
+
+```bash
+python -m fluidform.build_record verify part.stl.build.json
+python -m fluidform.build_record rebuild part.stl.build.json
+```
+
+Things to know:
+
+- A record can rebuild only what a scene file can store. A `CustomSDF`, a `MeshObject`, a fluid or a [grid edit](Grid-Edits.md) makes `rebuildable` false and is named in `not_rebuildable_because`; the hashes and statistics are still recorded, so `verify` still works.
+- STEP files carry the write time and path in their `FILE_NAME` header line, so STEP hashes leave that line out.
+- A rebuild matches byte for byte with the same FluidForm and library versions. Across versions, compare the mesh statistics instead.
 
 ## Freezing a fluid
 

@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Build records (#310).** `record=True` on `MarchingCubes.export_sdf_to_stl`, `export_multi_material_stl`
+  and `Scene.export_step` writes `<file>.build.json`: FluidForm's version and git commit, library versions,
+  the export settings, the scene, and each file's hash and mesh statistics. `fluidform.build_record.verify`
+  checks files against a record and `rebuild` makes them again from it (byte for byte for every export kind;
+  `python -m fluidform.build_record`). A record names what it can't rebuild (a `CustomSDF`, a mesh, grid edits).
+  `scene_io` gains `scene_to_dict` / `scene_from_dict`. Suite `issue310_build_record`.
 - **Lattice metrology (#311).** `analyse_lattice(target, region, resolution)` returns a `LatticeReport`:
   solid fraction and porosity, surface area per total and per solid volume, pore-size and strut-thickness
   distributions (local thickness, `SizeStats`), interconnectivity and closed pores. Checked against a slab,
@@ -15,6 +21,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
   skeletal-gyroid bone scaffold (50% to 66% porosity, rim to core) and a lattice interbody cage in
   Ti-6Al-4V, each zone solved for its porosity and measured with `analyse_lattice` against typical
   published targets (`--report`; suite `porous_implant`). Design studies, not medical devices.
+- **Lattice cold plate (#313).** `Examples/Advanced/example_cold_plate.py`: a printed copper cold plate whose
+  gyroid is graded towards the die (58% to 66% porosity), measured with `analyse_lattice`, with a reduced-order
+  thermal and hydraulic report against a skived-fin plate (`--report`: 8% lower thermal resistance at about twice
+  the pressure drop at 1 L/min), printability checks, and `--stl` with a build record. Suite `cold_plate`;
+  in the advanced gallery.
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,
