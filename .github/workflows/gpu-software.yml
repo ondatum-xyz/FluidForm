@@ -29,6 +29,9 @@ concurrency:
 
 env:
   PYTHONUNBUFFERED: "1"
+  # The Windows console is cp1252; the runner prints box-drawing characters.
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
 
 jobs:
   gpu:
