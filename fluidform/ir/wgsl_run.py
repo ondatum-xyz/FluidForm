@@ -36,10 +36,55 @@ def available() -> bool:
     return True
 
 
+def _find_dxc():
+    """``dxcompiler.dll`` for wgpu's Direct3D 12 backend, or None: ``FLUIDFORM_DXC_PATH``,
+    then wgpu's own resources, then the newest Windows SDK."""
+    import glob
+    import os
+    path = os.environ.get("FLUIDFORM_DXC_PATH", "").strip()
+    if path:
+        return path if os.path.isfile(path) else None
+    try:
+        from wgpu._coreutils import get_library_filename
+        path = get_library_filename("dxcompiler.dll")
+        if os.path.isfile(path):
+            return path
+    except Exception:
+        pass
+    root = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    found = glob.glob(os.path.join(root, "Windows Kits", "10", "bin", "10.*", "x64", "dxcompiler.dll"))
+    return max(found, key=lambda f: [int(x) for x in os.path.basename(os.path.dirname(os.path.dirname(f))).split(".")],
+               default=None)
+
+
+def _use_dxc():
+    """On Windows, compile Direct3D 12 shaders with DXC when it is installed.
+    wgpu's default there, FXC, builds shaders that lose the device on some
+    scenes (a sphere traced with leaf lists, the field lattices, the baked
+    grid: seen on WARP); DXC's run them. Must run before the wgpu instance exists."""
+    import sys
+    if sys.platform != "win32":
+        return
+    dxc = _find_dxc()
+    if dxc is None:
+        import warnings
+        warnings.warn("FluidForm: dxcompiler.dll not found, so Direct3D 12 shaders compile with FXC, which loses "
+                      "the device on some scenes. Install the Windows SDK, set FLUIDFORM_DXC_PATH, or use "
+                      "Vulkan (WGPU_BACKEND_TYPE=Vulkan).", RuntimeWarning, stacklevel=3)
+        return
+    try:
+        from wgpu.backends.wgpu_native import extras
+        extras.set_instance_extras(dx12_compiler="dxc", dxc_path=dxc)
+    except Exception as e:      # an instance already made, or an older wgpu: keep FXC
+        import warnings
+        warnings.warn(f"FluidForm: could not switch Direct3D 12 to DXC ({e})", RuntimeWarning, stacklevel=3)
+
+
 def _get_device():
     global _device
     if _device is None:
         import wgpu
+        _use_dxc()
         # WGPU_BACKEND_TYPE (Metal, Vulkan, D3D12) picks the backend. A machine
         # with no GPU still gets a software adapter (lavapipe, WARP) if one is
         # installed: slow, but it renders the same.

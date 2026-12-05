@@ -62,6 +62,15 @@ def check(backend: str) -> int:
         print("FAIL: wrong distances")
         return 1
 
+    # A sphere traced with per-tile leaf lists: under FXC (wgpu's default
+    # Direct3D 12 compiler) this lost the WARP device; wgsl_run uses DXC.
+    from fluidform import ir
+    d, _, _ = wgsl_run.WgslScene([ir.Sphere(2.0)]).trace(np.array([0.0, 1.0, -9.0]), np.zeros(3), (80, 50), 24.0)
+    print("traced sphere:", int((d >= 0).sum()), "hits")
+    if not 800 < int((d >= 0).sum()) < 1000:
+        print("FAIL: traced sphere")
+        return 1
+
     part = Box(center=(0.0, 0.0, 0.0), bounds=(8.0, 8.0, 8.0))
     part.intersection(Gyroid(period=6.0, thickness=0.5), k=0.0)
     scene = Scene(name="check", res=(64, 64), objects=[part], headless=True,
