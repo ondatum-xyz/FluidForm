@@ -84,6 +84,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
 | `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
+| `example_ct_vertebra.py` | A lumbar vertebra from an open CT scan, printed as a model with a solid skin and a gyroid core. Downloads the 24.7 MB CC0 scan once, or runs on a synthetic CT with `--phantom`. |
 | `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
 
 Command line arguments:
@@ -112,6 +113,11 @@ Command line arguments:
 | | `--report` | Print the report. |
 | | `--render PATH`, `--quick` | Write an image; with `--cast`, of the cast baseline. |
 | `example_scan_to_casting.py` | `--export`, `--res N` | Write STLs of the drag and cope to `exports/`. `--res` defaults to 320. |
+| `example_ct_vertebra.py` | `--report` | Print the volumes and exit. |
+| | `--export DIR` | Write STLs of the model and the bone. |
+| | `--render PATH`, `--quick` | Write an image of the model cut in half. |
+| | `--phantom` | Use a synthetic CT instead of downloading the sample. |
+| | `--dicom DIR`, `--roi X0 Y0 Z0 X1 Y1 Z1` | Use your own CT series, cropped to a box in mm. See [Medical Imaging](Medical-Imaging.md). |
 | | `--render PATH`, `--quick`, `--samples N` | Write an image of the opened mould. `--quick` is a small preview. |
 | `example_am_showcase.py` | `--printed` | Show the part as built, with the overhang overlay. |
 | | `--report` | Print the report. |

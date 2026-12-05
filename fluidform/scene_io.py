@@ -14,7 +14,7 @@ Saves and restores:
   • Lights
 
 **What is NOT saved**:
-  • FluidSystem, MeshObject, PointCloud — these depend on external data or
+  • FluidSystem, MeshObject, ScanObject, PointCloud — these depend on external data or
     dynamic state; they are skipped with a warning.
   • Compiled shaders — the restored scene compiles its own on first render.
   • Field objects — these are skipped (field data may be large / GPU-resident).
@@ -132,7 +132,7 @@ _PRIMITIVE_ATTRS: Dict[str, List[str]] = {
     "GridLattice":       ["center", "period", "thickness", "orientation", "grid_type_id", "coord_type", "lattice_type", "invert"],
 }
 
-_SKIP_CLASSES = {"MeshObject", "FluidSystem", "PointCloud"}
+_SKIP_CLASSES = {"MeshObject", "ScanObject", "FluidSystem", "PointCloud"}
 
 
 # The operators a saved object may carry: GeometryObject methods, replayed
