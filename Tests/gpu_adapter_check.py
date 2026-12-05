@@ -4,6 +4,7 @@ Tests/gpu_adapter_check.py
 Helpers for the GPU jobs (.github/workflows/gpu-software.yml, gpu-metal.yml).
 
     python Tests/gpu_adapter_check.py Vulkan   # FluidForm's adapter is on Vulkan, or exit 1
+    python Tests/gpu_adapter_check.py --grid   # the scene grid: bake, lookup and render, a step at a time
     python Tests/gpu_adapter_check.py --suites # the suites that run on wgpu, for run_tests.py
 
 The check opens the device the way the renderer does (``wgsl_run._get_device``),
@@ -68,7 +69,8 @@ def check(backend: str) -> int:
     if not np.isfinite(img).all() or float(img.std()) == 0.0:
         print("FAIL: blank or non-finite render")
         return 1
-    return check_grid(wgsl_run)
+    print("OK")
+    return 0
 
 
 def check_grid(wgsl_run) -> int:
@@ -121,4 +123,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--suites"]:
         print(" ".join(gpu_suites()))
         sys.exit(0)
+    if sys.argv[1:] == ["--grid"]:
+        from fluidform.ir import wgsl_run
+        print("adapter:", dict(wgsl_run._get_device().adapter.info)["backend_type"])
+        sys.exit(check_grid(wgsl_run))
     sys.exit(check(sys.argv[1]))

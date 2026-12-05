@@ -69,11 +69,17 @@ jobs:
       - run: pip install -q --upgrade pip && pip install -q -e . "pytest<9.2"
 
       - name: Check the adapter
+        id: adapter
         run: python Tests/gpu_adapter_check.py "${{ matrix.backend }}"
+
+      - name: Check the scene grid (bake, lookup, render)
+        if: steps.adapter.outcome == 'success'
+        run: python Tests/gpu_adapter_check.py --grid
 
       # Every suite that renders or evaluates on wgpu: the gpu-tagged ones and
       # the WGSL ones, less those that are slow, macOS-only or timed.
       - name: GPU suites
+        if: (success() || failure()) && steps.adapter.outcome == 'success'
         run: |
           suites=$(python Tests/gpu_adapter_check.py --suites)
           echo "$suites"
@@ -87,7 +93,7 @@ jobs:
       # past the per-pixel limit for the backends' last-bit differences. The
       # mean error is held to the usual limit.
       - name: Golden images
-        if: success() || failure()
+        if: (success() || failure()) && steps.adapter.outcome == 'success'
         env:
           FLUIDFORM_GOLDEN_PIXEL_SLACK: "0.001"
         run: python -m pytest Tests/test_goldens.py -q
