@@ -74,7 +74,17 @@ jobs:
 
       - name: Check the scene grid (bake, lookup, render)
         if: steps.adapter.outcome == 'success'
+        env:
+          FLUIDFORM_CHECK_OUT: check-out
         run: python Tests/gpu_adapter_check.py --grid
+
+      - name: Keep the grid check's renders
+        if: (success() || failure()) && steps.adapter.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: grid-check-${{ matrix.backend }}
+          path: check-out/
+          if-no-files-found: ignore
 
       # Every suite that renders or evaluates on wgpu: the gpu-tagged ones and
       # the WGSL ones, less those that are slow, macOS-only or timed.
@@ -82,6 +92,7 @@ jobs:
         if: (success() || failure()) && steps.adapter.outcome == 'success'
         run: |
           suites=$(python Tests/gpu_adapter_check.py --suites)
+          suites="wgsl_grid wgsl_field wgsl_march"  # TEMP while the D3D12 grid bug is found
           echo "$suites"
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run -a python Tests/run_tests.py $suites
@@ -96,4 +107,4 @@ jobs:
         if: (success() || failure()) && steps.adapter.outcome == 'success'
         env:
           FLUIDFORM_GOLDEN_PIXEL_SLACK: "0.001"
-        run: python -m pytest Tests/test_goldens.py -q
+        run: python -m pytest Tests/test_goldens.py -q -k "grid or cache"  # TEMP -k

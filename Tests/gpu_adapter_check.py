@@ -13,7 +13,9 @@ render, so a backend that can't build the pipelines fails here first.
 """
 from __future__ import annotations
 
+import os
 import sys
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,13 +107,38 @@ def check_grid(wgsl_run) -> int:
 
     gr = scene_grid(sc)
     trees = [o.to_ir() for o in objs]
-    _, mats, lights, env = wgsl_inputs(sc)
+    ws = wgsl_run.WgslScene(trees, grid=gr, grid_store=sc.grid_store)
+    plain = wgsl_run.WgslScene(trees)
+    e_eval = e_trace = float("inf")
+    try:
+        d, ids = ws.evaluate(pts)
+        e_eval = float(np.abs(d - want).max())
+        print(f"grid: scene field vs NumPy max {e_eval:.2e}, ids {sorted(set(ids.tolist()))}")
+    except Exception:
+        traceback.print_exc()
     cam, tgt = (3.0, 2.2, -4.5), (0.3, 0.0, 0.0)
-    a = wgsl_run.WgslScene(trees, grid=gr, grid_store=sc.grid_store).path_trace(cam, tgt, mats, lights, env, (64, 48), samples=16)
-    b = wgsl_run.WgslScene(trees).path_trace(cam, tgt, mats, lights, env, (64, 48), samples=16)
+    try:
+        da, ia, _ = ws.trace(cam, tgt, res=(64, 48))
+        db, ib, _ = plain.trace(cam, tgt, res=(64, 48))
+        e_trace = float(((ia >= 0) != (ib >= 0)).mean())
+        print(f"grid: traced hits {int((ia >= 0).sum())} vs analytic {int((ib >= 0).sum())}"
+              f" ({e_trace:.1%} disagree)")
+    except Exception:
+        traceback.print_exc()
+    _, mats, lights, env = wgsl_inputs(sc)
+    a = ws.path_trace(cam, tgt, mats, lights, env, (64, 48), samples=16)
+    b = plain.path_trace(cam, tgt, mats, lights, env, (64, 48), samples=16)
     e_img = float(np.abs(a - b).mean())
-    print(f"grid: cached render vs analytic MAE {e_img:.4f}")
-    bad = [n for n, ok in (("bake", e_bake < 1e-3), ("lookup", e_look < 1e-4), ("render", e_img < 0.02)) if not ok]
+    print(f"grid: cached render vs analytic MAE {e_img:.4f}"
+          f" (cached: mean {float(np.nanmean(a)):.3f}, nan {int(np.isnan(a).sum())};"
+          f" analytic: mean {float(b.mean()):.3f})")
+    out = os.environ.get("FLUIDFORM_CHECK_OUT")
+    if out:
+        os.makedirs(out, exist_ok=True)
+        np.save(os.path.join(out, "grid_cached.npy"), a)
+        np.save(os.path.join(out, "grid_analytic.npy"), b)
+    bad = [n for n, ok in (("bake", e_bake < 1e-3), ("lookup", e_look < 1e-4), ("field", e_eval < 1e-4),
+                           ("trace", e_trace < 0.02), ("render", e_img < 0.02)) if not ok]
     if bad:
         print("FAIL: grid " + ", ".join(bad))
         return 1
