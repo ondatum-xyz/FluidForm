@@ -43,6 +43,8 @@ _EXPORTS = {
     # Meshes, fluids, fields
     "MeshObject": "mesh_object", "FluidSystem": "fluid_system", "PointCloud": "point_cloud",
     "PointCloudField": "field",
+    # Medical imaging volumes
+    **{n: "medical" for n in ("ImageVolume", "ScanObject", "read_dicom", "read_nifti", "write_nifti")},
     # Generative geometry
     "PipeNetworkBuilder": "pipe_network",
     "FractalManifold": "fractal_manifold", "FractalTreeSpec": "fractal_manifold",

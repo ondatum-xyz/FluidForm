@@ -11,6 +11,8 @@ FluidForm models are distance functions, not triangles. This page covers the fou
 
 All four classes and methods are available from the top level: `from fluidform import MeshObject, MarchingCubes, SceneVoxelizer`.
 
+CT and MRI scans come in as volumes rather than meshes: see [Medical Imaging](Medical-Imaging.md).
+
 ## Importing a mesh
 
 ```text

@@ -791,6 +791,12 @@ SUITES: list[dict] = [
         "timeout": 30,
         "runner":  "pytest",
     },
+    {
+        "name":    "issue312_medical",
+        "file":    "test_issue312_medical.py",
+        "desc":    "Medical imaging volumes as SDFs: NIfTI-1 and DICOM read built in (explicit/implicit VR, sequences skipped, slice order, flipped axes, HU, uneven spacing), crop/resample/smooth, ScanObject within half a voxel of a CT phantom's exact distance, keep_largest/fill_holes/band, orientation, lattice CSG, the CT vertebra example",
+        "timeout": 300,
+    },
 ]
 
 # ---------------------------------------------------------------------------
