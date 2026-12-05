@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Flow and thermal validation (#308).** `fluidform.openfoam` writes OpenFOAM v2312 cases from SDFs:
+  `export_flow_case` (laminar `simpleFoam`, the solid snapped out of a `blockMesh` box, temperature as a passive
+  scalar from isothermal walls) and `export_cht_case` (counterflow `chtMultiRegionSimpleFoam`: two fluids and
+  the wall between them, regions zoned by `snappyHexMesh` and split with coupled interfaces), each with
+  `Allrun`, function objects for pressure, bulk temperature, wall temperature and heat flux, and
+  `fluidform_case.json`. `run_case` runs one in the `opencfd/openfoam-default` Docker image;
+  `read_flow_results` / `read_cht_results` read pressure drop, NTU, h, UA = q / LMTD back. The heat exchanger
+  example gains `--openfoam DIR [--run]` and `--cfd-report DIR`; on a section of its core, Wakao-Kaguei is
+  within 6% of CFD with an isothermal wall, but the conjugate UA is 24% lower than the model's and Ergun's
+  pressure drop 14-22% low (manual page Flow and Thermal Validation; reference results in
+  `Examples/Advanced/cfd_reference`). Suite `issue308_openfoam`.
 - **Lattice export (#309).** Large and fine meshes: a grid over 256 cells per axis is meshed in blocks of 128
   (memory follows the block, empty blocks skipped, seams welded watertight to the one-piece mesh), `voxel=` sets
   the cell size in mm, and `tolerance=` simplifies by quadric edge collapse checked against the sampled SDF

@@ -81,6 +81,7 @@ nav:
       - Printability.md
       - Fields-and-Point-Clouds.md
       - Fluid-Simulation.md
+      - Flow-and-Thermal-Validation.md
       - Scene-Files.md
   - Rendering:
       - Rendering-Modes.md
