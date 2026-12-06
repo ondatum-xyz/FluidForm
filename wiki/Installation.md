@@ -33,6 +33,14 @@ There is no Taichi dependency. Versions before 0.4 used Taichi; 0.4.0 removed it
 ## Install
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install fluidform
+```
+
+That installs the library. The examples in `Examples/` are in the repository, not the package: to run them, or to work on FluidForm itself, install from a clone instead:
+
+```bash
 git clone https://github.com/ondatum-xyz/FluidForm.git
 cd FluidForm
 python -m venv .venv
@@ -42,13 +50,13 @@ pip install -e .
 
 `pip install -e .` installs the package in editable mode, so the clone is the installed code. The examples in `Examples/` are part of the clone, not of the installed package.
 
-To use a tagged version from another project without keeping a clone:
+To use an unreleased commit or tag without keeping a clone:
 
 ```bash
-pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.1"
+pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@main"
 ```
 
-One optional extra exists: `pip install -e ".[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing in this manual needs it.
+One optional extra exists: `pip install "fluidform[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing in this manual needs it.
 
 ## Verify the install
 
@@ -110,7 +118,7 @@ A window shows a gallery of the built-in shapes. Drag with the left mouse button
 
 | Symptom | Cause and fix |
 |---|---|
-| `pip install -e .` refuses to install | The Python version is below 3.10. Create the virtual environment with a newer interpreter. |
+| `pip install` refuses to install | The Python version is below 3.10. Create the virtual environment with a newer interpreter. |
 | `RuntimeError: the window needs wgpu (with a GPU adapter), rendercanvas and glfw` | Raised when a windowed `Scene` is created and wgpu cannot find an adapter, or `rendercanvas` or `glfw` is missing. Run verification step 2. Update the GPU driver, or on Linux install a Vulkan driver. |
 | `RuntimeError: the WGSL renderer can't render this scene (no wgpu adapter)` | The same cause on a headless scene. The error appears at the first render, not at construction. |
 | Geometry works but nothing renders on a machine with no GPU | Expected. `evaluate`, voxelisation and export do not need a GPU. Rendering does. |

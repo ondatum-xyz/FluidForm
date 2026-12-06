@@ -62,6 +62,12 @@ SUITE_TAGS = {"slow", "gpu", "needs_gpu", "macos", "timing"}
 
 SUITES: list[dict] = [
     {
+        "name":    "release",
+        "file":    "test_release.py",
+        "desc":    "PyPI release: Tests/ci_release.py (version, changelog notes, tag check), release.yml (trusted publishing, TestPyPI before PyPI, PyPI only from a tag, the wheel smoke-tested on three OSes), README links absolute for PyPI, setup.cfg project URLs",
+        "timeout": 60,
+    },
+    {
         "name":    "docs_site",
         "file":    "test_docs_site.py",
         "desc":    "Documentation site: the nav lists every manual page, the API reference covers fluidform.__all__, every public name has a docstring, links resolve (plus mkdocs build --strict when MkDocs is installed)",
