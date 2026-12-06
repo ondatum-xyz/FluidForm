@@ -87,16 +87,17 @@ jobs:
           if-no-files-found: ignore
 
       # Every suite that renders or evaluates on wgpu: the gpu-tagged ones and
-      # the WGSL ones, less those that are slow, macOS-only or timed.
+      # the WGSL ones, less those that are slow, macOS-only or timed. A software
+      # adapter is many times slower than a GPU: 30 minutes a suite.
       - name: GPU suites
         if: (success() || failure()) && steps.adapter.outcome == 'success'
         run: |
           suites=$(python Tests/gpu_adapter_check.py --suites)
           echo "$suites"
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a python Tests/run_tests.py $suites
+            xvfb-run -a python Tests/run_tests.py --timeout 1800 $suites
           else
-            python Tests/run_tests.py $suites
+            python Tests/run_tests.py --timeout 1800 $suites
           fi
 
       # The goldens are Metal's renders: allow 0.1% of pixels (65 of 256 x 256)
