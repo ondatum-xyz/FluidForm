@@ -402,6 +402,12 @@ Startup: about 3 s.
 plano-convex, meniscus, ball, vesica, dome, bowl) in front of a red sphere
 so refraction is visible. Startup: about 4 s.
 
+### `Features/example_glass_media.py`
+**Glass Media** — what fills a glass object (`set_medium`): amber slabs 2, 5 and
+10 mm thick tinted once (all one colour) and as absorbing resin (deeper the
+thicker), an opal sphere that scatters light, and smoky quartz that scatters
+mostly onward. `--render PATH [--quick]` path-traces it. Startup: about 4 s.
+
 ### `Features/example_pointcloud.py`
 **Point Cloud Galaxy** — a procedural spiral galaxy generated in NumPy and
 rendered with the `PointCloud` system. Startup: about 3 s.

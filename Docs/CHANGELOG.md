@@ -6,6 +6,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Coloured and cloudy glass: volumetric media in the path tracer.** `GeometryObject.set_medium(attenuation_distance,
+  scatter, anisotropy, color)` fills a glass object with a medium, stored on `Material` as three new fields (saved in
+  scene files; older files load with none). `attenuation_distance` absorbs along the path (Beer-Lambert: `color` is
+  what is left after that many mm), so thick parts are deeper in colour than thin ones; `scatter` (per mm) and
+  `anisotropy` (Henyey-Greenstein `g`) scatter light inside it, sampled by free-flight distance, with each
+  scattering lit directly by the lights and sun (next-event estimation, extinction along the way out). Glass with
+  no medium is still tinted once, as before. The WGSL shader's material table has a fifth row per object for it;
+  the deterministic glass preview (`WgslScene.render(glass=True)`) applies the absorption. New example
+  `Examples/Features/example_glass_media.py` (render `Renders/glass_media.jpg`) and suite `volumetric_scattering`:
+  Beer-Lambert through a slab against `color ** (L / d)`, a white-furnace test (scattering neither makes nor loses
+  light) and single scattering against a NumPy integral.
+
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,

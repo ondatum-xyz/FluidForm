@@ -94,6 +94,9 @@ class Material:
     coat: float = 0.0           # clearcoat weight over a diffuse base (F0 0.04, GGX)
     coat_roughness: float = 0.0
     paint: object = None        # AxesPaint / ImagePaint / VolumePaint: a material that varies over the surface
+    attenuation_distance: float = 0.0   # glass: Beer-Lambert, ``color`` left after this many mm (0: tint once)
+    scatter: float = 0.0                # glass: scattering per mm (Henyey-Greenstein)
+    anisotropy: float = 0.0             # glass: the phase function's g
 
 
 @dataclass
@@ -292,7 +295,7 @@ class Editor:
 
 
 CFG_LEN = 160     # floats in C
-MAT_ROWS = 4      # material rows per object (MAT)
+MAT_ROWS = 5      # material rows per object (MAT)
 
 
 def paint_flags(materials) -> tuple[bool, bool]:
@@ -1385,7 +1388,8 @@ fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 #      [4] light_env_scale, exposure
 #      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
 # MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness),
-#      (alpha, ior, coat, coat roughness), (paint kind, its first row, 0, 0); the
+#      (alpha, ior, coat, coat roughness), (paint kind, its first row, 0, 0),
+#      (glass medium: scatter per mm, attenuation distance, anisotropy, 0); the
 #      paints' rows follow the environment's. ``material(obj, p)`` reads them.
 # The HDRI (``Scene.sample_hdri``): equirectangular, bilinear, unscaled. HDRI is
 # (H, W) RGB triplets, row-major; env(3).y is H (0: none), env(3).z the exposure,
@@ -1463,7 +1467,7 @@ fn paint_axes(row: u32, p: vec3<f32>) -> Mat {{
 const OOB_RED: vec3<f32> = vec3<f32>(1.0, 0.08, 0.08);
 
 fn material_full(obj: u32, p: vec3<f32>) -> Mat {{
-    let k = 4u * obj;
+    let k = 5u * obj;     // MAT_ROWS
     if (PAINT) {{
         let pr = MAT[k + 3u];
         if (pr.x > 0.5 && pr.x < 1.5) {{ return paint_axes(u32(pr.y), p); }}
@@ -1482,7 +1486,7 @@ fn material_full(obj: u32, p: vec3<f32>) -> Mat {{
 // reference image (paint kind 2) keeps its see-through opacity.
 fn material(obj: u32, p: vec3<f32>) -> Mat {{
     var m = material_full(obj, p);
-    if (C[158] > 0.5 && !(PAINT && abs(MAT[4u * obj + 3u].x - 2.0) < 0.5)) {{
+    if (C[158] > 0.5 && !(PAINT && abs(MAT[5u * obj + 3u].x - 2.0) < 0.5)) {{
         m.a.w = 0.0;
         m.c = vec4<f32>(1.0, m.c.y, 0.0, 0.0);
     }}
@@ -1784,7 +1788,9 @@ GLASS_BIAS = 0.005  # origin offset off the interface
 # internal reflection reflects with full weight, a ray that has used its
 # ``max_bounces`` interactions adds the background along its direction, and
 # an escaped secondary ray adds it only when the skylight is on. An opaque
-# hit is shaded by ``shade_surface`` and ends the path (no diffuse GI).
+# hit is shaded by ``shade_surface`` and ends the path (no diffuse GI). A
+# medium (``Material.attenuation_distance``) absorbs along every segment inside
+# it (``absorb``) instead; its scattering is left to the path tracer.
 # The camera ray's leaves from its pixel's tile list: the leaf boxes the ray crosses; more than
 # the cap (or an overflowed tile, -1) falls back to the per-ray BVH walk.
 _TILE_BLOCK = """\
@@ -1895,6 +1901,8 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
     var s_w: array<vec3<f32>, {stack}>;
     var s_d: array<u32, {stack}>;
     var s_m: array<vec3<f32>, {stack}>;
+    var s_a: array<vec3<f32>, {stack}>;
+    var absorb = vec3<f32>(0.0);
     var sp = 0;
     var have_hit = true;
     var have_ray = false;
@@ -1911,10 +1919,11 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
             if (!have_ray) {{
                 if (sp == 0) {{ break; }}
                 sp = sp - 1;
-                ro = s_ro[sp]; rd = s_rd[sp]; wgt = s_w[sp]; depth = s_d[sp]; medium = s_m[sp];
+                ro = s_ro[sp]; rd = s_rd[sp]; wgt = s_w[sp]; depth = s_d[sp]; medium = s_m[sp]; absorb = s_a[sp];
             }}
             have_ray = false;
             let r = march(ro, rd, -1);
+            if (r.y >= 0.0) {{ wgt = wgt * exp(-absorb * r.x); }}
             if (r.y < 0.0) {{
                 if (sky_on) {{ total = total + wgt * background(rd); }}
                 continue;
@@ -1954,16 +1963,22 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
             if (last) {{
                 total = total + w_refl * background(rd_refl);
             }} else if (sp < {stack}) {{
-                s_ro[sp] = p + nl * {bias}; s_rd[sp] = rd_refl; s_w[sp] = w_refl; s_d[sp] = depth + 1u; s_m[sp] = medium;
+                s_ro[sp] = p + nl * {bias}; s_rd[sp] = rd_refl; s_w[sp] = w_refl; s_d[sp] = depth + 1u; s_m[sp] = medium; s_a[sp] = absorb;
                 sp = sp + 1;
             }}
         }}
         if (dot(rd_refr, rd_refr) < 0.01) {{ continue; }}
         // refracted branch (tinted on exit only)
         var w_t = wgt * (vec3<f32>(1.0) - refl);
-        if (!entering) {{ w_t = w_t * m0.xyz; }}
         var m_t = vec3<f32>(1.0);
-        if (entering) {{ m_t = m0.xyz; }}
+        var a_t = vec3<f32>(0.0);
+        let vol = MAT[5u * obj + 4u];    // (scatter, attenuation distance, g, 0)
+        if (vol.x > 0.0 || vol.y > 0.0) {{
+            if (entering && vol.y > 0.0) {{ a_t = -log(max(m0.xyz, vec3<f32>(1e-4))) / vol.y; }}
+        }} else {{
+            if (!entering) {{ w_t = w_t * m0.xyz; }}
+            if (entering) {{ m_t = m0.xyz; }}
+        }}
         if (max(w_t.x, max(w_t.y, w_t.z)) <= 1e-4) {{ continue; }}
         if (last) {{
             total = total + w_t * background(rd_refr);
@@ -1973,6 +1988,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
         rd = rd_refr;
         wgt = w_t;
         medium = m_t;
+        absorb = a_t;
         depth = depth + 1u;
         have_ray = true;
     }}
@@ -2082,6 +2098,64 @@ fn cosine_hemisphere(n: vec3<f32>) -> vec3<f32> {{
     return normalize(st * cos(phi) * tg + st * sin(phi) * bt + ct * n);
 }}
 
+// A direction scattered from ``d`` by the Henyey-Greenstein phase function of g
+// (g > 0 forward): cos theta by inverting its CDF, phi uniform.
+fn sample_hg(d: vec3<f32>, g: f32) -> vec3<f32> {{
+    let u1 = rand();
+    let u2 = rand();
+    var ct = 1.0 - 2.0 * u1;
+    if (abs(g) > 1e-3) {{
+        let s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1);
+        ct = clamp((1.0 + g * g - s * s) / (2.0 * g), -1.0, 1.0);
+    }}
+    let st = sqrt(max(1.0 - ct * ct, 0.0));
+    let phi = 6.28318530718 * u2;
+    var a = vec3<f32>(1.0, 0.0, 0.0);
+    if (abs(d.x) > 0.9) {{ a = vec3<f32>(0.0, 1.0, 0.0); }}
+    let tg = normalize(cross(d, a));
+    let bt = cross(d, tg);
+    return normalize(st * cos(phi) * tg + st * sin(phi) * bt + ct * d);
+}}
+
+fn phase_hg(cos_t: f32, g: f32) -> f32 {{
+    let d = 1.0 + g * g - 2.0 * g * cos_t;
+    return (1.0 - g * g) / (12.5663706144 * d * sqrt(max(d, 1e-6)));
+}}
+
+// The lights' direct contribution at a scattering point p inside the glass
+// object obj, for a ray going along d: the way out of obj toward each light (its
+// own field), extinction exp(-sig_t t) along it, the Fresnel transmission at
+// normal incidence and the scene's shadow beyond; times the phase function. The
+// light is not bent at the surface (it reaches the point along a straight line).
+fn medium_direct(obj: u32, p: vec3<f32>, d: vec3<f32>, g: f32, sig_t: vec3<f32>, ior: f32) -> vec3<f32> {{
+    var sum = vec3<f32>(0.0);
+    var r0 = (1.0 - ior) / (1.0 + ior);
+    r0 = r0 * r0;
+    let n_lights = u32(env(3u).x);
+    for (var l = 0u; l < n_lights; l = l + 1u) {{
+        let lp = env(5u + 3u * l);
+        var radiance = env(6u + 3u * l).xyz;
+        var l_dir = vec3<f32>(0.0, 0.0, 1.0);
+        var reach = C[18];
+        if (lp.w > 0.5) {{
+            l_dir = normalize(lp.xyz);
+        }} else {{
+            l_dir = normalize(lp.xyz - p);
+            reach = length(lp.xyz - p);
+            radiance = radiance / max(dot(lp.xyz - p, lp.xyz - p), 0.0001);
+        }}
+        var t = 0.0;
+        for (var k = 0; k < 96; k = k + 1) {{
+            let dd = eval_obj(obj, p + l_dir * t);
+            if (dd >= 0.0 || t > reach) {{ break; }}
+            t = t + max(-dd, 0.01);
+        }}
+        let lit = shadow(p + l_dir * (t + SHADOW_BIAS), l_dir, max(reach - t, 0.0));
+        sum = sum + radiance * lit * (1.0 - r0) * exp(-sig_t * t) * phase_hg(dot(d, l_dir), g);
+    }}
+    return sum;
+}}
+
 @compute @workgroup_size({wg})
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let idx = gid.x;
@@ -2115,6 +2189,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var color = vec3<f32>(0.0);
     var thr = vec3<f32>(1.0);
     var medium = vec3<f32>(1.0);    // the tint of the glass the ray is in (see _GLASS_COLOR_FN)
+    // a glass medium the ray is in (MAT row 4): absorption per mm, scattering per mm, g
+    var med_a = vec3<f32>(0.0);
+    var med_s = 0.0;
+    var med_g = 0.0;
+    var med_obj = 0u;
+    var med_ior = 1.5;
     var terminated = false;
     var see_bg = true;    // still the camera's ray or only refracted: it sees the backdrop, not the lighting
     for (var bounce = 0u; bounce < max_b; bounce = bounce + 1u) {{
@@ -2122,6 +2202,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         var tile_base = -1;
         if (bounce == 0u) {{ tile_base = i32(u32(C[35]) + ((j / {ts}u) * u32(C[25]) + i / {ts}u) * (1u + {tile_cap}u)); }}
         let r = march(ro, rd, tile_base);
+        // inside a medium: a free flight shorter than the way to the next surface
+        // scatters there (Henyey-Greenstein); the path to wherever the ray goes
+        // next is absorbed (Beer-Lambert)
+        if (med_s > 0.0 || med_a.x + med_a.y + med_a.z > 0.0) {{
+            let seg = select(1e30, r.x, r.y >= 0.0);
+            var fly = 1e30;
+            if (med_s > 0.0) {{ fly = -log(max(rand(), 1e-7)) / med_s; }}
+            if (fly < seg) {{
+                thr = thr * exp(-med_a * fly);
+                ro = ro + rd * fly;
+                color = color + thr * medium_direct(med_obj, ro, rd, med_g, med_a + vec3<f32>(med_s), med_ior);
+                rd = sample_hg(rd, med_g);
+                see_bg = false;
+                if (bounce >= 1u) {{
+                    let rr_m = max(max(thr.x, max(thr.y, thr.z)), 0.05);
+                    if (rand() > rr_m) {{ terminated = true; break; }}
+                    thr = thr / rr_m;
+                }}
+                continue;
+            }}
+            if (r.y >= 0.0) {{ thr = thr * exp(-med_a * seg); }}
+        }}
         if (r.y < 0.0) {{
             if (see_bg && (bounce == 0u || sky_on)) {{ color = color + thr * background(rd); }}
             else if (!see_bg && sky_on) {{ color = color + thr * light_background(rd); }}
@@ -2140,6 +2242,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         if (m2.x >= 0.99) {{
             thr = thr * medium;
             medium = vec3<f32>(1.0);
+            med_a = vec3<f32>(0.0);
+            med_s = 0.0;
             color = color + thr * shade_surface(obj, p, rd, n);
             // the low-resolution look (C[158]): direct light and ambient only, no bounce
             if (C[158] > 0.5) {{ terminated = true; break; }}
@@ -2180,7 +2284,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
                 thr = thr * (vec3<f32>(1.0) - refl) / max(1.0 - refl_p, 1e-6);
                 rd = rd_refr;
                 ro = p - nl * {bias};
-                if (entering) {{ medium = m0.xyz; }} else {{ thr = thr * m0.xyz; medium = vec3<f32>(1.0); }}
+                let vol = MAT[5u * obj + 4u];    // (scatter, attenuation distance, g, 0)
+                if (vol.x > 0.0 || vol.y > 0.0) {{
+                    // a medium: absorbed along the way (or not at all, with no
+                    // attenuation distance) instead of tinted once on the way out
+                    if (entering) {{
+                        med_s = vol.x;
+                        med_g = vol.z;
+                        med_obj = obj;
+                        med_ior = m2.y;
+                        med_a = vec3<f32>(0.0);
+                        if (vol.y > 0.0) {{ med_a = -log(max(m0.xyz, vec3<f32>(1e-4))) / vol.y; }}
+                    }} else {{
+                        med_a = vec3<f32>(0.0);
+                        med_s = 0.0;
+                    }}
+                    medium = vec3<f32>(1.0);
+                }} else if (entering) {{ medium = m0.xyz; }} else {{ thr = thr * m0.xyz; medium = vec3<f32>(1.0); }}
             }}
         }} else if (m0.w > 0.5) {{
             let cos_i = max(dot(n, -rd), 0.0);

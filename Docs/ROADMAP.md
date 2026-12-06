@@ -928,8 +928,8 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   where `p_bsdf` is `_ggx_pdf` (metallic) or `_lambert_pdf` (diffuse).
   Zero overhead when disabled. See Phase 16 entry below.
 
-- **[ ] Volumetric scattering** (L) — deferred
-  Participating media (fog, glass interiors) via delta tracking.
+- **[x] Volumetric scattering** (L) — glass interiors (`set_medium`), free-flight sampling in a
+  homogeneous medium per object; see "RT mode: volumetric scattering".
 
 - **[ ] OIDN wrapper** (L) — deferred
   Optional offline quality pass using OpenImageDenoise.
@@ -1304,8 +1304,8 @@ here so they aren't silently forgotten, not because they're queued work.
 - **[x] RT mode: denoiser** (M) — Phase 15. Temporal EMA denoiser.
 - **[x] Adaptive LOD for lattice infills** (M) — Phase 10. Period scaling at distance.
 
-- **[ ] RT mode: volumetric scattering** (L)
-  Fog / participating media for glass objects.
+- **[x] RT mode: volumetric scattering** (L) — `set_medium`: Beer-Lambert absorption, Henyey-Greenstein
+  scattering with next-event estimation, in the WGSL path tracer (Dec 2026).
 
 - **[ ] Displacement map support** (L)
   Sample a texture/field to perturb surface normals or SDF.

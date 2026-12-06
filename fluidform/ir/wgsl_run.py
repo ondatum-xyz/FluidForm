@@ -469,10 +469,12 @@ class WgslScene:
             mat[R * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
             mat[R * k + 1, 3] = m.roughness
             mat[R * k + 2] = m.alpha, m.ior, m.coat, m.coat_roughness
+            mat[R * k + 4, :3] = m.scatter, m.attenuation_distance, m.anisotropy
         if self.layout.grid is not None:
             # the grid's own rows, for a grid hit no object claims
             mat = np.concatenate([mat, np.array([[0.8, 0.8, 0.8, 0.0], [0.0, 0.0, 0.0, 0.5],
-                                                 [1.0, 1.45, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]], np.float32)])
+                                                 [1.0, 1.45, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0],
+                                                 [0.0, 0.0, 0.0, 0.0]], np.float32)])
         e = np.zeros((5 + 3 * max(len(lights), 1), 4), np.float32)
         e[0, :3], e[0, 3] = env.bg_color, float(env.use_gradient)
         e[1, :3], e[1, 3] = env.sky_zenith_color, float(env.skylight_enabled)

@@ -165,6 +165,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "volumetric_scattering",
+        "file":    "test_volumetric_scattering.py",
+        "desc":    "Glass media (set_medium): the material, scene files and the shader's fifth material row; legacy glass still tints once; Beer-Lambert through a slab in the preview and the path tracer; a white furnace; single scattering against a NumPy integral (render checks need wgpu)",
+        "timeout": 600,
+    },
+    {
         "name":    "wgsl_march",
         "file":    "test_wgsl_march.py",
         "desc":    "WGSL sphere tracer on a roughened sphere and a close-up Box-Gyroid against a brute-force march: no ray steps through the surface, hits lie on it, no radial falloff (needs wgpu)",
