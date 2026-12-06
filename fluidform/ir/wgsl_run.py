@@ -489,6 +489,14 @@ class WgslScene:
             e[5 + 3 * k, :3], e[5 + 3 * k, 3] = light.pos, float(light.type)
             e[6 + 3 * k, :3] = np.asarray(light.color) * light.intensity
             e[7 + 3 * k, :3] = light.color
+        # the emitters the path tracer samples (see wgsl_scene._PATH_MAIN): env(4).z of them
+        # from row env(4).w, two rows each; MAT row 4.w of an emitter is its number + 1
+        em = self._emitter_rows(materials)
+        if len(em):
+            e[4, 2], e[4, 3] = len(em) // 2, len(e)
+            for k in range(0, len(em), 2):
+                mat[R * int(em[k, 3]) + 4, 3] = k // 2 + 1
+            e = np.concatenate([e, em])
         # the paints' rows, after the environment's (MAT row 3 of a painted object points at them)
         rows, at, tex = [], len(mat) + len(e), 0
         for k, m in enumerate(materials):
@@ -512,6 +520,28 @@ class WgslScene:
         if rows:
             e = np.concatenate([e, np.asarray(rows, np.float32)])
         return mat, e
+
+    def _emitter_rows(self, materials) -> np.ndarray:
+        """Two rows per object the path tracer aims light samples at: opaque, emissive,
+        drawn and bounded. Rows (box lo, object) and (box hi, probability): an emitter
+        is picked in proportion to its brightest channel times its box's surface area."""
+        L, rows, power = self.layout, [], []
+        for k, m in enumerate(materials):
+            if m.emissivity <= 0.001 or m.alpha < 0.99 or k >= len(L.trees) or L.hidden[k] or L.bounds[k] is None:
+                continue
+            le = float(np.max(np.asarray(m.radiance, np.float64))) * m.emissivity * 10.0
+            lo, hi = (np.asarray(b, np.float64) for b in L.bounds[k])
+            e = hi - lo
+            area = 2.0 * float(e[0] * e[1] + e[1] * e[2] + e[0] * e[2])
+            if le <= 0.0 or not np.isfinite(area):
+                continue
+            rows += [(*lo, k), (*hi, 0.0)]
+            power.append(le * area)
+        if not rows:
+            return np.zeros((0, 4), np.float32)
+        out = np.asarray(rows, np.float64)
+        out[1::2, 3] = np.asarray(power) / sum(power)
+        return out.astype(np.float32)
 
     def render(self, cam, target, materials, lights, env=None, res=(160, 100), t_max=64.0,
                eps=1e-3, max_steps=512, ray_aware=None, repeat=1, leaf_lists=None,
@@ -670,9 +700,7 @@ class PathSession:
             self._lights = lights
         if env is not None or self._mat is None:
             self._env = env or self._ws.Environment()
-        mat, e = self.scene._shade_inputs(self._materials, self._lights, self._env)
-        self._mat_rows = len(mat)
-        self._mat = self.scene._storage(np.concatenate([mat, e]))
+        self._upload_shading()
         if env is not None or not hasattr(self, "_hdri"):
             self._hdri = (self.scene._storage(_hdri_data(self._env)) if self._env.hdri is not None else None)
         if materials is not None or not hasattr(self, "_tex"):
@@ -680,6 +708,18 @@ class PathSession:
             self._tex = self.scene._storage(tex) if tex is not None else None
             self._paint = self._ws.paint_flags(self._materials)
         self._dirty = True
+
+    def _upload_shading(self) -> None:
+        """The material and environment rows; on a restart only when they changed (the
+        emitters follow the objects' bounds and hidden flags)."""
+        mat, e = self.scene._shade_inputs(self._materials, self._lights, self._env)
+        rows = np.concatenate([mat, e])
+        if self._mat is not None and np.array_equal(rows, self._rows):
+            return
+        self._rows, self._mat_rows = rows, len(mat)
+        self._mat = self.scene._storage(rows)
+        if self._cam is not None:
+            self._cfg_base[27] = self._mat_rows
 
     def set_editor(self, editor) -> None:
         """New editor state (``wgsl_scene.Editor`` or None) for the scene. A
@@ -834,6 +874,7 @@ class PathSession:
         if step.clear:
             self._clear()
             self._tiles_ok = False
+            self._upload_shading()
         if step.samples == 0:
             return False
         # timing waits for the GPU (a stall the CPU would otherwise overlap with the next frame's

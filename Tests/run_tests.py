@@ -171,6 +171,13 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "emissive_nee",
+        "file":    "test_emissive_nee.py",
+        "desc":    "Emissive objects as lights in the path tracer: the emitter rows (opaque, emissive, drawn, bounded; boxes and pick probabilities); the closed-form irradiance under a sphere lamp; unbiased against BSDF rays alone; under half their noise at 16 samples; the session follows set_tree and set_hidden (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_march",
         "file":    "test_wgsl_march.py",
         "desc":    "WGSL sphere tracer on a roughened sphere and a close-up Box-Gyroid against a brute-force march: no ray steps through the surface, hits lie on it, no radial falloff (needs wgpu)",

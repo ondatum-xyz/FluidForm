@@ -66,6 +66,7 @@ These take no arguments.
 | `example_lens_refraction.py` | Three glass lenses in front of a test chart; one lens moves, driven from the script's own render loop. |
 | `example_lenses.py` | Eight lens shapes made by CSG. |
 | `example_glass_media.py` | Tinted glass, absorbing resin, opal and smoky quartz (`set_medium`). `--render PATH [--quick]` path-traces it to an image. |
+| `example_lamps.py` | A gyroid block and a glazed ball lit only by a lamp and a strip light (emissive objects). `--render PATH [--quick]` path-traces it to an image. |
 | `example_pointcloud.py` | A spiral galaxy drawn with `PointCloud`. |
 | `example_voxelizer.py` | A scene turned into a voxel grid, with statistics and a CSV file. |
 | `example_polyhex_meshing.py` | An SDF turned into a hex and polyhedral volume mesh. |

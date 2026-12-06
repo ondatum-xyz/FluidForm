@@ -132,7 +132,7 @@ Other light sources:
 | `scene.set_skylight(color=None, intensity=None, enabled=None)` | Ambient light from all directions. On by default; the theme sets its colour and strength. Arguments left as `None` are not changed. |
 | `scene.set_sun_lighting(direction=(-0.5, 0.8, 0.5), color=(1.0, 0.92, 0.85), intensity=4.5)` | Outdoor preset. Light 0 becomes a directional sun, light 1 a sky fill and light 2 a ground bounce. |
 | `scene.set_light_env(scale)` | How much the backdrop colour lights the scene. `0` gives none. The theme sets the default. |
-| A material with `emissivity` above 0 | The object glows and lights its neighbours. See [Materials](Materials.md). |
+| A material with `emissivity` above 0 | The object glows and lights its neighbours. In `"full"` mode it is sampled directly, so even a small lamp lights the scene cleanly. See [Lamps](Materials.md#lamps). |
 
 ```python
 from fluidform import Scene, Sphere

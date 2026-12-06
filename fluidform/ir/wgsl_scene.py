@@ -2156,6 +2156,70 @@ fn medium_direct(obj: u32, p: vec3<f32>, d: vec3<f32>, g: f32, sig_t: vec3<f32>,
     return sum;
 }}
 
+// Emissive objects as lights (``WgslScene._emitter_rows``): env(4).z emitters from
+// env row env(4).w, each (box lo, object), (box hi, probability). A diffuse hit aims
+// one ray at a point picked uniformly in a picked emitter's bounding box; it and
+// the BSDF's own ray are weighted by the power heuristic, so the emitter's light
+// is counted once. The density of a direction is the box's volume along it:
+// the integral of t^2 / V over the chord [t0, t1], (t1^3 - t0^3) / (3 V).
+
+// The solid-angle density of direction d from p toward emitter rows r, r + 1, the
+// pick included (0 if d misses the box).
+fn emitter_pdf(r: u32, p: vec3<f32>, d: vec3<f32>) -> f32 {{
+    let lo = env(r).xyz;
+    let hi = env(r + 1u).xyz;
+    var s = d;
+    if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
+    if (abs(s.y) < 1e-20) {{ s.y = 1e-20; }}
+    if (abs(s.z) < 1e-20) {{ s.z = 1e-20; }}
+    let ta = (lo - p) / s;
+    let tb = (hi - p) / s;
+    let tn = min(ta, tb);
+    let tf = max(ta, tb);
+    let t0 = max(max(tn.x, max(tn.y, tn.z)), 0.0);
+    let t1 = min(tf.x, min(tf.y, tf.z));
+    if (t1 <= t0) {{ return 0.0; }}
+    let e = hi - lo;
+    let vol = max(e.x * e.y * e.z, 1e-30);
+    return env(r + 1u).w * (t1 - t0) * (t1 * t1 + t1 * t0 + t0 * t0) / (3.0 * vol);
+}}
+
+// The power heuristic's weight of a strategy of density a against one of density b.
+fn power_mis(a: f32, b: f32) -> f32 {{ return a * a / max(a * a + b * b, 1e-30); }}
+
+// The light emitters send a diffuse surface at p (normal n, albedo) along one
+// sampled direction, MIS-weighted against the cosine-weighted BSDF ray, which
+// leaves with probability keep (the rest goes to the coat's own ray).
+fn emitter_direct(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, keep: f32) -> vec3<f32> {{
+    let count = u32(env(4u).z);
+    let first = u32(env(4u).w);
+    let u = rand();
+    var r = first + 2u * (count - 1u);
+    var acc = 0.0;
+    for (var k = 0u; k < count; k = k + 1u) {{
+        acc = acc + env(first + 2u * k + 1u).w;
+        if (u < acc) {{ r = first + 2u * k; break; }}
+    }}
+    let lo = env(r).xyz;
+    let hi = env(r + 1u).xyz;
+    let aim = lo + (hi - lo) * vec3<f32>(rand(), rand(), rand());
+    let to_t = aim - p;
+    if (dot(to_t, to_t) < 1e-12) {{ return vec3<f32>(0.0); }}
+    let dir = normalize(to_t);
+    let cos_n = dot(n, dir);
+    if (cos_n <= 0.0) {{ return vec3<f32>(0.0); }}
+    let o0 = p + n * {bias};
+    let hit = march(o0, dir, -1);
+    if (hit.y < 0.0) {{ return vec3<f32>(0.0); }}
+    let q = o0 + dir * hit.x;
+    let o = hit_owner(u32(hit.y), q);
+    if (o != u32(env(r).w)) {{ return vec3<f32>(0.0); }}
+    let pl = emitter_pdf(r, p, dir);
+    if (pl <= 0.0) {{ return vec3<f32>(0.0); }}
+    let pb = keep * cos_n / 3.14159265359;
+    return material(o, q).b.xyz * albedo * (keep / 3.14159265359) * cos_n / pl * power_mis(pl, pb);
+}}
+
 @compute @workgroup_size({wg})
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let idx = gid.x;
@@ -2197,6 +2261,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var med_ior = 1.5;
     var terminated = false;
     var see_bg = true;    // still the camera's ray or only refracted: it sees the backdrop, not the lighting
+    // the last bounce, if it was a diffuse one: where it left and the density of its direction,
+    // to weigh an emitter it hits against the light sample taken there (0: no weight)
+    var prev_p = vec3<f32>(0.0);
+    var prev_pdf = 0.0;
+    let n_emit = u32(env(4u).z);
     for (var bounce = 0u; bounce < max_b; bounce = bounce + 1u) {{
         // the camera ray reads its pixel's tile list (see the tile kernel); later rays walk the BVH
         var tile_base = -1;
@@ -2215,6 +2284,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
                 color = color + thr * medium_direct(med_obj, ro, rd, med_g, med_a + vec3<f32>(med_s), med_ior);
                 rd = sample_hg(rd, med_g);
                 see_bg = false;
+                prev_pdf = 0.0;
                 if (bounce >= 1u) {{
                     let rr_m = max(max(thr.x, max(thr.y, thr.z)), 0.05);
                     if (rand() > rr_m) {{ terminated = true; break; }}
@@ -2244,12 +2314,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             medium = vec3<f32>(1.0);
             med_a = vec3<f32>(0.0);
             med_s = 0.0;
-            color = color + thr * shade_surface(obj, p, rd, n);
+            var shade = shade_surface(obj, p, rd, n);
+            // an emitter reached by a diffuse bounce keeps the share the light sample didn't take
+            let em_row = MAT[5u * obj + 4u].w;
+            if (prev_pdf > 0.0 && em_row > 0.5) {{
+                let pl = emitter_pdf(u32(env(4u).w) + 2u * (u32(em_row) - 1u), prev_p, rd);
+                shade = shade - m1.xyz * power_mis(pl, prev_pdf);
+            }}
+            color = color + thr * shade;
             // the low-resolution look (C[158]): direct light and ambient only, no bounce
             if (C[158] > 0.5) {{ terminated = true; break; }}
         }} else {{
             color = color + thr * m1.xyz;
         }}
+        prev_pdf = 0.0;
         var rr_scale = 1.0;
         if (bounce >= 1u) {{
             let rr_p = max(max(thr.x, max(thr.y, thr.z)), 0.05);
@@ -2316,16 +2394,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             // coat * Fresnel (F0 0.04), so neither branch is reweighted; with no coat no
             // random number is drawn
             see_bg = false;
-            var coat_hit = false;
+            var coat_p = 0.0;
             if (m2.z > 0.0) {{
                 let cos_c = max(dot(n, -rd), 0.0);
-                coat_hit = rand() < m2.z * (0.04 + 0.96 * pow(max(1.0 - cos_c, 0.0), 5.0));
+                coat_p = m2.z * (0.04 + 0.96 * pow(max(1.0 - cos_c, 0.0), 5.0));
             }}
+            // the emitters' light on the diffuse lobe (the coat's glossy lobe is left to its own ray)
+            if (n_emit > 0u && m0.x + m0.y + m0.z > 0.0) {{
+                color = color + thr * rr_scale * emitter_direct(p, n, m0.xyz, 1.0 - coat_p);
+            }}
+            var coat_hit = false;
+            if (m2.z > 0.0) {{ coat_hit = rand() < coat_p; }}
             if (coat_hit) {{
                 rd = normalize((1.0 - m2.w) * (rd - 2.0 * dot(n, rd) * n) + m2.w * cosine_hemisphere(n));
             }} else {{
                 rd = cosine_hemisphere(n);
                 thr = thr * m0.xyz;
+                prev_p = p;
+                prev_pdf = (1.0 - coat_p) * max(dot(n, rd), 0.0) / 3.14159265359;
             }}
             ro = p + n * {bias};
         }}

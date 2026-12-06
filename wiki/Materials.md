@@ -121,6 +121,34 @@ scene = Scene(name="Material recipes", camera=Camera(pos=(0, 8, 22), target=(0, 
 scene.start()
 ```
 
+## Lamps
+
+An object with `emissivity` above 0 glows. In the path tracer (`render_mode = "full"`) it also lights the scene: every diffuse surface aims one ray at a lamp each sample, besides its random bounce, and weighs the two so the light is counted once. A small lamp therefore lights a room cleanly in a few dozen samples, with no scene lights at all:
+
+```python
+from fluidform import Box, Scene, Sphere
+
+floor = Box(center=(0, -0.5, 0), bounds=(30, 0.5, 20), color=(0.75, 0.75, 0.78), roughness=0.8)
+lamp = Sphere(center=(1, 10, 4), radius=0.8, emissivity=6.0, radiance=(1.0, 0.8, 0.55))
+strip = Box(center=(-14, 7, -4), bounds=(0.3, 5, 0.3), emissivity=2.0, radiance=(0.6, 0.8, 1.0))
+
+scene = Scene(objects=[floor, lamp, strip], background_color=(0, 0, 0), use_gradient=False)
+scene.render_mode = "full"
+for light in scene.lights:
+    light.intensity = 0.0
+scene.set_skylight(enabled=False)
+scene.set_light_env(0.0)
+scene.start()
+```
+
+- A lamp is aimed at through its bounding box, so a lamp that fills its box (a sphere, a bar, a panel) works best. A thin ring or a lattice still lights the scene correctly, but takes more samples.
+- Lamps are picked in proportion to their brightness times the area of their box.
+- Glass that glows (`alpha` below 0.99) and objects with no finite bounds still glow and light the scene, but only through random bounces, so they are noisier.
+- Metals and the coat of a coated surface pick up a lamp's light through their own reflections, as before.
+- `render_mode = "low"` shows lamps glowing, but they don't light their neighbours there.
+
+`Examples/Features/example_lamps.py` lights a gyroid block and a glazed ball with a lamp and a strip light alone.
+
 ## Coloured and cloudy glass
 
 A glass object's `color` is applied once by default, as light leaves it, so a thin part and a thick one look the same. `set_medium` fills the object with a medium instead, and returns the object:

@@ -6,6 +6,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Emissive objects light the scene directly in the path tracer.** An opaque object with `emissivity` above 0 is now
+  a light the path tracer samples: at each diffuse hit one ray is aimed at a uniform point in a picked emitter's
+  bounding box (picked by brightness times box area), and that light sample and the surface's own cosine-weighted
+  bounce are combined by the power heuristic (next-event estimation with multiple importance sampling), so a
+  small lamp lights a scene in a few dozen samples instead of a speckle of fireflies. A coated surface samples
+  its diffuse lobe; metals, glass and the coat keep their own rays. The emitters ride in the environment rows
+  (`WgslScene._emitter_rows`, two per emitter) and follow `set_tree` and `set_hidden` at the next restart; scenes
+  without emitters draw no extra random numbers and render as before. New example
+  `Examples/Features/example_lamps.py` (render `Renders/lamps.jpg`) and suite `emissive_nee`: the closed-form
+  irradiance under a sphere lamp, the same converged image as BSDF rays alone, and about 5x less noise at 16
+  samples.
+
 - **Coloured and cloudy glass: volumetric media in the path tracer.** `GeometryObject.set_medium(attenuation_distance,
   scatter, anisotropy, color)` fills a glass object with a medium, stored on `Material` as three new fields (saved in
   scene files; older files load with none). `attenuation_distance` absorbs along the path (Beer-Lambert: `color` is

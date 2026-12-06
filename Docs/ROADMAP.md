@@ -953,9 +953,8 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 - **[x] Tests** (S)
   `Tests/test_nee_mis.py` Section M (M1–M7). Registered as `nee_mis` suite.
 
-- **[ ] Area light NEE sampling** (L) — deferred to Phase 17
-  Sample random points on emissive scene objects; apply balance-heuristic
-  weight against BSDF PDF to prevent double-counting with the scatter path.
+- **[x] Area light NEE sampling** (L) — emissive objects in the WGSL path tracer: a uniform point in a
+  picked emitter's bounding box, power-heuristic MIS against the diffuse bounce (`emissive_nee` suite).
 
 ### Phase 17 — Baseline profiling (prerequisite for everything below) (S)
 

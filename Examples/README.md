@@ -408,6 +408,12 @@ so refraction is visible. Startup: about 4 s.
 thicker), an opal sphere that scatters light, and smoky quartz that scatters
 mostly onward. `--render PATH [--quick]` path-traces it. Startup: about 4 s.
 
+### `Features/example_lamps.py`
+**Lamps** — a gyroid lattice block, a glazed ball and a floor in a dark room, lit
+only by two emissive objects: a small warm lamp and a cool strip light. The path
+tracer aims a ray at a lamp from every diffuse surface, so it settles in a few
+dozen samples. `--render PATH [--quick]` path-traces it. Startup: about 4 s.
+
 ### `Features/example_pointcloud.py`
 **Point Cloud Galaxy** — a procedural spiral galaxy generated in NumPy and
 rendered with the `PointCloud` system. Startup: about 3 s.
