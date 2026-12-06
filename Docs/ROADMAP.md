@@ -1307,9 +1307,14 @@ here so they aren't silently forgotten, not because they're queued work.
 - **[ ] RT mode: volumetric scattering** (L)
   Fog / participating media for glass objects.
 
-- **[ ] Displacement map support** (L)
-  Sample a texture/field to perturb surface normals or SDF.
-  Texture infrastructure now present via Phase 14 HDRI field — feasible.
+- **[x] Displacement map support** (L)
+  `GeometryObject.displace(pattern, depth, size, mapping)` moves the surface
+  along its normal by a height map (`fluidform.textures`: knurl, ribs,
+  hexagons, dimples, Voronoi, text, pictures), mapped planar, triplanar or
+  cylindrical. It is geometry (the `Displace` IR node, on NumPy and WGSL), so
+  it exports; near the surface the field is divided by a bound on the
+  texture's slope, so it stays a 1-Lipschitz lower bound on the distance.
+  Saved in scene files. Suite `displacement_maps`; manual page Surface Textures.
 
 ---
 

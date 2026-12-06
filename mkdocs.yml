@@ -71,6 +71,7 @@ nav:
   - Geometry:
       - Primitives.md
       - Boolean-CSG-and-Transforms.md
+      - Surface-Textures.md
       - Infills-and-Lattices.md
       - Pipes-and-Sweeps.md
       - Custom-SDFs.md

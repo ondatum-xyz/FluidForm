@@ -657,6 +657,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "displacement_maps",
+        "file":    "test_displacement_maps.py",
+        "desc":    "Height-map displacement (GeometryObject.displace, fluidform.textures): patterns in [0, 1] and seamless, text and pictures placed once; a flat map moves the facing face by exactly depth; planar, triplanar and cylindrical mappings; a 1-Lipschitz lower bound on the true distance on four shapes (brute force); continuous across the cylindrical seam; bounds, scene-file round trip, STL reaches radius + depth; WGSL matches NumPy and a render shows the texture",
+        "timeout": 600,
+    },
+    {
         "name":    "issue114_s1_materials_loads",
         "file":    "test_issue114_s1_materials_loads.py",
         "desc":    "Issue #114 S1: mechanical material library and constants; supports, forces, pressure and gravity rasterised onto voxel-grid nodes (face support, force sums, pressure = p*pi*r^2, rho*V*g); Scene -> SceneVoxelizer -> per-object densities -> solver_arrays()",

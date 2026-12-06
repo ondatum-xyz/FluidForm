@@ -56,6 +56,34 @@ fn ir_volume(base: u32, n: vec3<i32>, lo: vec3<f32>, hi: vec3<f32>, p: vec3<f32>
     return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
 }
 
+// A height map (Displace): (nu, nv) texels at the centres of one tile, bilinear,
+// wrapped when rep, else zero outside.
+fn ir_height_at(base: u32, nu: i32, nv: i32, rep: bool, i: i32, j: i32) -> f32 {
+    var ii = i;
+    var jj = j;
+    if (rep) {
+        ii = ((i % nu) + nu) % nu;
+        jj = ((j % nv) + nv) % nv;
+    } else if (i < 0 || j < 0 || i >= nu || j >= nv) {
+        return 0.0;
+    }
+    return P[base + u32(ii) * u32(nv) + u32(jj)];
+}
+
+fn ir_height(base: u32, nu: i32, nv: i32, rep: bool, u: f32, v: f32) -> f32 {
+    let x = u * f32(nu) - 0.5;
+    let y = v * f32(nv) - 0.5;
+    let fx0 = floor(x);
+    let fy0 = floor(y);
+    let i = i32(fx0);
+    let j = i32(fy0);
+    let fx = x - fx0;
+    let fy = y - fy0;
+    let a = mix(ir_height_at(base, nu, nv, rep, i, j), ir_height_at(base, nu, nv, rep, i + 1, j), fx);
+    let c = mix(ir_height_at(base, nu, nv, rep, i, j + 1), ir_height_at(base, nu, nv, rep, i + 1, j + 1), fx);
+    return mix(a, c, fy);
+}
+
 fn ir_map_cyl(p: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(length(p.xz), atan2(p.z, p.x), p.y);
 }
@@ -526,6 +554,8 @@ def pack_grids(trees, base: int, volumes=()):
                 at += nd.spec.table.size
             if isinstance(nd, (n.FieldThickness, n.FieldBlend)):
                 volume(nd.field)
+            if isinstance(nd, n.Displace):
+                volume(nd.height)
             if isinstance(nd, n.GridSDF) and nd.grid not in offsets:
                 g = nd.grid
                 arr = np.ascontiguousarray(g.array(), dtype=np.float32).ravel()
@@ -959,6 +989,8 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"    return d + val * {_p(o + 1)};\n"
                    f"}}\n")
         return name, end
+    if t is n.Displace:
+        return _emit_displace(node, o, counter, out, prefix, name, sig)
     if t is n.Tile:
         child, end = _emit(node.child, o + 6, counter, out, prefix)
         body = ["    var q = p;"]
@@ -1038,3 +1070,65 @@ _PRIMITIVE = {
 }
 
 _BLEND = {n.Union: "ir_union", n.Subtract: "ir_subtract", n.Intersect: "ir_intersect"}
+
+
+def _emit_displace(node, o, counter, out, prefix, name, sig):
+    """Displace (see nodes.Displace and fluidform.ir.displace, its NumPy twin):
+    params center 0-2, rot 3-11, size 12-13, depth 14, sharp 15, radius 16,
+    tap 17, band 18, lip 19."""
+    from . import displace as dsp
+    child, end = _emit(node.child, o + 20, counter, out, prefix)
+    if node.height not in _grid_offsets:
+        raise ValueError("a Displace node needs its height map packed (wgsl_emit.pack_grids)")
+    base = _grid_offsets[node.height][0]
+    nu, nv, _ = node.height.shape
+    rep = "true" if node.repeat else "false"
+
+    def h(u, v):
+        return f"ir_height({base}u, {nu}, {nv}, {rep}, {u}, {v})"
+
+    taps = " + ".join(f"vec3<f32>({k[0]:.1f}, {k[1]:.1f}, {k[2]:.1f}) * {child}(p + e * vec3<f32>({k[0]:.1f}, {k[1]:.1f}, {k[2]:.1f}), b)"
+                      for k in dsp.TETRA)
+    body = [
+        f"    let d = {child}(p, b);",
+        f"    let depth = {_p(o + 14)};",
+        f"    if (abs(d) >= {_p(o + 18)}) {{ return select(d + max(-depth, 0.0), d - max(depth, 0.0), d > 0.0); }}",
+        f"    let e = {_p(o + 17)};",
+        f"    let g = ({taps}) / (4.0 * e);",
+        f"    let nrm = g / max(length(g), {dsp.G_FLOOR!r});",
+        f"    let r0 = vec3<f32>({_p(o + 3)}, {_p(o + 4)}, {_p(o + 5)});",
+        f"    let r1 = vec3<f32>({_p(o + 6)}, {_p(o + 7)}, {_p(o + 8)});",
+        f"    let r2 = vec3<f32>({_p(o + 9)}, {_p(o + 10)}, {_p(o + 11)});",
+        f"    let dp = p - {_vec3(o)};",
+        "    let ql = vec3<f32>(dot(r0, dp), dot(r1, dp), dot(r2, dp));",
+        "    let nl = vec3<f32>(dot(r0, nrm), dot(r1, nrm), dot(r2, nrm));",
+        f"    let su = {_p(o + 12)};",
+        f"    let sv = {_p(o + 13)};",
+    ]
+    if node.mapping == "planar":
+        body.append(f"    let hh = clamp(nl.z, 0.0, 1.0) * {h('ql.x / su + 0.5', 'ql.y / sv + 0.5')};")
+    elif node.mapping == "triplanar":
+        body += [
+            f"    let k = {_p(o + 15)};",
+            "    let a = pow(max(abs(nl), vec3<f32>(1e-6)), vec3<f32>(k));",
+            "    var w = a / max(a.x + a.y + a.z, pow(3.0, 1.0 - 0.5 * k));",
+            "    w = w + (1.0 - (w.x + w.y + w.z)) / 3.0;",
+            f"    let hh = w.x * {h('ql.y / su + 0.5', 'ql.z / sv + 0.5')}"
+            f" + w.y * {h('ql.z / su + 0.5', 'ql.x / sv + 0.5')}"
+            f" + w.z * {h('ql.x / su + 0.5', 'ql.y / sv + 0.5')};",
+        ]
+    else:
+        body += [
+            f"    let rr = {_p(o + 16)};",
+            "    let r = length(ql.xy);",
+            "    let count = max(round(2.0 * IR_PI * rr / su), 1.0);",
+            "    let u = atan2(ql.y, ql.x) / (2.0 * IR_PI) * count + 0.5;",
+            "    let facing = clamp((nl.x * ql.x + nl.y * ql.y) / max(r, 1e-9), 0.0, 1.0);",
+            f"    let fade = clamp((r - {dsp.FADE_LO!r} * rr) / ({dsp.FADE_HI - dsp.FADE_LO!r} * rr), 0.0, 1.0);",
+            f"    let hh = facing * fade * {h('u', 'ql.z / sv + 0.5')};",
+        ]
+    body += [f"    let gi = (d - depth * hh) / {_p(o + 19)};",
+             "    if (gi >= 0.0) { return max(gi, d - max(depth, 0.0)); }",
+             "    return min(gi, d + max(-depth, 0.0));"]
+    out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
+    return name, end

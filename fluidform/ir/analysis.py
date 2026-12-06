@@ -244,6 +244,12 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         c = np.asarray(node.pivot)
         world = (_corners(*b) - c) @ np.linalg.inv(S).T + c
         return world.min(axis=0), world.max(axis=0)
+    if t is n.Displace:
+        # Out of the band the value is d - max(depth, 0) (or more); in it,
+        # (d - depth H) / lip <= level gives d <= lip level + max(depth, 0)
+        # (H in [0, 1]), and lip level <= level when level < 0.
+        lv = node.lip * level if level > 0.0 else level
+        return bounds(node.child, lv + max(node.depth, 0.0))
     if t is n.Roughen:
         # The noise sum is in [0, A) with A = 2 - 2^(1 - octaves): a positive
         # magnitude only raises the field (the set shrinks), a negative one
@@ -439,6 +445,10 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         return native
     if t is n.Roughen:
         return lipschitz(node.child, region, native) + _noise_slope(node)
+    if t is n.Displace:
+        # Near the surface the value is divided by a bound on its own gradient
+        # (for a 1-Lipschitz child); farther out it is the child's, shifted.
+        return lipschitz(node.child, region, native)
     if t is n.Bend:
         # The library rescales the child's distance by clamp(r k, 0.25, 1),
         # whose slope times |d| grows with the distance: nothing is proven.

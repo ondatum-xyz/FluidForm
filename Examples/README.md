@@ -37,7 +37,7 @@ python Tests/run_examples_headless.py
 3. `Basic/example_transforms.py` — placing, rotating, warping and repeating
 4. `Basic/example_materials.py` — how objects look
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
-6. `Basic/example_noise.py` — surface noise
+6. `Basic/example_noise.py` — surface noise (and `Features/example_surface_textures.py` for designed textures)
 7. `Basic/example_pipes.py`, `Basic/example_evolving_section.py`, `Basic/example_fractal_manifold.py`, `Basic/example_pipe_fittings.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
 8. `Basic/example_grid_edits.py`, `Basic/example_slicing.py`, `Basic/example_printability.py`, `Basic/example_min_feature.py`, `Basic/example_export.py` — editing, inspecting, checking and exporting a part
 9. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
@@ -420,6 +420,13 @@ Startup: about 5 s (the wireframe grid bakes on the GPU, about 75 s in NumPy wit
 **Procedural Fractal Tree** — a 10-level recursive tree from tapered
 `LineSegments`, with emissive glass leaves; BVH acceleration keeps hundreds
 of primitives interactive. Startup: about 4 s (the branch grids bake on the GPU; about 25 s in NumPy without one).
+
+### `Features/example_surface_textures.py`
+**Surface Textures** — height maps displaced into the shape with
+`displace()`: a knob with a diamond knurl wrapped round it, a block tiled
+with hexagons on every face, raised lettering on a plate and a ball with
+engraved cells. `--render PATH [--quick]` saves a picture; `--stl PATH`
+exports the knob. See the manual's Surface Textures page.
 
 ---
 
