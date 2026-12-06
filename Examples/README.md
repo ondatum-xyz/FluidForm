@@ -421,6 +421,14 @@ Startup: about 5 s (the wireframe grid bakes on the GPU, about 75 s in NumPy wit
 `LineSegments`, with emissive glass leaves; BVH acceleration keeps hundreds
 of primitives interactive. Startup: about 4 s (the branch grids bake on the GPU; about 25 s in NumPy without one).
 
+### `Features/example_structural_optimisation.py`
+**Structural Optimisation** — a 120 mm bridge block topology-optimised to 30% of
+its material (`optimise_topology`) beside a cantilever beam filled with a gyroid
+graded to a safety factor of 2 (`grade_lattice`). `--report` prints the numbers,
+`--render PATH [--quick]` saves a picture, `--printable` keeps the bridge
+self-supporting for printing upright. Startup: about two minutes (the
+optimisation runs on the CPU first; `--quick` runs coarser, in about 40 s).
+
 ---
 
 ## Benchmarks

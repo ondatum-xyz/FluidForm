@@ -154,7 +154,7 @@ def test_solver():
     print("\n6  the solver")
     L = 80.0
     its = []
-    for n in (8, 16):
+    for n in (16, 24):   # both above the direct-solve size, so both run V-cycles
         h = 40.0 / n
         grid = VoxelGrid(np.ones((2 * n, n, n), bool), (0, 0, 0), h)
         loads = LoadCase().add(FixedSupport(lambda p: p[:, 0]), Force(lambda p: L - p[:, 0], (0, -100, 0))).rasterise(grid)

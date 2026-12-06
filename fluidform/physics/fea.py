@@ -176,7 +176,8 @@ class _System:
     """The element connectivity of a grid's active voxels and the matrix-free
     operator over the free degrees of freedom."""
 
-    def __init__(self, grid: VoxelGrid, loads: RasterisedLoads, nu: float, stiffness: np.ndarray):
+    def __init__(self, grid: VoxelGrid, loads: RasterisedLoads, nu: float, stiffness: np.ndarray,
+                 Kel: Optional[np.ndarray] = None):
         self.grid = grid
         nx, ny, nz = grid.shape
         NY, NZ = ny + 1, nz + 1
@@ -191,19 +192,26 @@ class _System:
         self.ndof = 3 * int(np.prod(grid.node_shape))
         self.scale = stiffness[active].astype(np.float64)
         self.Ke = hex_stiffness(grid.cell, nu)
+        # per-element matrices (Ne, 24, 24), for a multigrid coarse level; else the
+        # one shared matrix times each element's stiffness
+        self.Kel = Kel
         used = np.zeros(self.ndof, bool)
         used[self.dofs.ravel()] = True
         fixed = loads.fixed.reshape(-1).astype(bool)
         self.free = used & ~fixed
         self.f = np.where(self.free, loads.force.reshape(-1), 0.0)
-        diag = np.bincount(self.dofs.ravel(), (self.scale[:, None] * np.diag(self.Ke)[None]).ravel(),
-                           minlength=self.ndof)
+        el_diag = (self.scale[:, None] * np.diag(self.Ke)[None]) if Kel is None else \
+            np.diagonal(Kel, axis1=1, axis2=2)
+        diag = np.bincount(self.dofs.ravel(), el_diag.ravel(), minlength=self.ndof)
         self.inv_diag = np.where(self.free & (diag > 0), 1.0 / np.where(diag > 0, diag, 1.0), 0.0)
 
     def apply(self, u: np.ndarray) -> np.ndarray:
         """K u over the free dofs (u is zero on the fixed ones)."""
         ue = u[self.dofs]                                             # (Ne, 24)
-        fe = (ue @ self.Ke) * self.scale[:, None]
+        if self.Kel is None:
+            fe = (ue @ self.Ke) * self.scale[:, None]
+        else:
+            fe = np.einsum("ei,eij->ej", ue, self.Kel, optimize=True)
         out = np.bincount(self.dofs.ravel(), fe.ravel(), minlength=self.ndof)
         out[~self.free] = 0.0
         return out
@@ -254,38 +262,74 @@ def _restrict(f: np.ndarray, coarse_nodes, axes=(0, 1, 2)) -> np.ndarray:
     return out
 
 
+def _child_prolongation(pos, fac) -> np.ndarray:
+    """(24, 24): the corner displacements of the fine element at offset ``pos``
+    inside a coarse cell (``fac`` fine voxels per axis), trilinear in the coarse
+    cell's corner displacements."""
+    P = np.zeros((8, 8))
+    for a, fc in enumerate(_CORNERS):
+        xi = [(pos[d] + fc[d]) / fac[d] for d in range(3)]
+        for b, cc in enumerate(_CORNERS):
+            P[a, b] = np.prod([xi[d] if cc[d] else 1.0 - xi[d] for d in range(3)])
+    return np.kron(P, np.eye(3))
+
+
 class _Level:
     """One grid of the hierarchy: its operator, its free dofs and their Jacobi diagonal."""
 
-    def __init__(self, solid, stiffness, cell, fixed_nodes, nu):
+    def __init__(self, solid, Kel, cell, fixed_nodes, nu):
         self.shape = solid.shape
         self.node_shape = tuple(n + 1 for n in solid.shape)
         grid = VoxelGrid(solid, (0.0, 0.0, 0.0), cell)
         loads = RasterisedLoads(np.zeros(self.node_shape + (3,)), fixed_nodes, [])
-        self.sys = _System(grid, loads, nu, np.where(solid, stiffness, 0.0))
-        self.solid, self.stiffness, self.cell = solid, stiffness, np.asarray(cell, float)
+        self.sys = _System(grid, loads, nu, solid.astype(np.float64), Kel=Kel)
+        self.cell = np.asarray(cell, float)
 
     def coarsen(self, nu):
         """The next level: 2x2x2 voxels merged (an axis two voxels or fewer
-        thick is left as it is), stiffness averaged."""
+        thick is left as it is). Each coarse element's matrix is the Galerkin
+        product P^T K P summed over its children: every fine element lies in one
+        coarse cell, so the trilinear prolongation acts element by element and the
+        coarse operator stays matrix-free. Unlike averaging the stiffness, this
+        keeps a thin solid member next to void as stiff on the coarse grid as it
+        is on the fine one, so the V-cycle still works on topology-optimisation
+        and graded-lattice designs."""
         axes = tuple(ax for ax in range(3) if self.shape[ax] > 2)
         fac = [2 if ax in axes else 1 for ax in range(3)]
         cs = tuple((n + f - 1) // f for n, f in zip(self.shape, fac))
-        pad = [(0, f * c - n) for c, n, f in zip(cs, self.shape, fac)]
-        k = np.pad(np.where(self.solid, self.stiffness, 0.0), pad)
-        k = k.reshape(cs[0], fac[0], cs[1], fac[1], cs[2], fac[2]).mean(axis=(1, 3, 5))
+        s = self.sys
+        e = np.argwhere(s.active)                                     # fine elements, in the system's order
+        ce, pos = e // fac, e % fac
+        cid = np.ravel_multi_index(ce.T, cs)
+        active_c = np.zeros(int(np.prod(cs)), bool)
+        active_c[cid] = True
+        slot = np.cumsum(active_c) - 1                                 # coarse element index of each cell
+        Kc = np.zeros((int(active_c.sum()), 24, 24))
+        for p in np.ndindex(*fac):
+            sel = np.all(pos == p, axis=1)
+            if not sel.any():
+                continue
+            P = _child_prolongation(p, fac)
+            if s.Kel is None:
+                contrib = s.scale[sel][:, None, None] * (P.T @ s.Ke @ P)[None]
+            else:
+                contrib = np.einsum("ia,eij,jb->eab", P, s.Kel[sel], P, optimize=True)
+            Kc[slot[cid[sel]]] += contrib       # one child per position: the indices are unique
         # a coarse node is held if any fine node it interpolates to is held
-        fx = self.sys.free.reshape(self.node_shape + (3,))
+        fx = s.free.reshape(self.node_shape + (3,))
         used = np.zeros(fx.size, bool)
-        used[self.sys.dofs.ravel()] = True
+        used[s.dofs.ravel()] = True
         held = ((~fx) & used.reshape(fx.shape)).astype(float)
         cn = tuple(c + 1 for c in cs)
         hc = _restrict(held, cn, axes) > 0
-        lvl = _Level(k > 0, k, self.cell * np.array(fac, float), hc, nu)
+        lvl = _Level(active_c.reshape(cs), Kc, self.cell * np.array(fac, float), hc, nu)
         lvl.axes = axes      # the axes coarsened from the level above
         return lvl
 
-    def smooth(self, u, b, steps, omega=0.6):
+    def smooth(self, u, b, steps, omega=0.5):
+        # damped Jacobi: omega above about 0.5 lets the V-cycle amplify some
+        # modes of high-contrast designs (solid next to near-void), and CG then
+        # needs ten times the iterations
         for _ in range(steps):
             u = u + omega * self.sys.inv_diag * (b - self.sys.apply(u))
         return u
@@ -299,8 +343,7 @@ class _Multigrid:
     def __init__(self, sysm: _System, grid: VoxelGrid, stiffness, fixed_nodes, nu):
         self.levels = [_Level.__new__(_Level)]
         top = self.levels[0]
-        top.sys, top.shape, top.node_shape = sysm, grid.shape, grid.node_shape
-        top.solid, top.stiffness, top.cell = sysm.active, np.where(sysm.active, stiffness, 0.0), grid.cell
+        top.sys, top.shape, top.node_shape, top.cell = sysm, grid.shape, grid.node_shape, grid.cell
         while len(self.levels[-1].sys.scale) > self.COARSEST and max(self.levels[-1].shape) > 2:
             self.levels.append(self.levels[-1].coarsen(nu))
         self._factor()
@@ -311,7 +354,7 @@ class _Multigrid:
         s = self.levels[-1].sys
         rows = np.repeat(s.dofs, 24, axis=1).ravel()
         cols = np.tile(s.dofs, (1, 24)).ravel()
-        vals = (s.scale[:, None, None] * s.Ke[None]).ravel()
+        vals = (s.scale[:, None, None] * s.Ke[None]).ravel() if s.Kel is None else s.Kel.ravel()
         K = sp.coo_matrix((vals, (rows, cols)), shape=(s.ndof, s.ndof)).tocsc()
         self.cfree = np.nonzero(s.free)[0]
         Kf = K[self.cfree][:, self.cfree].tocsc()
@@ -389,8 +432,8 @@ def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition):
     it, res, converged = 0, 0.0, nf == 0.0
     if not converged:
         # conjugate gradients on the free dofs, preconditioned by a multigrid
-        # V-cycle (or the diagonal, on a grid too small to coarsen)
-        if precondition == "multigrid" and len(sysm.scale) > _Multigrid.COARSEST:
+        # V-cycle (a direct solve when the grid is too small to coarsen), or the diagonal
+        if precondition == "multigrid":   # on a grid too small to coarsen: one direct solve
             M = _Multigrid(sysm, grid, stiffness, loads.fixed, float(material.poisson_ratio))
         else:
             M = lambda v: sysm.inv_diag * v      # noqa: E731

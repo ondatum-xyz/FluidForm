@@ -50,7 +50,11 @@ def hidden(scene, fields=None):
 
 
 def _paint(obj):
-    """The paint for an object whose class colours its surface per point, else None."""
+    """The paint for an object whose class colours its surface per point, else None.
+    An overlay set on the object (``physics.show_stress``) wins."""
+    overlay = getattr(obj, "overlay_paint", None)
+    if overlay is not None:
+        return overlay
     from ..references import Gizmo, RefImage
     from .wgsl_scene import AxesPaint, ImagePaint
     if type(obj).get_material is Gizmo.get_material:

@@ -1,7 +1,9 @@
 """Build tab — preparing the part to print: overhangs, analysis, export.
 
 Printability shows the build-direction overhang overlay and its settings,
-and runs PrintabilityAnalyser on demand. Printed Objects sets which objects
+and runs PrintabilityAnalyser on demand. Structure analyses the parts that
+have a ``load_case`` (finite elements, ``fluidform.physics``) and shows
+their stress on the surface. Printed Objects sets which objects
 are the part (each object's ``printed`` flag, e.g. the heat exchanger's
 fluids aren't): the overlay, the analysis and the exports all use it.
 Export writes the printed part to files under ``exports/`` in the working
@@ -12,6 +14,8 @@ import math
 import os
 import re
 import traceback
+
+import numpy as np
 
 from ..vec import Vec
 from .widgets import colour_bar, cycle_button, f32_eq, hint, item_row, readout, section, slider
@@ -34,6 +38,7 @@ def draw(gui, renderer, state):
     r = renderer
     _printability(gui, r, state)
     _min_feature(gui, r, state)
+    _structure(gui, r, state)
     _printed_objects(gui, r, state)
     _export(gui, r, state)
 
@@ -184,6 +189,106 @@ def _check_features(r, size):
         traceback.print_exc()
         return f"Check failed: {type(exc).__name__}: {exc}"
     return None
+
+
+# --- Structure -----------------------------------------------------------
+
+# Voxels along a part's longest side for the Structure analysis.
+_FEA_RES = [32, 48, 64, 96]
+
+
+def _structure(gui, r, state):
+    """A stress analysis of the parts with a load case (``part.load_case``, set in
+    the script with ``part.mechanical``): Analyse runs it, the readouts give the
+    peak stress, safety factor and deflection, and Show Stress colours the parts
+    by von Mises stress, red at the yield stress."""
+    parts = [o for o in r.objects if getattr(o, "load_case", None) is not None]
+    results = getattr(r, "structure_results", None) or {}
+    done = [results[id(o)] for o in parts if id(o) in results]
+    if not parts:
+        summary = "No load case"
+    elif done:
+        summary = f"Safety {min(_safety(x) for x in done):.2g}"
+    else:
+        summary = "Not analysed"
+    if not section(gui, state, "structure", "Structure", default_open=bool(parts), summary=summary):
+        return
+    if not parts:
+        hint(gui, "To analyse a part here, give it a material and a load case in the script:",
+             "part.mechanical = PLA; part.load_case = LoadCase(...)")
+        return
+    k = int(state.get("structure_res", 1))
+    picked = cycle_button(gui, k, [str(n) for n in _FEA_RES], prefix="Resolution: ")
+    if picked != k:
+        state["structure_res"] = picked
+    hint(gui, "Voxels along each part's longest side: finer is slower and more accurate")
+    if gui.button("Analyse"):
+        state["structure_msg"] = _run_structure(r, parts, _FEA_RES[int(state.get("structure_res", 1))])
+        results = getattr(r, "structure_results", None) or {}
+        done = [results[id(o)] for o in parts if id(o) in results]
+        if state.get("structure_overlay"):
+            _overlay(r, parts, True)
+    for o in parts:
+        res = results.get(id(o))
+        if res is None:
+            continue
+        name = getattr(o, "display_name", None) or getattr(o, "name", None) or type(o).__name__
+        if len(parts) > 1:
+            readout(gui, f"{name}:")
+        readout(gui, f"Peak Stress: {res.percentile_von_mises(99):.3g} MPa (yield {res.material.yield_strength:g})")
+        readout(gui, f"Safety Factor: {_safety(res):.2g}")
+        readout(gui, f"Max Deflection: {res.max_displacement:.3g} mm")
+        if not res.converged:
+            hint(gui, "The solve didn't converge: do the supports hold the part?", caution=True)
+    if done:
+        on = bool(state.get("structure_overlay", False))
+        new_on = gui.checkbox("Show Stress", on)
+        if new_on != on:
+            state["structure_overlay"] = new_on
+            _overlay(r, parts, new_on)
+        if new_on:
+            from ..physics.view import stress_ramp
+            top = max(x.material.yield_strength for x in done)
+            colours = [tuple(float(c) for c in row) for row in stress_ramp(np.linspace(0.0, 1.0, 21))]
+            colour_bar(gui, colours, above=("Low stress", "Yield"), below=("0", f"{top:g} MPa"),
+                       fallback=[("Low stress", colours[0]), ("Half the yield stress", colours[10]),
+                                 ("At or past yield", colours[-1])])
+        hint(gui, "Peak stress is the 99th percentile: a voxel model's stress is singular at sharp steps"
+                  " and point loads")
+    msg = state.get("structure_msg")
+    if msg:
+        hint(gui, msg, caution=True)
+
+
+def _safety(res):
+    """Yield over the 99th-percentile von Mises stress (the readout's peak stress)."""
+    return res.material.yield_strength / max(res.percentile_von_mises(99), 1e-12)
+
+
+def _run_structure(r, parts, resolution):
+    """Analyse each part under its own load case; returns a message on failure, else None."""
+    from ..physics import analyse
+    results = dict(getattr(r, "structure_results", None) or {})
+    try:
+        for o in parts:
+            results[id(o)] = analyse(o, o.load_case, resolution=resolution)
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        return f"Analysis failed: {type(exc).__name__}: {exc}"
+    finally:
+        r.structure_results = results
+    return None
+
+
+def _overlay(r, parts, on):
+    from ..physics.view import clear_stress, show_stress
+    results = getattr(r, "structure_results", None) or {}
+    for o in parts:
+        if on and id(o) in results:
+            show_stress(o, results[id(o)], vmax="yield")
+        else:
+            clear_stress(o)
+    r.sync_materials()
 
 
 # --- Printed Objects ----------------------------------------------------

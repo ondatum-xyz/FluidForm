@@ -669,6 +669,24 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue114_s4_lattice",
+        "file":    "test_issue114_s4_lattice.py",
+        "desc":    "Stress-graded lattices (#114 S4): density curves, periodic unit-cell homogenisation (solid cell exact, converged, stiffer than a finite block, gyroid matches the stored Gibson-Ashby fit), fully stressed grading of a cantilever block to a target safety, infeasible overloads reported, solid skin, graded shape follows the density",
+        "timeout": 600,
+    },
+    {
+        "name":    "issue114_s5_topology",
+        "file":    "test_issue114_s5_topology.py",
+        "desc":    "SIMP topology optimisation (#114 S5): sensitivities vs finite differences through the filter, projection and overhang filter; the classic cantilever converges crisp, symmetric and on volume; keep/avoid regions; the overhang filter leaves no unsupported voxel; the result as a 1-Lipschitz distance-field shape with the design's stiffness",
+        "timeout": 900,
+    },
+    {
+        "name":    "issue114_s6_overlay",
+        "file":    "test_issue114_s6_overlay.py",
+        "desc":    "Stress overlay and Build tab Structure section (#114 S6): the colour ramp; field_at reads stress at world points, the solid voxel at the surface; show_stress paints the part red at the root fibres and blue at the tip and the scene's materials carry it; Analyse fills the readouts, Show Stress toggles the paint, failures show as text; a headless render shows the colours",
+        "timeout": 600,
+    },
+    {
         "name":    "example_basic_new",
         "file":    "test_example_basic_new.py",
         "desc":    "New Basic examples: grid edits (shelled base has top and bottom walls, holes open and walled, gusset survives the fillet), printability (overhangs found, a small fraction), export (watertight STL at the analytic volume, three exact STEP solids, JSON reloads)",

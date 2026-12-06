@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""
+test_issue114_s5_topology.py — Issue #114 S5: SIMP topology optimisation
+========================================================================
+``fluidform.physics.optimise_topology`` on cases whose answers are known.
+
+1  Sensitivities: the compliance and volume gradients through the density
+   filter, the Heaviside projection and the overhang filter match central
+   finite differences
+2  The classic cantilever (a 2:1 plate held on one side, loaded at the middle
+   of the other): converges to the target volume, solid and void with almost
+   no grey, symmetric about the load's line, and the binary design is far
+   stiffer than the same material spread evenly
+3  keep and avoid regions are respected; the loaded faces stay solid
+4  The overhang filter: with a build direction every solid voxel rests on one
+   below it within 45°, where the unconstrained design has overhangs
+5  The result as a shape: ``to_object`` is solid where the density is and empty
+   where it isn't, and analysing the shape gives the design's stiffness
+
+Run:
+    python Tests/run_tests.py issue114_s5_topology
+    python Tests/test_issue114_s5_topology.py
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import numpy as np
+
+from fluidform.physics import PLA, LoadCase, FixedSupport, Force, analyse, solve, voxelise
+from fluidform.physics.topology import TopologyProblem, optimise_topology
+from fluidform.primitives import Box, Sphere
+
+_results = []
+
+
+def check(name, ok, detail=""):
+    _results.append(bool(ok))
+    detail = str(detail)
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+
+
+def cantilever(half=(20.0, 10.0, 1.0)):
+    """A plate held on its x = -L face, loaded down at the middle of x = +L."""
+    L, H = half[0], half[1]
+    space = Box(center=(0, 0, 0), bounds=half)
+    case = LoadCase().add(
+        FixedSupport(lambda p: p[:, 0] + L - 0.1),
+        Force(lambda p: np.maximum(np.abs(p[:, 0] - L) - 0.1, np.abs(p[:, 1]) - max(0.11 * H, 0.6)), (0, -100, 0)))
+    return space, case
+
+
+def unsupported(solid, axis=1):
+    """Solid voxels above the first layer with no solid voxel among the five below."""
+    s = np.moveaxis(solid, axis, 0)
+    p = np.pad(s, ((0, 0), (1, 1), (1, 1)))
+    below = np.zeros_like(s)
+    for da, db in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+        below[1:] |= p[:-1, 1 + da:p.shape[1] - 1 + da, 1 + db:p.shape[2] - 1 + db]
+    bad = s & ~below
+    bad[0] = False
+    return int(bad.sum())
+
+
+def test_sensitivities():
+    print("\n1  sensitivities against finite differences")
+    space, case = cantilever((6.0, 2.0, 2.0))
+    grid, _, _ = voxelise(space, cell=1.0)
+    rng = np.random.default_rng(0)
+    for bd in (None, "+y"):
+        prob = TopologyProblem(grid, case, PLA, 0.4, 1.6, build_direction=bd, solve_tol=1e-12)
+        prob.projection.beta = 4.0
+        x = np.where(prob.free, rng.uniform(0.2, 0.9, grid.shape), 0.0)
+        c, dc, v, dv, *_ = prob.evaluate(x, warm=False)
+        worst_c = worst_v = 0.0
+        for i in map(tuple, np.argwhere(prob.free)[rng.choice(int(prob.free.sum()), 5, replace=False)]):
+            e = 1e-5
+            xp, xm = x.copy(), x.copy()
+            xp[i] += e
+            xm[i] -= e
+            cp = prob.evaluate(xp, warm=False)[0]
+            cm = prob.evaluate(xm, warm=False)[0]
+            vp, vm = prob.volume(prob.physical(xp)), prob.volume(prob.physical(xm))
+            worst_c = max(worst_c, abs(dc[i] - (cp - cm) / (2 * e)) / (abs(dc[i]) + 1e-12))
+            worst_v = max(worst_v, abs(dv[i] - (vp - vm) / (2 * e)) / (abs(dv[i]) + 1e-12))
+        tag = "with the overhang filter" if bd else "filter and projection"
+        check(f"compliance gradient, {tag}", worst_c < 1e-4, f"worst relative error {worst_c:.1e}")
+        check(f"volume gradient, {tag}", worst_v < 1e-6, f"worst relative error {worst_v:.1e}")
+
+
+_FREE = {}
+
+
+def test_cantilever():
+    print("\n2  the classic cantilever")
+    space, case = cantilever()
+    vf = 0.4
+    r = optimise_topology(space, case, PLA, volume_fraction=vf, cell=1.0, filter_radius=2.0, iterations=150)
+    _FREE["r"] = r
+    d, dom = r.density, r.grid.solid
+    print(f"     {r}")
+    check("converges", r.converged, f"{r.iterations} iterations")
+    check("meets the volume target", abs(r.history[-1]["volume"] - vf) < 0.005, f"{r.history[-1]['volume']:.4f}")
+    grey = float(((d > 0.1) & (d < 0.9))[dom].mean())
+    check("solid and void, almost no grey", grey < 0.03, f"{grey:.3f} grey")
+    s = r.solid()
+    mism = float((s != s[:, ::-1, :]).mean())
+    check("symmetric about the load's line", mism < 0.02, f"{mism:.3f} of voxels differ from the mirror")
+    first, last = r.history[0]["compliance"], r.history[-1]["compliance"]
+    check("compliance falls from the uniform start", last < 0.25 * first, f"{first:.4g} -> {last:.4g}")
+    # the binary design at full stiffness against the same material spread evenly
+    loads = case.rasterise(r.grid)
+    full = solve(r.grid, loads, PLA, tol=1e-8).compliance
+    binary = solve(r.grid, loads, PLA, stiffness=np.where(s, 1.0, 1e-6), tol=1e-8).compliance
+    even = full / vf
+    check("the design is far stiffer than material spread evenly", binary < 0.9 * even,
+          f"{binary:.4g} vs {even:.4g} N mm")
+
+
+def test_keep_avoid():
+    print("\n3  keep and avoid")
+    space, case = cantilever((16.0, 8.0, 1.0))
+    hole = Sphere(center=(-4.0, 0.0, 0.0), radius=3.5)
+    pad = Box(center=(4.0, 6.5, 0.0), bounds=(2.0, 1.5, 2.0))
+    r = optimise_topology(space, case, PLA, volume_fraction=0.4, cell=1.0, filter_radius=2.0,
+                          keep=pad, avoid=hole, iterations=60)
+    c = r.grid.centres()
+    in_hole = np.linalg.norm(c - np.array([-4.0, 0.0, 0.0]), axis=-1) < 3.5
+    in_pad = (np.abs(c[..., 0] - 4.0) < 2.0) & (np.abs(c[..., 1] - 6.5) < 1.5)
+    check("nothing inside the avoided region", r.density[in_hole & r.grid.solid].max() < 1e-9,
+          f"{r.density[in_hole & r.grid.solid].max():.2g}")
+    check("the kept region is solid", r.density[in_pad & r.grid.solid].min() > 1 - 1e-9)
+    loaded = np.abs(c[..., 0] - 15.5) < 0.6
+    loaded &= np.abs(c[..., 1]) < 1.5
+    check("the loaded face stays solid", r.density[loaded & r.grid.solid].min() > 1 - 1e-9)
+
+
+def test_overhang():
+    print("\n4  the overhang filter")
+    space, case = cantilever()
+    r0 = _FREE.get("r") or optimise_topology(space, case, PLA, volume_fraction=0.4, cell=1.0,
+                                             filter_radius=2.0, iterations=150)
+    n0 = unsupported(r0.solid())
+    r = optimise_topology(space, case, PLA, volume_fraction=0.4, cell=1.0, filter_radius=2.0,
+                          build_direction="+y", iterations=150)
+    print(f"     {r}")
+    s = r.solid()
+    n = unsupported(s)
+    check("without it the cantilever has overhangs", n0 > 0.02 * r0.solid().sum(), f"{n0} voxels")
+    check("with it, every solid voxel rests on one below (45°)", n <= 0.005 * s.sum(), f"{n} of {int(s.sum())}")
+    check("and still meets the volume target", abs(r.history[-1]["volume"] - 0.4) < 0.01,
+          f"{r.history[-1]['volume']:.4f}")
+    check("the price of printability is a little stiffness", r.compliance < 1.6 * r0.compliance,
+          f"{r.compliance:.4g} vs {r0.compliance:.4g}")
+
+
+def test_object():
+    print("\n5  the result as a shape")
+    r = _FREE.get("r")
+    if r is None:
+        space, case = cantilever()
+        r = optimise_topology(space, case, PLA, volume_fraction=0.4, cell=1.0, filter_radius=2.0, iterations=150)
+    obj = r.to_object()
+    from fluidform.ir import numpy_eval
+    c = r.grid.centres().reshape(-1, 3)
+    dist = numpy_eval.evaluate(obj.to_ir(), c).reshape(r.grid.shape)
+    from scipy import ndimage
+    d = r.density
+    # away from the surface (the smoothing rounds convex corners by a fraction of a voxel);
+    # the plate is two voxels thick, so away in its plane
+    core = ndimage.binary_erosion(d > 0.9, structure=np.ones((3, 3, 1), bool), border_value=0)
+    gap = ndimage.binary_erosion((d < 0.1) & r.grid.solid, structure=np.ones((3, 3, 1), bool), border_value=1)
+    solid_ok = float((dist[core] < 0).mean())
+    void_ok = float((dist[gap] > 0).mean())
+    check("negative inside the design's solid", solid_ok > 0.99, f"{solid_ok:.3f} of {int(core.sum())}")
+    check("positive inside its voids", void_ok > 0.99, f"{void_ok:.3f} of {int(gap.sum())}")
+    far = numpy_eval.evaluate(obj.to_ir(), np.array([[200.0, 0.0, 0.0]]))[0]
+    check("positive far outside its grid", far > 0, f"{far:.1f}")
+    # 1-Lipschitz: neighbouring samples never differ by more than their spacing
+    v, _, sp = r.distance()
+    lip = max(float(np.abs(np.diff(v, axis=a)).max() / sp[a]) for a in range(3))
+    check("the distance field is 1-Lipschitz", lip <= 1.0 + 1e-6, f"{lip:.3f}")
+    space, case = cantilever()
+    res = analyse(obj, case, cell=1.0)
+    loads = case.rasterise(r.grid)
+    binary = solve(r.grid, loads, PLA, stiffness=np.where(r.solid(), 1.0, 1e-6), tol=1e-8).compliance
+    check("analysing the shape gives the design's stiffness", abs(res.compliance / binary - 1) < 0.15,
+          f"{res.compliance:.4g} vs {binary:.4g} N mm")
+
+
+if __name__ == "__main__":
+    test_sensitivities()
+    test_cantilever()
+    test_keep_avoid()
+    test_overhang()
+    test_object()
+    failed = _results.count(False)
+    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
+    sys.exit(1 if failed else 0)
