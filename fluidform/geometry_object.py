@@ -484,6 +484,10 @@ class GeometryObject:
         ``depth`` (mm) times the height, in for a negative ``depth``. The texture is
         part of the shape, so it renders, combines and exports.
 
+        The surface steps a little more finely near the texture: the field is
+        divided by a bound on the texture's slope there, so it stays a true
+        lower bound on the distance. A soft map (``HeightMap.blurred``) traces faster.
+
         Parameters
         ----------
         pattern : a ``fluidform.textures.HeightMap`` (``knurl()``, ``hexagons()``,
@@ -502,9 +506,6 @@ class GeometryObject:
                   object's box).
         sharpness : how quickly "triplanar" hands over between faces.
 
-        The surface steps a little more finely near the texture: the field is
-        divided by a bound on the texture's slope there, so it stays a true
-        lower bound on the distance. A soft map (``HeightMap.blurred``) traces faster.
         """
         from . import textures
         from .ir import analysis
