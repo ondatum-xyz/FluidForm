@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Python 3.11 or newer; Python 3.10 is no longer supported.** 3.10 reached end of life in October 2026, and
+  Pillow 13, which carries the fixes for Pillow's 2026 security advisories, needs 3.11. `python_requires` is
+  `>=3.11`; CI tests 3.11 (at the minimum dependency versions) and 3.14, and the Metal runner and
+  `Tests/ci_local.sh` use the 3.14 framework build. Two minimum versions rise to the first releases with Python 3.11
+  wheels: `lxml>=4.9.3`, `rtree>=1.0.1`. The development pins in `requirements.txt` move to Pillow 13.0.0 and
+  Pygments 2.20.0, which clears all 61 Dependabot alerts on main. 0.4.x is the last series for 3.10.
+
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,

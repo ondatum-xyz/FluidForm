@@ -15,7 +15,7 @@
 # $FF_CI_DIR/logs/<job>.log; the exit code is non-zero if any job failed.
 set -u
 
-PY=/Library/Frameworks/Python.framework/Versions/3.10/bin/python3
+PY=/Library/Frameworks/Python.framework/Versions/3.14/bin/python3
 JOBS="package tests"
 HEAD=0
 SUITES=()
