@@ -63,6 +63,20 @@ def _non_negative(name, v):
     return v
 
 
+def _limit(name, v):
+    """A size limit; 0 (stored as such, so a saved scene keeps it off) turns the check off."""
+    return 0.0 if v is None or float(v) == 0.0 else _positive(name, v)
+
+
+def _angle(name, v):
+    if v is None:
+        return None
+    v = float(v)
+    if not 0.0 <= v <= 90.0:
+        raise ValueError(f"{name} must be between 0 and 90 degrees, got {v}")
+    return v
+
+
 @dataclass
 class ProductionFinish:
     """Base class: a render-only surface model around an object's IR tree."""
@@ -77,6 +91,10 @@ class ProductionFinish:
     def node(self, tree: _n.Node) -> _n.Finish:
         """``tree`` as the renderer draws it with this finish."""
         raise NotImplementedError
+
+    def limit_sizes(self) -> list:
+        """The size limits the production check resolves (its grid follows the smallest)."""
+        return [getattr(self, k, None) for k in ("min_wall", "min_gap")]
 
     def to_dict(self) -> dict:
         """A JSON-ready record (``finish_from_dict`` reads it back)."""
@@ -96,6 +114,13 @@ class FDMFinish(ProductionFinish):
     perimeters   : perimeter loops inside the outline on top and bottom skins.
     infill_angle : raster direction on the skins, degrees across the build
                    direction; alternate layers turn 90 degrees.
+
+    Limits (``check_production``; 0 turns a size off, None an angle):
+
+    max_overhang : steepest overhang printed without supports, degrees from
+                   the build direction (default 45).
+    min_wall     : thinnest wall (default two line widths).
+    min_gap      : narrowest gap that stays open (default one line width).
     """
     layer_height: float = 0.2
     line_width: float = 0.45
@@ -103,6 +128,9 @@ class FDMFinish(ProductionFinish):
     ridge_height: float | None = None
     perimeters: int = 2
     infill_angle: float = 45.0
+    max_overhang: float | None = 45.0
+    min_wall: float | None = None
+    min_gap: float | None = None
     METHOD: ClassVar[str] = "fdm"
 
     def __post_init__(self):
@@ -114,6 +142,9 @@ class FDMFinish(ProductionFinish):
                              else _non_negative("ridge_height", self.ridge_height))
         self.perimeters = int(_non_negative("perimeters", self.perimeters))
         self.infill_angle = float(self.infill_angle)
+        self.max_overhang = _angle("max_overhang", self.max_overhang)
+        self.min_wall = 2.0 * self.line_width if self.min_wall is None else _limit("min_wall", self.min_wall)
+        self.min_gap = self.line_width if self.min_gap is None else _limit("min_gap", self.min_gap)
 
     def node(self, tree):
         return _n.Finish(tree, "fdm", self.build_direction, self.origin, self.layer_height, self.seam_depth,
@@ -131,12 +162,25 @@ class PowderBedFinish(ProductionFinish):
                    the grain is ``1 + downskin`` times as high on a face
                    pointing straight down.
     seam_depth   : depth of the groove at each layer line (default none).
+
+    Limits (``check_production``; 0 turns a size off, None an angle):
+
+    max_overhang  : steepest overhang without supports, degrees from the build
+                    direction (default None: polymer powder holds the part up;
+                    use about 45 for metal, L-PBF / DMLS).
+    min_wall      : thinnest wall (default 0.7).
+    min_gap       : narrowest gap the powder clears from (default 0.5).
+    check_trapped : flag closed voids, which keep their powder (default True).
     """
     layer_height: float = 0.1
     grain_size: float = 0.08
     roughness: float = 0.01
     downskin: float = 1.5
     seam_depth: float = 0.0
+    max_overhang: float | None = None
+    min_wall: float | None = 0.7
+    min_gap: float | None = 0.5
+    check_trapped: bool = True
     METHOD: ClassVar[str] = "powder"
 
     def __post_init__(self):
@@ -146,6 +190,10 @@ class PowderBedFinish(ProductionFinish):
         self.roughness = _non_negative("roughness", self.roughness)
         self.downskin = _non_negative("downskin", self.downskin)
         self.seam_depth = _non_negative("seam_depth", self.seam_depth)
+        self.max_overhang = _angle("max_overhang", self.max_overhang)
+        self.min_wall = _limit("min_wall", self.min_wall)
+        self.min_gap = _limit("min_gap", self.min_gap)
+        self.check_trapped = bool(self.check_trapped)
 
     def node(self, tree):
         return _n.Finish(tree, "powder", self.build_direction, self.origin, self.layer_height, self.seam_depth,
@@ -158,15 +206,31 @@ class ResinFinish(ProductionFinish):
 
     layer_height : layer thickness.
     seam_depth   : depth of the groove at each layer line (default 10% of a layer).
+
+    Limits (``check_production``; 0 turns a size off, None an angle):
+
+    max_overhang  : steepest overhang without supports, degrees from the build
+                    direction (default None: supports are planned separately).
+    min_wall      : thinnest wall (default 0.4).
+    min_gap       : narrowest gap that drains and stays open (default 0.3).
+    check_trapped : flag closed voids, which keep their liquid resin (default True).
     """
     layer_height: float = 0.05
     seam_depth: float | None = None
+    max_overhang: float | None = None
+    min_wall: float | None = 0.4
+    min_gap: float | None = 0.3
+    check_trapped: bool = True
     METHOD: ClassVar[str] = "resin"
 
     def __post_init__(self):
         super().__post_init__()
         self.layer_height = _positive("layer_height", self.layer_height)
         self.seam_depth = 0.1 * self.layer_height if self.seam_depth is None else _non_negative("seam_depth", self.seam_depth)
+        self.max_overhang = _angle("max_overhang", self.max_overhang)
+        self.min_wall = _limit("min_wall", self.min_wall)
+        self.min_gap = _limit("min_gap", self.min_gap)
+        self.check_trapped = bool(self.check_trapped)
 
     def node(self, tree):
         return _n.Finish(tree, "resin", self.build_direction, self.origin, self.layer_height, self.seam_depth)
@@ -180,12 +244,25 @@ class MachinedFinish(ProductionFinish):
     stepover    : spacing between passes; the cusps stand
                   ``tool_radius - sqrt(tool_radius^2 - stepover^2 / 4)`` proud.
     path_angle  : pass direction, degrees across the tool axis.
-    ``build_direction`` is the tool axis here (default +Y): faces turned toward
-    it get the scallops, walls stay as designed. ``origin`` is unused.
+    ``build_direction`` is the tool axis here (default +Y), pointing from the
+    part toward the spindle: faces turned toward it get the scallops, walls
+    stay as designed. ``origin`` is unused.
+
+    Limits (``check_production``; 0 turns a size off, None an angle). The mill works from
+    above only, from a block the size of the part's box:
+
+    max_depth : deepest the tool's tip goes below the part's top (default four
+                tool diameters).
+    min_wall  : thinnest wall that survives cutting (default 0.5).
+
+    The tool radius is a limit of its own: internal corners come out rounded
+    to it, and slots, holes and undercuts the ball can't reach are left solid.
     """
     tool_radius: float = 3.0
     stepover: float = 0.5
     path_angle: float = 0.0
+    max_depth: float | None = None
+    min_wall: float | None = 0.5
     METHOD: ClassVar[str] = "cnc"
 
     def __post_init__(self):
@@ -195,6 +272,11 @@ class MachinedFinish(ProductionFinish):
         if self.stepover >= 2.0 * self.tool_radius:
             raise ValueError(f"stepover ({self.stepover}) must be less than the tool's diameter ({2 * self.tool_radius})")
         self.path_angle = float(self.path_angle)
+        self.max_depth = 8.0 * self.tool_radius if self.max_depth is None else _limit("max_depth", self.max_depth)
+        self.min_wall = _limit("min_wall", self.min_wall)
+
+    def limit_sizes(self):
+        return [self.min_wall, self.tool_radius]
 
     @property
     def cusp_height(self) -> float:

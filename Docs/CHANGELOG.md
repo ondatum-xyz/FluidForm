@@ -15,6 +15,21 @@ Most recent work at the top. Dates are approximate (derived from git log).
   bounds and Lipschitz bound are in `ir.analysis`, so the tracer's step guard covers it. New page
   `wiki/Production-Finishes.md`, new example `Examples/Features/example_production_finishes.py`, new suite `wgsl_finishes`.
 
+- **Production limits (#221).** Each finish carries its method's limits: `max_overhang`, `min_wall`, `min_gap`,
+  `check_trapped` (powder and resin), and for `MachinedFinish` the tool radius and `max_depth`.
+  `obj.check_production()` samples the part on a grid in the finish's frame and returns a
+  `production.ProductionReport`: overhangs, thin walls, narrow gaps, closed voids that trap powder or resin, and
+  for a mill the undercuts, corners and slots sharper or narrower than the ball and anything past its reach.
+  After a check the renderer tints the violations and draws a milled part as the tool leaves it (a leftover
+  `GridSDF` unioned with the design). The design never changes; `obj.as_made()` returns the part as made, as a
+  new object, to export on purpose. `obj.optimise_for_production()` returns a version the method can make: the
+  build direction (or tool axis) needing the least added material, then repairs on the check's grid (overhangs
+  filled self-supporting, closed voids roofed, thin walls thickened, narrow gaps widened or closed, drain holes
+  for trapped powder or resin, a mill's corners and undercuts), re-checked and repaired up to three times; the
+  repairs are grid patches on the analytic design, and the original object is unchanged. New module
+  `fluidform/production.py`, new example `Examples/Features/example_production_limits.py`, new suite
+  `production_limits`.
+
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,

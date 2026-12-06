@@ -36,13 +36,19 @@ def trees(scene, fields=None):
     """The objects' trees as the WGSL renderer draws them: field-driven lattices
     given the scene's field, and each object's production finish (render only:
     the exports read ``to_ir()``)."""
+    from .. import production
     from . import scene_field
     show, density, on, strength, version = (fields or read_fields(scene, ("field",)))["field"]
     out = []
     for o in scene.objects:
         t = scene_field.with_field(o.to_ir(), scene, (on, strength))
         fin = getattr(o, "finish", None)
-        out.append(t if fin is None else fin.node(t))
+        if fin is not None:
+            rep = production.current(o)   # after check_production: the part as the method makes it
+            if rep is not None:
+                t = rep.made(t)
+            t = fin.node(t)
+        out.append(t)
     return out
 
 
@@ -64,6 +70,12 @@ def _paint(obj):
     if type(obj).get_material is RefImage.get_material:
         return ImagePaint(_vec(obj.center), _vec(obj.basis_r), _vec(obj.basis_u), float(obj.width),
                           float(obj.height), float(obj.opacity), _texture(obj))
+    if getattr(obj, "finish", None) is not None and "_production" in obj.__dict__:
+        from .. import production
+        rep = production.current(obj)
+        q = rep.paint(obj) if rep is not None else None
+        if q is not None:   # the production check's violations, tinted
+            return q
     from . import bake
     if bake.custom_material(obj):
         return bake.paint(obj)

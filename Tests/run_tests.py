@@ -177,6 +177,12 @@ SUITES: list[dict] = [
         "timeout": 900,
     },
     {
+        "name":    "production_limits",
+        "file":    "test_production_limits.py",
+        "desc":    "Production limits (#221): each finish's limits; check_production flags overhangs, thin walls, narrow gaps, trapped powder or resin and a mill's undercuts, corners and depth; the as-made mill shape only adds material; the renderer's tint and as-made tree follow the check; limits in scene records; optimise_for_production passes each method's check and leaves the original",
+        "timeout": 900,
+    },
+    {
         "name":    "wgsl_thin_wall",
         "file":    "test_wgsl_thin_wall.py",
         "desc":    "Rays and light through thin walls on WGSL (#286): shadow rays converge on the lattice goldens, trace hits on an over-estimating field are refined onto the surface (needs wgpu)",

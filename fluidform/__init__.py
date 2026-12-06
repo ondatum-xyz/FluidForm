@@ -53,6 +53,9 @@ _EXPORTS = {
     # Production finishes (render only)
     **{n: "finishes" for n in (
         "FDMFinish", "PowderBedFinish", "ResinFinish", "MachinedFinish", "ProductionFinish")},
+    # Production limits: checks and optimising for a method
+    **{n: "production" for n in (
+        "ProductionReport", "ProductionOptimisation", "check_production", "optimise_for_production")},
     # Export and analysis
     "MarchingCubes": "marching_cubes", "SceneVoxelizer": "voxelizer",
     "PrintabilityAnalyser": "printability", "PrintabilityReport": "printability",
