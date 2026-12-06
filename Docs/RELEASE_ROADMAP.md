@@ -133,7 +133,7 @@ Things that are fine in an app but surprise someone importing the package.
 
 **Status (6 December 2026):** the workflow is in `.github/workflows/release.yml`
 (issue #316). A `vX.Y.Z` tag builds the sdist and wheel once, smoke-tests the
-wheel on Linux, macOS and Windows (Python 3.10 and 3.14, no GPU), uploads to
+wheel on Linux, macOS and Windows (Python 3.11 and 3.14, no GPU), uploads to
 TestPyPI, installs from there, uploads to PyPI behind the `pypi` environment and
 creates the GitHub Release from the changelog section. Running it by hand is a
 dry run that stops after TestPyPI. `Tests/ci_release.py` checks the tag against

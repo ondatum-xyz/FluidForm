@@ -8,7 +8,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 - **Ready for PyPI: `pip install fluidform`.** `.github/workflows/release.yml` publishes with trusted publishing
   (no API token) when a `vX.Y.Z` tag is pushed. It builds once, smoke-tests the wheel on Linux, macOS and Windows
-  (Python 3.10 and 3.14, no GPU), uploads to TestPyPI and installs from there, then uploads to PyPI behind an
+  (Python 3.11 and 3.14, no GPU), uploads to TestPyPI and installs from there, then uploads to PyPI behind an
   approval and creates the GitHub Release from the changelog section. Run by hand, it is a dry run that stops after
   TestPyPI. `Tests/ci_release.py` checks the tag against the version and the changelog. The README's links and
   images are absolute, so they work on PyPI's project page. `setup.cfg` gains project URLs and keywords. The README

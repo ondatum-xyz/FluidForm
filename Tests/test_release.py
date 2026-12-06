@@ -92,13 +92,13 @@ def test_workflow():
     smoke = jobs["smoke"]
     check("the wheel on Linux, macOS and Windows, oldest and newest Python",
           all(o in smoke for o in ("ubuntu-latest", "macos-latest", "windows-latest"))
-          and '"3.10"' in smoke and '"3.14"' in smoke)
+          and '"3.11"' in smoke and '"3.14"' in smoke)
     check("smoke-tested outside the checkout", smoke.count('cd "$RUNNER_TEMP" && python ci_smoke.py') == 1
           and 'cd "$RUNNER_TEMP" && python ci_smoke.py' in jobs["testpypi-install"])
     runners = set(re.findall(r"runs-on: (.+)", text))
     check("only GitHub-hosted runners", runners <= {"ubuntu-latest", "${{ matrix.os }}"}, str(runners))
     cfg = (ROOT / "setup.cfg").read_text()
-    check("its python versions are the package's", "Programming Language :: Python :: 3.10" in cfg
+    check("its python versions are the package's", "Programming Language :: Python :: 3.11" in cfg
           and "Programming Language :: Python :: 3.14" in cfg)
 
 

@@ -4,7 +4,7 @@ name: Release
 # stored anywhere). Push a tag "vX.Y.Z" matching fluidform/__init__.py, with a
 # "## X.Y.Z" section in Docs/CHANGELOG.md, and this:
 #   1. builds the sdist and the wheel once and checks them (twine --strict);
-#   2. installs the wheel on Linux, macOS and Windows, Python 3.10 and 3.14,
+#   2. installs the wheel on Linux, macOS and Windows, Python 3.11 and 3.14,
 #      and runs Tests/ci_smoke.py (build a lattice part, export a watertight
 #      STL) from outside the checkout, with no GPU;
 #   3. uploads to TestPyPI, installs from there and smoke-tests again;
