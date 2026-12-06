@@ -190,6 +190,10 @@ class GeometryObject:
         # to False and force the analytic BVH fallback.
         self.bakeable = True
 
+        # A production finish (fluidform.finishes): drawn by the renderer only,
+        # never part of to_ir(), so the exports keep the designed surface.
+        self.finish = None
+
         self.csg_type = 0 # 0: None, 1: Union, 2: Subtraction, 3: Intersection
         self.csg_other = None
         self.csg_k = 0.0
@@ -462,6 +466,18 @@ class GeometryObject:
         return self
 
     # --- Surface Modulators ---
+
+    def set_finish(self, finish) -> "GeometryObject":
+        """Render this object with a production method's surface
+        (``fluidform.finishes``: ``FDMFinish``, ``PowderBedFinish``,
+        ``ResinFinish``, ``MachinedFinish``), or ``None`` for the designed
+        surface. Render only: ``to_ir()``, ``evaluate`` and every export keep the
+        designed surface."""
+        from .finishes import ProductionFinish
+        if finish is not None and not isinstance(finish, ProductionFinish):
+            raise TypeError(f"set_finish wants a fluidform.finishes finish or None, got {type(finish).__name__}")
+        self.finish = finish
+        return self
 
     def surface_roughen(self, scale: float = 1.0, magnitude: float = 0.1, octaves: int = 4) -> "GeometryObject":
         """Apply procedural fBm roughness displacement to the surface.

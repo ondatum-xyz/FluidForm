@@ -69,6 +69,7 @@ These take no arguments.
 | `example_voxelizer.py` | A scene turned into a voxel grid, with statistics and a CSV file. |
 | `example_polyhex_meshing.py` | An SDF turned into a hex and polyhedral volume mesh. |
 | `example_procedural_tree.py` | A ten-level branching tree made of `LineSegments`. |
+| `example_production_finishes.py` | One part as designed and with the FDM, powder bed, resin and machined finishes. |
 
 ## Advanced
 

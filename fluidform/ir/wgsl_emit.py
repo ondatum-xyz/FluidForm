@@ -943,6 +943,98 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"    return {child}(qq + c, b) * fac;\n"
                    f"}}\n")
         return name, end
+    if t is n.Finish:
+        child, end = _emit(node.child, o + 13, counter, out, prefix)
+        P = lambda i: _p(o + i)
+        nrm = (f"fn {name}_nrm(q: vec3<f32>, b: u32) -> vec3<f32> {{\n"
+               f"    let k1 = vec3<f32>(1.0, -1.0, -1.0); let k2 = vec3<f32>(-1.0, -1.0, 1.0);\n"
+               f"    let k3 = vec3<f32>(-1.0, 1.0, -1.0); let k4 = vec3<f32>(1.0, 1.0, 1.0);\n"
+               f"    let g = k1 * {child}(q + 1e-3 * k1, b) + k2 * {child}(q + 1e-3 * k2, b)\n"
+               f"          + k3 * {child}(q + 1e-3 * k3, b) + k4 * {child}(q + 1e-3 * k4, b);\n"
+               f"    return g / max(length(g), 1e-12);\n"
+               f"}}\n")
+        head = (f"    var a = vec3<f32>({P(0)}, {P(1)}, {P(2)});\n"
+                f"    a = a / max(length(a), 1e-12);\n"
+                f"    var rf = vec3<f32>(1.0, 0.0, 0.0);\n"
+                f"    if (abs(a.x) >= 0.9) {{ rf = vec3<f32>(0.0, 0.0, 1.0); }}\n"
+                f"    let e1 = normalize(cross(a, rf));\n"
+                f"    let e2 = cross(a, e1);\n"
+                f"    let c = {child}(p, b);\n"
+                f"    let h = dot(p, a) - {P(3)};\n"
+                f"    let L = {P(4)};\n"
+                f"    let W = {P(7)};\n"
+                f"    var base = c;\n")
+        if node.method == "cnc":
+            body = (f"    if (abs(c) < 4.0 * W) {{\n"
+                    f"        let ang = {P(9)};\n"
+                    f"        let r = {P(6)};\n"
+                    f"        var u = dot(p, cos(ang) * e1 + sin(ang) * e2);\n"
+                    f"        u = (u / W - floor(u / W + 0.5)) * W;\n"
+                    f"        let off = r - sqrt(max(r * r - u * u, 0.0));\n"
+                    f"        let w = clamp((dot({name}_nrm(p, b), a) - 0.6) / 0.3, 0.0, 1.0);\n"
+                    f"        base = c - off * (w * w * (3.0 - 2.0 * w));\n"
+                    f"    }}\n")
+        else:
+            ridge = ""
+            if node.method == "fdm":
+                ridge = (f"            if ({P(6)} > 0.0 && (fu > 0.0 || fd > 0.0)) {{\n"
+                         f"                var ang = {P(9)};\n"
+                         f"                if (k - 2.0 * floor(k * 0.5) != 0.0) {{ ang = ang + 1.5707963267948966; }}\n"
+                         f"                var sp = dot(p, cos(ang) * e1 + sin(ang) * e2);\n"
+                         f"                let band = {P(8)} * W;\n"
+                         f"                let hs = select(hc0 + band + L, hc0 - band - L, fu > 0.0);\n"
+                         f"                let fp = {child}(p - a * (h - hs), b);\n"
+                         f"                if (fp > -band) {{ sp = max(-fp, 0.0); }}\n"
+                         f"                best = best + {P(6)} * 0.5 * (1.0 - cos(6.283185307179586 * sp / W));\n"
+                         f"            }}\n")
+            body = (f"    if (L > 0.0) {{\n"
+                    f"        base = c - sign(c) * 0.5 * L;\n"
+                    f"        if (abs(c) <= L) {{\n"
+                    f"            let k = floor(h / L);\n"
+                    f"            var ext = 1e30;\n"
+                    f"            var f0 = 0.0;\n"
+                    f"            var fu = 0.0;\n"
+                    f"            var fd = 0.0;\n"
+                    f"            for (var j = -2; j <= 2; j = j + 1) {{\n"
+                    f"                let hc = (k + f32(j) + 0.5) * L;\n"
+                    f"                let f = {child}(p - a * (h - hc), b);\n"
+                    f"                let g = abs(h - hc) - 0.5 * L;\n"
+                    f"                var e = max(f, g);\n"
+                    f"                if (f > 0.0 && g > 0.0) {{ e = sqrt(f * f + g * g); }}\n"
+                    f"                ext = min(ext, e);\n"
+                    f"                if (j == 0) {{ f0 = f; }}\n"
+                    f"                if (j == 1) {{ fu = f; }}\n"
+                    f"                if (j == -1) {{ fd = f; }}\n"
+                    f"            }}\n"
+                    f"            let hc0 = (k + 0.5) * L;\n"
+                    f"            let top = select(-L, h - (hc0 + 0.5 * L), fu >= 0.0);\n"
+                    f"            let bot = select(-L, (hc0 - 0.5 * L) - h, fd >= 0.0);\n"
+                    f"            let inner = max(max(f0, top), bot);\n"
+                    f"            var best = select(inner, ext, ext > 0.0);\n"
+                    + ridge +
+                    f"            base = best;\n"
+                    f"        }}\n"
+                    f"        let t = h / L - floor(h / L) - 0.5;\n"
+                    f"        base = base + {P(5)} * 4.0 * t * t;\n"
+                    f"    }}\n")
+            if node.method == "powder":
+                body += (f"    let ds = {P(12)};\n"
+                         f"    if ({P(10)} > 0.0 && abs(c) < L + 4.0 * {P(10)} * (1.0 + ds)) {{\n"
+                         f"        var val = 0.0;\n"
+                         f"        var amp = 1.0;\n"
+                         f"        var freq = 1.0;\n"
+                         f"        for (var i = 0; i < 3; i = i + 1) {{\n"
+                         f"            val = val + amp * ir_noise(p * ({P(11)} * freq));\n"
+                         f"            freq = freq * 2.0;\n"
+                         f"            amp = amp * 0.5;\n"
+                         f"        }}\n"
+                         f"        let down = max(-dot({name}_nrm(p, b), a), 0.0);\n"
+                         f"        base = base + {P(10)} * val * (1.0 + ds * down);\n"
+                         f"    }}\n")
+        if node.method in ("cnc", "powder"):
+            out.append(nrm)
+        out.append(f"{sig} {{\n" + head + body + "    return base;\n}\n")
+        return name, end
     if t is n.Roughen:
         child, end = _emit(node.child, o + 3, counter, out, prefix)
         out.append(f"{sig} {{\n"

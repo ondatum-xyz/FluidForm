@@ -34,10 +34,16 @@ def wgsl_inputs(scene, **kw):
 
 def trees(scene, fields=None):
     """The objects' trees as the WGSL renderer draws them: field-driven lattices
-    given the scene's field."""
+    given the scene's field, and each object's production finish (render only:
+    the exports read ``to_ir()``)."""
     from . import scene_field
     show, density, on, strength, version = (fields or read_fields(scene, ("field",)))["field"]
-    return [scene_field.with_field(o.to_ir(), scene, (on, strength)) for o in scene.objects]
+    out = []
+    for o in scene.objects:
+        t = scene_field.with_field(o.to_ir(), scene, (on, strength))
+        fin = getattr(o, "finish", None)
+        out.append(t if fin is None else fin.node(t))
+    return out
 
 
 def hidden(scene, fields=None):

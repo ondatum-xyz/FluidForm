@@ -1,0 +1,73 @@
+# Production finishes
+
+A rendered SDF part looks like smooth moulded plastic. A production finish
+draws it as it would come out of a machine: layer lines and stair steps from a
+printer, grain from a powder bed, scallops from a ball-end mill.
+
+![One part as designed, then with the FDM, powder bed, resin and machined finishes](https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/production_finishes.jpg)
+
+```python
+from fluidform import Sphere, FDMFinish
+
+part = Sphere(center=(0, 10, 0), radius=10)
+part.set_finish(FDMFinish(layer_height=0.2, line_width=0.45))
+```
+
+**A finish is render only.** `obj.to_ir()`, `obj.evaluate()`, the voxel bakes
+and every export (STL, 3MF, STEP) keep the designed surface, so the file you
+print or machine is the same with or without one. `set_finish(None)` removes
+it. Scene files save it.
+
+`Examples/Features/example_production_finishes.py` draws the picture above.
+
+## The finishes
+
+Units are the scene's (millimetres in the examples) and angles are degrees.
+Every finish takes `build_direction` (default +Y, as
+`BuildVolume.build_direction`) and `origin`, the height of the build plate
+along it, where the first layer starts.
+
+| Finish | Parameters (defaults) | What it draws |
+|---|---|---|
+| `FDMFinish` | `layer_height` 0.2, `line_width` 0.45, `seam_depth` (12% of a layer), `ridge_height` (7% of a line), `perimeters` 2, `infill_angle` 45 | Each layer extruded from the part's section at mid-layer, so slopes step; a groove at each layer line; on exposed top and bottom skins, perimeter loops inside the outline and a raster that turns 90 degrees each layer. |
+| `PowderBedFinish` | `layer_height` 0.1, `grain_size` 0.08, `roughness` 0.01, `downskin` 1.5, `seam_depth` 0 | Fine layers and a granular surface, `1 + downskin` times rougher on faces turned down (partly sintered powder). For SLS, MJF and L-PBF / DMLS. |
+| `ResinFinish` | `layer_height` 0.05, `seam_depth` (10% of a layer) | Very fine layer lines and steps. For SLA, DLP and MSLA. |
+| `MachinedFinish` | `tool_radius` 3, `stepover` 0.5, `path_angle` 0 | Scallops between passes of a ball-end mill on faces turned toward the tool (`build_direction` is the tool axis). The cusps stand `cusp_height` proud. |
+
+The finish changes the surface only. Set the material to match: for example
+a matte `roughness` for powder bed nylon, a metal for a machined part
+([Materials](Materials.md)).
+
+## How it works
+
+A finish wraps the object's IR tree in an `ir.nodes.Finish` node when the
+renderer builds its scene (`ir.from_scene.trees`). The node is an analytic
+change to the distance field, written for NumPy and WGSL alike, so it renders
+at any zoom without meshing:
+
+- **Layers.** The field is the part's distance at the mid-height plane of the
+  layer a point is in, and of the two layers either side, each extruded
+  through its layer. Further from the surface than a layer, it is the part's
+  distance less half a layer. The finished surface is never more than half a
+  layer outside the designed one.
+- **Grooves, ridges, grain.** These only add to the field, so they cut into
+  the part and never grow it.
+- **Scallops.** The cusps stand at most `cusp_height` outside the designed
+  surface.
+
+Each finish raises the field's Lipschitz bound (`ir.analysis.lipschitz`), and
+the tracer shortens its steps near a finished part to match. Renders of a
+finished part are slower, by about the bound: 1.7 times for the FDM defaults,
+up to 3.4 times for powder.
+
+## Limits
+
+- **The SDF cache.** With the cache on (`Scene(sdf_cache=True)`), the renderer
+  draws the baked grid, and finishes are not shown.
+- **Approximations.** The FDM skin finds the part's outline from a section a
+  few lines deeper than the skin. On thin plates and steep overhangs the
+  perimeter loops are approximate.
+- **Not drawn yet.** Supports and their witness marks, seams at the layer
+  start, and pixel stepping on resin slopes.
+- **Fine detail aliases in wide shots.** Use more samples, or a coarser layer
+  for the picture.

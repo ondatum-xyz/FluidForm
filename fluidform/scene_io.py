@@ -203,6 +203,16 @@ def _serialise_attrs(obj) -> Dict[str, Any]:
     return attrs
 
 
+def _apply_finish(obj, rec: Dict[str, Any]) -> None:
+    """The saved production finish (``fluidform.finishes``), if any."""
+    if rec.get("finish"):
+        from .finishes import finish_from_dict
+        try:
+            obj.finish = finish_from_dict(rec["finish"])
+        except Exception as e:                       # noqa: BLE001
+            warnings.warn(f"[SceneIO] '{rec['class']}': its finish was not loaded ({e})")
+
+
 def _record(obj, n_calls=None) -> Dict[str, Any]:
     """*obj* (already checked by _unsavable_reason) as a dict."""
     record: Dict[str, Any] = {
@@ -212,6 +222,8 @@ def _record(obj, n_calls=None) -> Dict[str, Any]:
     }
     if getattr(obj, "name", None):
         record["name"] = obj.name
+    if getattr(obj, "finish", None) is not None:
+        record["finish"] = obj.finish.to_dict()
     if not getattr(obj, "enabled", True):
         record["enabled"] = False
     ops = []
@@ -615,10 +627,12 @@ def _deserialise_obj(rec: Dict[str, Any]):
         # After the operators: as_surface() changes the material's alpha,
         # and the saved material is already the final one.
         _apply_material(obj, rec["material"])
+        _apply_finish(obj, rec)
         return obj
 
     # Format 1: only the last CSG was saved.
     _apply_material(obj, rec["material"])
+    _apply_finish(obj, rec)
     csg_type = rec.get("csg_type", 0)
     csg_k    = rec.get("csg_k", 0.0)
     if csg_type != 0 and rec.get("csg_other_class"):

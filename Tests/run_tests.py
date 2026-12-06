@@ -171,6 +171,12 @@ SUITES: list[dict] = [
         "timeout": 900,
     },
     {
+        "name":    "wgsl_finishes",
+        "file":    "test_wgsl_finishes.py",
+        "desc":    "Production finishes (#221): FDM, powder bed, resin and machined surfaces as a render-only Finish node; NumPy = WGSL, to_ir/exports/grid bake untouched, the surface within its bound, no ray through it against a brute-force march, set_finish in a Scene and in scene files (rendering checks need wgpu)",
+        "timeout": 900,
+    },
+    {
         "name":    "wgsl_thin_wall",
         "file":    "test_wgsl_thin_wall.py",
         "desc":    "Rays and light through thin walls on WGSL (#286): shadow rays converge on the lattice goldens, trace hits on an over-estimating field are refined onto the surface (needs wgpu)",

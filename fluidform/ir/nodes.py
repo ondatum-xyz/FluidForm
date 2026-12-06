@@ -674,6 +674,49 @@ class Roughen(Node):
     PARAMS = (("scale", 1), ("magnitude", 1), ("octaves", 1))
 
 
+@dataclass(frozen=True, repr=False)
+class Finish(Node):
+    """A production method's surface, drawn by the renderer only
+    (``fluidform.finishes``): never part of ``obj.to_ir()``, so exports keep the
+    designed zero set. ``method`` (STATIC) is "fdm", "powder", "resin" or "cnc".
+
+    ``h = dot(p, axis) - origin`` is the height along the build axis. The layered
+    methods take the child at each layer's mid-height plane, extruded through the
+    layer (stair steps on slopes), plus ``seam * 4 t^2`` (``t`` the position in
+    the layer, -0.5..0.5: a groove at each layer line). "fdm" adds ridges of
+    height ``ridge`` and pitch ``width`` on exposed top and bottom skins:
+    ``perimeters`` concentric loops inside the outline, then a raster at
+    ``angle`` (radians), turned 90 degrees on alternate layers. "powder" adds
+    3-octave value noise of frequency ``rough_scale`` and height ``rough``, times
+    ``1 + downskin`` on faces turned down. "cnc" is not layered: ball-end
+    scallops of stepover ``width`` from a tool of radius ``ridge``, cut along
+    ``angle`` on faces turned toward ``axis``."""
+    child: Node
+    method: str = "fdm"
+    axis: tuple = (0.0, 1.0, 0.0)
+    origin: float = 0.0
+    layer: float = 0.2
+    seam: float = 0.0
+    ridge: float = 0.0
+    width: float = 0.45
+    perimeters: float = 2.0
+    angle: float = 0.785398
+    rough: float = 0.0
+    rough_scale: float = 10.0
+    downskin: float = 0.0
+    CHILDREN = ("child",)
+    STATIC = ("method",)
+    PARAMS = (("axis", 3), ("origin", 1), ("layer", 1), ("seam", 1), ("ridge", 1), ("width", 1),
+              ("perimeters", 1), ("angle", 1), ("rough", 1), ("rough_scale", 1), ("downskin", 1))
+
+    METHODS: ClassVar[tuple[str, ...]] = ("fdm", "powder", "resin", "cnc")
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.method not in self.METHODS:
+            raise ValueError(f"Finish.method must be one of {self.METHODS}, got {self.method!r}")
+
+
 # --- Distance operations ---
 
 @dataclass(frozen=True, repr=False)

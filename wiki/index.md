@@ -44,6 +44,7 @@ The [README](https://github.com/ondatum-xyz/FluidForm#readme) is the overview. T
 | Page | Covers |
 |---|---|
 | [Rendering](Rendering-Modes.md) | The path tracer, lights, HDRI, themes, rendering without a window |
+| [Production finishes](Production-Finishes.md) | Render a part as printed (FDM, powder bed, resin) or machined, without changing its export |
 | [Controls Panel](Controls-Panel.md) | Every tab of the built-in panel |
 | [Camera & Keyboard](Camera-and-Keyboard.md) | Mouse controls and key bindings |
 

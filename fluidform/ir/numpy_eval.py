@@ -517,6 +517,98 @@ def _roughen(node, p):
     return d + val * node.magnitude
 
 
+def finish_frame(axis):
+    """(a, e1, e2): the unit build axis and two unit vectors across it, as the WGSL ``Finish`` builds them."""
+    a = np.asarray(axis, float)
+    a = a / max(np.linalg.norm(a), 1e-12)
+    ref = np.array([1.0, 0.0, 0.0]) if abs(a[0]) < 0.9 else np.array([0.0, 0.0, 1.0])
+    e1 = np.cross(a, ref)
+    e1 /= np.linalg.norm(e1)
+    return a, e1, np.cross(a, e1)
+
+
+_TETRA = np.array([[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]])
+
+
+def _finish_normal(child, p, eps=1e-3):
+    g = sum(k * evaluate(child, p + eps * k)[:, None] for k in _TETRA)
+    return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
+
+
+def _finish(node, p):
+    """``nodes.Finish``: the layered extrusion, layer-line groove, skin ridges,
+    powder grain or scallops (the WGSL emitter's ``Finish`` branch for branch)."""
+    a, e1, e2 = finish_frame(node.axis)
+    c = evaluate(node.child, p)
+    h = (p * a).sum(axis=1) - node.origin
+    m, L = node.method, node.layer
+    if m == "cnc":
+        base = c.copy()
+        near = np.abs(c) < 4.0 * node.width
+        if near.any():
+            q = p[near]
+            ang = node.angle
+            u = (q * (np.cos(ang) * e1 + np.sin(ang) * e2)).sum(axis=1)
+            s, r = node.width, node.ridge
+            u = (u / s - np.floor(u / s + 0.5)) * s
+            o = r - np.sqrt(np.maximum(r * r - u * u, 0.0))
+            up = (_finish_normal(node.child, q) * a).sum(axis=1)
+            w = np.clip((up - 0.6) / 0.3, 0.0, 1.0)
+            base[near] = c[near] - o * (w * w * (3.0 - 2.0 * w))
+        return base
+    if L <= 0.0:
+        base = c.copy()
+    else:
+        base = c - np.sign(c) * 0.5 * L
+        near = np.abs(c) <= L
+        if near.any():
+            q, hq = p[near], h[near]
+            k = np.floor(hq / L)
+            # Outside: the nearest of five layers (a layer further off is 2L away,
+            # past the true distance when |c| <= L). Inside the own layer: its
+            # outline, and its top / bottom only where the next layer is empty.
+            ext = np.full(len(q), np.inf)
+            fs = {}
+            for j in (-2, -1, 0, 1, 2):
+                hc = (k + j + 0.5) * L
+                f = evaluate(node.child, q - a * (hq - hc)[:, None])
+                g = np.abs(hq - hc) - 0.5 * L
+                ext = np.minimum(ext, np.where((f > 0.0) & (g > 0.0), np.sqrt(f * f + g * g), np.maximum(f, g)))
+                fs[j] = f
+            hc0 = (k + 0.5) * L
+            top = np.where(fs[1] >= 0.0, hq - (hc0 + 0.5 * L), -L)
+            bot = np.where(fs[-1] >= 0.0, (hc0 - 0.5 * L) - hq, -L)
+            inner = np.maximum(np.maximum(fs[0], top), bot)
+            best = np.where(ext > 0.0, ext, inner)
+            if m == "fdm" and node.ridge > 0.0:
+                skin = (fs[1] > 0.0) | (fs[-1] > 0.0)
+                ang = node.angle + np.where(np.mod(k, 2.0) == 0.0, 0.0, 0.5 * np.pi)
+                raster = (np.cos(ang)[:, None] * e1 + np.sin(ang)[:, None] * e2)
+                # The outline distance from a section deeper in the part (below a
+                # top skin, above a bottom one): at the skin's own mid-plane the
+                # 3D distance is capped by the skin's face, half a layer away.
+                band = node.perimeters * node.width
+                hs = np.where(fs[1] > 0.0, hc0 - band - L, hc0 + band + L)
+                fp = evaluate(node.child, q - a * (hq - hs)[:, None])
+                sp = np.where(fp > -band, np.maximum(-fp, 0.0), (q * raster).sum(axis=1))
+                best = best + np.where(skin, node.ridge * 0.5 * (1.0 - np.cos(2.0 * np.pi * sp / node.width)), 0.0)
+            base[near] = best
+        t = h / L - np.floor(h / L) - 0.5
+        base = base + node.seam * 4.0 * t * t
+    if m == "powder" and node.rough > 0.0:
+        near = np.abs(c) < L + 4.0 * node.rough * (1.0 + node.downskin)
+        if near.any():
+            q = p[near]
+            val, amp, freq = np.zeros(len(q)), 1.0, 1.0
+            for _ in range(3):
+                val = val + amp * noise_points(q * (node.rough_scale * freq))
+                freq *= 2.0
+                amp *= 0.5
+            down = np.maximum(-(_finish_normal(node.child, q) * a).sum(axis=1), 0.0)
+            base[near] = base[near] + node.rough * val * (1.0 + node.downskin * down)
+    return base
+
+
 def _bend(node, p):
     c = np.asarray(node.pivot)
     q, f = bend_points(p - c, node.k)
@@ -604,7 +696,7 @@ _EVAL = {
     n.Sphere: _sphere, n.Box: _box, n.GridLattice: _grid_lattice,
     n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
     n.FieldThickness: _field_thickness, n.FieldBlend: _field_blend,
-    n.Bend: _bend, n.Roughen: _roughen, n.Tile: _tile, n.PatternLinear: _pattern_linear,
+    n.Bend: _bend, n.Finish: _finish, n.Roughen: _roughen, n.Tile: _tile, n.PatternLinear: _pattern_linear,
     n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
     n.Shell: _shell, n.Custom: _custom,
     n.Union: _union, n.Subtract: _subtract, n.Intersect: _intersect,

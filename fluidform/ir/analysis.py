@@ -244,6 +244,11 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         c = np.asarray(node.pivot)
         world = (_corners(*b) - c) @ np.linalg.inv(S).T + c
         return world.min(axis=0), world.max(axis=0)
+    if t is n.Finish:
+        # Layering moves the surface out by at most half a layer; the grooves,
+        # ridges and grain only raise the field; scallops lower it by at most
+        # the cusp height.
+        return bounds(node.child, level + _finish_growth(node))
     if t is n.Roughen:
         # The noise sum is in [0, A) with A = 2 - 2^(1 - octaves): a positive
         # magnitude only raises the field (the set shrinks), a negative one
@@ -329,6 +334,34 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
 def _noise_sum(node):
     """Upper bound on sum(amp_i * noise_i): 1 + 1/2 + ... over the octaves."""
     return 2.0 - 2.0 ** (1 - max(int(round(node.octaves)), 0)) if node.octaves >= 1 else 0.0
+
+
+def _finish_growth(node):
+    """How far ``Finish`` can move its child's surface outward."""
+    if node.method == "cnc":
+        r, s = abs(node.ridge), abs(node.width)
+        return r - math.sqrt(max(r * r - 0.25 * s * s, 0.0))
+    return 0.5 * max(node.layer, 0.0)
+
+
+def _finish_slope(node):
+    """Upper bound on what ``Finish`` adds to its child's gradient: the groove
+    seam * 4 t^2 (slope 4 seam / layer), the ridges (pi ridge / width), three
+    octaves of grain times 1 + downskin, or the scallop's steepest flank. The
+    layered extrusion itself is no steeper than the child: each term is the
+    child at a fixed height, max'd and min'd with distances to planes."""
+    if node.method == "cnc":
+        r, s = abs(node.ridge), abs(node.width)
+        u = min(0.5 * s, 0.999 * r)
+        return u / math.sqrt(max(r * r - u * u, 1e-12))
+    out = 0.0
+    if node.layer > 0.0:
+        out += 4.0 * abs(node.seam) / node.layer
+    if node.method == "fdm" and node.width > 0.0:
+        out += math.pi * abs(node.ridge) / node.width
+    if node.method == "powder":
+        out += abs(node.rough) * (1.0 + abs(node.downskin)) * abs(node.rough_scale) * 1.5 * math.sqrt(3.0) * 3
+    return out
 
 
 def _noise_slope(node):
@@ -437,6 +470,8 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         # gradient of order pitch / (2 pi rho), unbounded toward the axis. The
         # curvilinear gyroids divide by a first-order gradient estimate.
         return native
+    if t is n.Finish:
+        return lipschitz(node.child, region, native) + _finish_slope(node)
     if t is n.Roughen:
         return lipschitz(node.child, region, native) + _noise_slope(node)
     if t is n.Bend:

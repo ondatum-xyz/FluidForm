@@ -50,6 +50,9 @@ _EXPORTS = {
     **{n: "evolving_section" for n in (
         "EvolvingSection", "SectionStrip", "SplittingSection", "MazeSection",
         "DiscSplittingSection", "TransitionSection", "ChainSection", "FingeringSection")},
+    # Production finishes (render only)
+    **{n: "finishes" for n in (
+        "FDMFinish", "PowderBedFinish", "ResinFinish", "MachinedFinish", "ProductionFinish")},
     # Export and analysis
     "MarchingCubes": "marching_cubes", "SceneVoxelizer": "voxelizer",
     "PrintabilityAnalyser": "printability", "PrintabilityReport": "printability",

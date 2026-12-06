@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Production finishes (#221).** `obj.set_finish(...)` renders a part as it would come out of a machine:
+  `FDMFinish` (layers extruded from the mid-layer section so slopes step, a groove at each layer line, perimeter
+  loops and an alternating raster on exposed skins), `PowderBedFinish` (fine layers, grain, heavier on downskins),
+  `ResinFinish` (very fine layers) and `MachinedFinish` (ball-end scallops on faces turned toward the tool). Render
+  only: the renderer wraps the object's tree in a new `ir.nodes.Finish` node (NumPy and WGSL), while `to_ir()`,
+  `evaluate`, the bakes and every export keep the designed surface. Scene files save the finish. The node's
+  bounds and Lipschitz bound are in `ir.analysis`, so the tracer's step guard covers it. New page
+  `wiki/Production-Finishes.md`, new example `Examples/Features/example_production_finishes.py`, new suite `wgsl_finishes`.
+
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,
