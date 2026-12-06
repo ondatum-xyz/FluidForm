@@ -25,6 +25,7 @@ from .materials import (
 from .loads import (
     VoxelGrid, LoadCase, FixedSupport, Force, Pressure, Gravity, RasterisedLoads, region_distance,
 )
+from .fea import FEAResult, analyse, solve, voxelise
 
 __all__ = [
     "G_MM_S2", "LIBRARY", "EOS_LIBRARY", "MechanicalMaterial", "get_material", "list_materials",
@@ -32,5 +33,5 @@ __all__ = [
     "EOS_ALSI10MG_AS_BUILT_Z", "EOS_ALSI10MG_AS_BUILT_XY", "EOS_ALSI10MG_T6_Z", "EOS_ALSI10MG_T6_XY",
     "EOS_ALSI10MG_STRESS_RELIEVED",
     "VoxelGrid", "LoadCase", "FixedSupport", "Force", "Pressure", "Gravity", "RasterisedLoads",
-    "region_distance",
+    "region_distance", "FEAResult", "analyse", "solve", "voxelise",
 ]

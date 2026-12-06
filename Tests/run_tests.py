@@ -663,6 +663,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue114_s2_fea",
+        "file":    "test_issue114_s2_fea.py",
+        "desc":    "Voxel linear-elastic FEA (#114 S2/S3): brick element, patch test, cantilever vs Timoshenko, plate with a hole vs Kirsch, thick cylinder vs Lame, multigrid vs Jacobi, analyse() from parts with two materials and gravity",
+        "timeout": 600,
+    },
+    {
         "name":    "example_basic_new",
         "file":    "test_example_basic_new.py",
         "desc":    "New Basic examples: grid edits (shelled base has top and bottom walls, holes open and walled, gusset survives the fillet), printability (overhangs found, a small fraction), export (watertight STL at the analytic volume, three exact STEP solids, JSON reloads)",
