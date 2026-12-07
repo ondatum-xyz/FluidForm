@@ -9,7 +9,7 @@ checked with `analyse_lattice` (lattice metrology):
    porosity steps from 50% at the rim to 66% at the centre, as cortical bone
    gives way to cancellous. The rim carries the load; the open core lets
    bone and blood vessels grow in.
-2. **Lattice interbody cage.** A spinal-fusion-style block, 26 x 11 x 10 mm:
+2. **Lattice interbody cage.** A spinal-fusion-style block, 26 x 10 x 11 mm (10 mm tall):
    a solid frame (smooth faces to bear on and to grip), a lattice core open
    top and bottom so bone can bridge the two vertebrae through it, and a
    threaded-tool hole in the insertion end.

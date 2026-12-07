@@ -181,20 +181,74 @@ def _diameters(lt_voxels: np.ndarray, cell: float) -> np.ndarray:
     """Local-thickness radius in voxels -> diameter in mm.
 
     The distance transform runs from voxel centre to the nearest centre on
-    the other side. Measured on slabs, rods and spheres at random offsets to
-    the grid, that radius is within about half a voxel of the true one with
-    no consistent bias either way, so the diameter is twice it.
+    the other side, so the diameter is quantised to the grid. Measured on
+    walls, rods and spheres 1.2-2.8 mm across at random offsets to the grid
+    (60 voxels over 6 mm), the diameter is within about one and a half
+    voxels of the true one, and the error depends on the shape: flat walls
+    read a few tenths of a voxel thick on average, round rods about 0.6 of
+    a voxel thin, and spheres (solid or pore) about 0.9 of a voxel small.
+    No correction is applied.
     """
     return 2.0 * lt_voxels * cell
 
 
+def _clip_triangles(tri: np.ndarray, axis: int, bound: float, keep_below: bool) -> np.ndarray:
+    """Clip triangles (m x 3 x 3) to one side of the plane ``x[axis] = bound``.
+    A triangle with one vertex kept becomes one triangle, one with two kept
+    a quad (two triangles)."""
+    if len(tri) == 0:
+        return tri
+    s = (tri[:, :, axis] - bound) * (1.0 if keep_below else -1.0)
+    keep = s <= 0.0
+    k = keep.sum(axis=1)
+    out = [tri[k == 3]]
+    for n_keep in (1, 2):
+        sel = k == n_keep
+        if not sel.any():
+            continue
+        t, ss, kk = tri[sel], s[sel], keep[sel]
+        # Roll each triangle so the odd vertex (the one kept, or the one
+        # dropped) comes first.
+        odd = np.argmax(kk if n_keep == 1 else ~kk, axis=1)
+        idx = (odd[:, None] + np.arange(3)[None, :]) % 3
+        t = np.take_along_axis(t, idx[:, :, None], axis=1)
+        ss = np.take_along_axis(ss, idx, axis=1)
+        a, b, c = t[:, 0], t[:, 1], t[:, 2]
+        pab = a + (b - a) * (ss[:, 0] / (ss[:, 0] - ss[:, 1]))[:, None]
+        pac = a + (c - a) * (ss[:, 0] / (ss[:, 0] - ss[:, 2]))[:, None]
+        if n_keep == 1:
+            out.append(np.stack([a, pab, pac], axis=1))
+        else:
+            out.append(np.stack([pab, b, c], axis=1))
+            out.append(np.stack([pab, c, pac], axis=1))
+    return np.concatenate(out, axis=0)
+
+
 def _surface_area(sdf: np.ndarray, cell: float) -> float:
+    """Area of the zero level set inside the region, from ``sdf`` sampled
+    at the region's voxel centres plus one voxel beyond each face.
+
+    Marching cubes only reaches from the first voxel centre to the last, so
+    on the region's own samples it stops half a voxel short of every face
+    and loses that shell of surface (2.5-7% of the area on the test
+    shapes). The surface is meshed one voxel further out instead and the
+    triangles are clipped exactly at the region's faces.
+    """
     from skimage import measure
 
     if not ((sdf < 0).any() and (sdf > 0).any()):
         return 0.0
     verts, faces, _, _ = measure.marching_cubes(sdf, level=0.0, spacing=(cell,) * 3)
-    return float(measure.mesh_surface_area(verts, faces))
+    # The region spans [0.5, n - 1.5] voxels in these grid coordinates.
+    lo = 0.5 * cell
+    hi = (np.asarray(sdf.shape) - 1.5) * cell
+    tri = verts[faces].astype(np.float64)
+    for axis in range(3):
+        tri = _clip_triangles(tri, axis, lo, keep_below=False)
+        tri = _clip_triangles(tri, axis, hi[axis], keep_below=True)
+    if len(tri) == 0:
+        return 0.0
+    return 0.5 * float(np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1).sum())
 
 
 def _region_and_sdf(target, region, resolution, margin=0.0):
@@ -220,7 +274,9 @@ def _region_and_sdf(target, region, resolution, margin=0.0):
     cell = float(np.max(hi - lo)) / resolution
     shape = np.maximum(np.round((hi - lo) / cell).astype(int), 1)
     hi = lo + shape * cell
-    pad = int(math.ceil(max(float(margin), 0.0) * resolution))
+    # At least one voxel beyond each face, for the surface area (see
+    # `_surface_area`); the local thickness only looks ``margin`` past them.
+    pad = max(int(math.ceil(max(float(margin), 0.0) * resolution)), 1)
     shape = shape + 2 * pad
     origin = lo + (0.5 - pad) * cell
     if is_scene:
@@ -266,9 +322,12 @@ def analyse_lattice(target, region=None, resolution: int = 128,
         Sizes are accurate to one or two voxels: ball centres sit on voxel
         centres, so a curved pore whose centre falls between them reads up
         to about two voxels small. A strut or pore cut by the region's faces
-        is sized whole when ``margin`` reaches past it. The solid is taken as 26-connected
-        and the void as 6-connected, the usual pairing, so pores that touch
-        only at an edge or a corner count as separate pores.
+        is sized whole when ``margin`` reaches past it. Pores are found by
+        labelling the void with 6-connectivity (face neighbours only), so
+        pores that touch only at an edge or a corner count as separate pores;
+        the solid isn't labelled. The surface area is meshed by marching
+        cubes and clipped at the region's faces (within about 0.2% of the
+        gyroid minimal surface's at 32 voxels a period).
 
     Example:
         ```python
@@ -283,16 +342,21 @@ def analyse_lattice(target, region=None, resolution: int = 128,
 
     lo, hi, cell, sdf_all, pad = _region_and_sdf(target, region, int(resolution), margin)
     crop = tuple(slice(pad, n - pad) for n in sdf_all.shape)
-    solid_all = sdf_all < 0.0
-    pore_d = _diameters(_local_thickness(~solid_all), cell)[crop]
-    strut_d = _diameters(_local_thickness(solid_all), cell)[crop]
-    sdf = sdf_all[crop]
-    solid = solid_all[crop]
+    # The sizes look only ``margin`` past the region (at least one voxel is
+    # always sampled beyond it, for the surface area).
+    want = int(math.ceil(max(float(margin), 0.0) * int(resolution)))
+    extra = pad - want
+    inner = tuple(slice(extra, n - extra) for n in sdf_all.shape)
+    crop_t = tuple(slice(want, n - want) for n in sdf_all[inner].shape)
+    solid_t = sdf_all[inner] < 0.0
+    pore_d = _diameters(_local_thickness(~solid_t), cell)[crop_t]
+    strut_d = _diameters(_local_thickness(solid_t), cell)[crop_t]
+    solid = (sdf_all < 0.0)[crop]
     void = ~solid
     n = solid.size
     region_volume = float(np.prod(hi - lo))
     solid_fraction = float(solid.sum()) / n
-    area = _surface_area(sdf, cell)
+    area = _surface_area(sdf_all[tuple(slice(pad - 1, n - pad + 1) for n in sdf_all.shape)], cell)
     pore_stats = SizeStats.of(pore_d[void])
     strut_stats = SizeStats.of(strut_d[solid])
 
