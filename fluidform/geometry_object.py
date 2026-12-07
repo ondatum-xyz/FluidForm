@@ -541,6 +541,88 @@ class GeometryObject:
                          "surface_roughen", scale=scale_, magnitude=magnitude_, octaves=octaves_)
         return self
     
+    def displace(self, pattern, depth: float = 0.4, size=4.0, mapping: str = "triplanar", axis="z",
+                 angle: float = 0.0, offset=(0.0, 0.0), radius: float = None,
+                 sharpness: float = 4.0) -> "GeometryObject":
+        """Texture the surface with a height map: it moves out along its normal by
+        ``depth`` (mm) times the height, in for a negative ``depth``. The texture is
+        part of the shape, so it renders, combines and exports.
+
+        The surface steps a little more finely near the texture: the field is
+        divided by a bound on the texture's slope there, so it stays a true
+        lower bound on the distance. A soft map (``HeightMap.blurred``) traces faster.
+
+        Parameters
+        ----------
+        pattern : a ``fluidform.textures.HeightMap`` (``knurl()``, ``hexagons()``,
+                  ``text("ABC")``, ``image(path)``, ...), or a pattern's name ("knurl").
+        depth   : mm at height 1: positive raises the pattern, negative engraves it.
+        size    : a tile's width in mm, or (width, height); a number keeps the
+                  map's aspect. For text and pictures, their width.
+        mapping : "triplanar" (every face, blended at the edges), "planar" (faces
+                  turned toward ``axis``: a label, a logo on a lid) or "cylindrical"
+                  (round ``axis``: a knurled knob; a pattern fits whole tiles round
+                  the circumference, text and pictures keep their width).
+        axis    : "x", "y", "z", "-z", ... or a vector, in the object's own frame.
+        angle   : degrees the pattern turns about ``axis``.
+        offset  : (u, v) mm the pattern moves across the plane (planar) or along
+                  the axis (cylindrical v).
+        radius  : the cylinder's radius for "cylindrical" (default: from the
+                  object's box).
+        sharpness : how quickly "triplanar" hands over between faces.
+
+        """
+        from . import textures
+        from .ir import analysis
+        from .ir import displace as _disp
+        if isinstance(pattern, str):
+            hm = textures.from_spec({"kind": pattern})
+        elif isinstance(pattern, dict):
+            hm = textures.from_spec(pattern)
+        elif isinstance(pattern, textures.HeightMap):
+            hm = pattern
+        else:
+            raise TypeError("pattern is a HeightMap, a pattern name or a HeightMap.spec")
+        if mapping not in _irn.Displace.MAPPINGS:
+            raise ValueError(f"mapping must be one of {_irn.Displace.MAPPINGS}, got {mapping!r}")
+        if np.ndim(size) == 0:
+            su = float(size)
+            sv = su * hm.aspect
+        else:
+            su, sv = (float(v) for v in size)
+        if su <= 0 or sv <= 0:
+            raise ValueError("size must be positive")
+        depth_ = float(depth)
+        if depth_ == 0.0:
+            raise ValueError("depth must not be 0")
+        tap = max(4.0 * abs(depth_), 1e-3)
+        slope, texels = hm.slope(), hm.shape
+        frame = _displace_frame(axis, float(angle))
+        offset_ = tuple(float(v) for v in offset)
+        radius_ = None if radius is None else float(radius)
+        sharp = float(sharpness)
+
+        def op(base):
+            q = tuple(float(v) for v in getattr(self, "orientation", (0.0, 0.0, 0.0, 1.0)))
+            rows = analysis._rotate(np.asarray(frame), q)           # the frame's axes, in the world
+            c = np.asarray(self._ir_pivot(), np.float64) + offset_[0] * rows[0] + offset_[1] * rows[1]
+            R0 = radius_
+            if mapping == "cylindrical" and R0 is None:
+                b = analysis.bounds(base)
+                if b is None:
+                    raise ValueError("give displace a radius: the object's box is unknown")
+                local = (analysis._corners(*b) - c) @ rows.T
+                R0 = 0.25 * float(np.ptp(local[:, 0]) + np.ptp(local[:, 1]))
+            R0 = 1.0 if R0 is None else R0
+            lip = _disp.lipschitz(mapping, depth_, tap, (su, sv), slope, texels, sharp, R0, hm.repeat)
+            return _irn.Displace(base, hm.volume, tuple(c), tuple(rows.ravel()), (su, sv), depth_, sharp, R0,
+                                 tap, tap, lip, mapping, int(hm.repeat))
+
+        self._ir_record(op, "displace", pattern=hm.spec if hm.spec is not None else hm, depth=depth_,
+                        size=(su, sv), mapping=mapping, axis=axis if isinstance(axis, str) else tuple(axis),
+                        angle=float(angle), offset=offset_, radius=radius_, sharpness=sharp)
+        return self
+
     # ── Domain Repetition / Instancing ────────────────────────────────────────
 
     def tile(self, period_x: float = None, period_y: float = None,
@@ -715,3 +797,30 @@ class GeometryObject:
         half_t = float(thickness) * 0.5
         self._ir_record(lambda base: _irn.Shell(base, half_t), "thicken", thickness=float(thickness))
         return self
+
+
+_DISPLACE_U = {"z": (1, 0, 0), "+z": (1, 0, 0), "-z": (-1, 0, 0), "y": (1, 0, 0), "+y": (1, 0, 0),
+               "-y": (1, 0, 0), "x": (0, 0, -1), "+x": (0, 0, -1), "-x": (0, 0, 1)}
+
+
+def _displace_frame(axis, angle_deg):
+    """Rows (3, 3): the pattern's u, v and normal axes in the object's frame."""
+    if isinstance(axis, str):
+        a = axis.strip().lower()
+        if a not in _DISPLACE_U:
+            raise ValueError(f"axis is one of {sorted(_DISPLACE_U)} or a vector, got {axis!r}")
+        z = np.zeros(3)
+        z["xyz".index(a[-1])] = -1.0 if a.startswith("-") else 1.0
+        # u as a reader facing the face sees "right": up is +y on the side faces
+        # and away from +z on the top and bottom
+        x = np.asarray(_DISPLACE_U[a], np.float64)
+    else:
+        z = np.asarray(axis, np.float64)
+        z = z / np.linalg.norm(z)
+        helper = np.array([1.0, 0.0, 0.0]) if abs(z[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        x = helper - z * float(helper @ z)
+        x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    t = math.radians(angle_deg)
+    x, y = math.cos(t) * x + math.sin(t) * y, -math.sin(t) * x + math.cos(t) * y
+    return np.stack([x, y, z])

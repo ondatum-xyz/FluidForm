@@ -82,6 +82,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
   repairs are grid patches on the analytic design, and the original object is unchanged. New module
   `fluidform/production.py`, new example `Examples/Features/example_production_limits.py`, new suite
   `production_limits`.
+- **Surface textures: height maps displaced into the shape.** `obj.displace(pattern, depth, size, mapping)` moves a
+  part's surface along its normal by `depth` times a height map, so grips, knurls, tiles and lettering are real
+  geometry that exports to STL. `fluidform.textures` makes the maps: `knurl`, `ribs`, `hexagons`, `dimples`,
+  `voronoi` (all tile seamlessly), `text` (IBM Plex Sans) and `image` (a picture file or array). Mappings: `planar`
+  (faces toward an axis), `triplanar` (every face, blended at edges) and `cylindrical` (whole tiles of a pattern
+  round an axis; text and pictures keep their width). A new IR node, `Displace`, runs on NumPy and WGSL; near the
+  surface it divides by a bound on the texture's slope, and the result is checked to be a 1-Lipschitz lower bound on
+  the true distance. Scene files store patterns, text (the default font by name, not path) and image files, with
+  their `blurred()` / `inverted()` steps replayed in order, so they reload to the bit. New manual page: Surface
+  Textures; example `Examples/Features/example_surface_textures.py`; suite `displacement_maps`.
 
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with

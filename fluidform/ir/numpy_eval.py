@@ -665,6 +665,11 @@ def _finish(node, p):
     return base
 
 
+def _displace(node, p):
+    from . import displace
+    return displace.evaluate(node, p, lambda q: evaluate(node.child, q))
+
+
 def _bend(node, p):
     c = np.asarray(node.pivot)
     q, f = bend_points(p - c, node.k)
@@ -752,7 +757,7 @@ _EVAL = {
     n.Sphere: _sphere, n.Box: _box, n.GridLattice: _grid_lattice,
     n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
     n.FieldThickness: _field_thickness, n.FieldBlend: _field_blend,
-    n.Bend: _bend, n.Finish: _finish, n.Roughen: _roughen, n.Tile: _tile, n.PatternLinear: _pattern_linear,
+    n.Bend: _bend, n.Finish: _finish, n.Roughen: _roughen, n.Displace: _displace, n.Tile: _tile, n.PatternLinear: _pattern_linear,
     n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
     n.Shell: _shell, n.Custom: _custom,
     n.Union: _union, n.Subtract: _subtract, n.Intersect: _intersect,

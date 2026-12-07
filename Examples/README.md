@@ -37,7 +37,7 @@ python Tests/run_examples_headless.py
 3. `Basic/example_transforms.py` — placing, rotating, warping and repeating
 4. `Basic/example_materials.py` — how objects look
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
-6. `Basic/example_noise.py` — surface noise
+6. `Basic/example_noise.py` — surface noise (and `Features/example_surface_textures.py` for designed textures)
 7. `Basic/example_pipes.py`, `Basic/example_evolving_section.py`, `Basic/example_fractal_manifold.py`, `Basic/example_pipe_fittings.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
 8. `Basic/example_grid_edits.py`, `Basic/example_slicing.py`, `Basic/example_printability.py`, `Basic/example_min_feature.py`, `Basic/example_export.py` — editing, inspecting, checking and exporting a part
 9. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
@@ -478,6 +478,13 @@ CNC limits (`obj.check_production()`): overhangs, thin walls, narrow gaps and
 trapped voids tinted, and the part as a 3 mm ball-end mill leaves it. Run with
 `--optimise` to print what `optimise_for_production()` would change.
 Startup: about 10 s.
+
+### `Features/example_surface_textures.py`
+**Surface Textures** — height maps displaced into the shape with
+`displace()`: a knob with a diamond knurl wrapped round it, a block tiled
+with hexagons on every face, raised lettering on a plate and a ball with
+engraved cells. `--render PATH [--quick]` saves a picture; `--stl PATH`
+exports the knob. See the manual's Surface Textures page.
 
 ---
 

@@ -90,7 +90,7 @@ Every operator applied to an object is saved, in order, and replayed on load.
 | Group | Operators |
 |---|---|
 | CSG | `union`, `subtraction`, `intersection`. The other operand is saved inside the entry, with its own chain. |
-| Deformations | `apply_twist`, `apply_bend`, `apply_shear`, `surface_roughen` |
+| Deformations | `apply_twist`, `apply_bend`, `apply_shear`, `surface_roughen`, `displace` (patterns, text and image files; not array height maps) |
 | Patterns | `tile`, `apply_pattern_linear`, `apply_pattern_grid`, `apply_pattern_circular` |
 | Shells | `as_surface`, `thicken` |
 

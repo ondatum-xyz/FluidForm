@@ -141,7 +141,7 @@ _CSG_METHODS = {"union": 1, "subtraction": 2, "intersection": 3}
 _OP_METHODS = set(_CSG_METHODS) | {
     "surface_roughen", "tile", "apply_twist", "apply_bend", "apply_shear",
     "apply_pattern_linear", "apply_pattern_grid", "apply_pattern_circular",
-    "as_surface", "thicken",
+    "as_surface", "thicken", "displace",
 }
 
 # Newest file format load_scene() reads. 2 added the per-object "ops" list
@@ -172,6 +172,8 @@ def _unsavable_reason(obj, n_calls=None) -> Optional[str]:
     for call in calls:
         if call is None or call["method"] not in _OP_METHODS:
             return "it carries an operator scene files can't store"
+        if call["method"] == "displace" and not isinstance(call["kwargs"].get("pattern"), dict):
+            return "its displace() height map is an array (scene files store patterns, text and image files)"
         if call["method"] in _CSG_METHODS:
             operand = call.get("operand")
             if operand is None:

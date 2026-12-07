@@ -14,7 +14,7 @@ See Docs/SDF_IR.md.
 ``GeometryObject`` operators (``union``, ``apply_twist``, ``thicken``, ...)
 record IR nodes; ``obj.to_ir()`` returns the tree.
 """
-from .nodes import (Bend, Finish, Roughen, Box, PatternCircular, PatternGrid, PatternLinear, Tile, Cone, CurvilinearGyroid, CutHollowSphere, CutSphere, Cylinder, DeathStar,
+from .nodes import (Bend, Finish, Roughen, Displace, Box, PatternCircular, PatternGrid, PatternLinear, Tile, Cone, CurvilinearGyroid, CutHollowSphere, CutSphere, Cylinder, DeathStar,
                     Ellipsoid, FieldBlend, FieldThickness, FischerKoch, Gyroid, GridLattice, GridSDF, FractalTree, Slab, GizmoAxes, PointSet, FluidSet, SectionSolid, GyroidShell, Helix, HexPrism, Intersect, Custom,
                     Lidinoid, Link, Neovius, Node, Octahedron, Pipe, Pyramid,
                     RoundCone, RoundedBox, RoundedCylinder, SchwarzD, SchwarzP, Shear,
@@ -23,7 +23,7 @@ from .nodes import (Bend, Finish, Roughen, Box, PatternCircular, PatternGrid, Pa
                     structural_key, walk)
 
 __all__ = ["Node", "Sphere", "Box", "Transform", "Twist", "Shear", "Shell", "Custom",
-           "Bend", "Finish", "Roughen", "Tile", "PatternLinear", "PatternGrid", "PatternCircular",
+           "Bend", "Finish", "Roughen", "Displace", "Tile", "PatternLinear", "PatternGrid", "PatternCircular",
            "Union", "Subtract", "Intersect", "structural_key", "param_values", "walk",
            # primitives
            "Torus", "Cylinder", "Pipe", "RoundedBox", "Ellipsoid", "RoundedCylinder",

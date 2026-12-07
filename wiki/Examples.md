@@ -72,6 +72,7 @@ These take no arguments unless noted.
 | `example_structural_optimisation.py` | A topology-optimised bridge beside a stress-graded gyroid beam ([Structural Optimisation](Structural-Optimisation.md)). It runs the optimisation first, which takes a minute or two; `--report`, `--render PATH` and `--printable` are optional. |
 | `example_production_finishes.py` | One part as designed and with the FDM, powder bed, resin and machined finishes. |
 | `example_production_limits.py` | One awkward part checked against FDM, powder bed and CNC limits: tinted violations, and the part as a mill leaves it. |
+| `example_surface_textures.py` | A knurled knob, a hex-tiled block, raised lettering and an engraved ball ([Surface Textures](Surface-Textures.md)). `--render PATH` and `--stl PATH` are optional. |
 
 ## Advanced
 
