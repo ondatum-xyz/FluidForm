@@ -31,6 +31,7 @@ import dataclasses
 import datetime
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -123,9 +124,26 @@ def _not_rebuildable(scene) -> list:
     return reasons
 
 
-def make_record(scene, files, export: dict) -> dict:
+def _relative_path(f, record_path) -> str:
+    """``f`` relative to the folder the record is written to (POSIX
+    separators), or just its name when there's no record path or no
+    relative path to it (another drive)."""
+    if record_path is None:
+        return Path(f).name
+    try:
+        return Path(os.path.relpath(Path(f).resolve(), Path(record_path).resolve().parent)).as_posix()
+    except ValueError:
+        return Path(f).name
+
+
+def make_record(scene, files, export: dict, record_path=None) -> dict:
     """The build record for ``files`` just exported from ``scene`` with the
-    settings in ``export`` (``kind`` plus that export's arguments)."""
+    settings in ``export`` (``kind`` plus that export's arguments).
+
+    Each file is stored by name and, as ``path``, relative to the folder of
+    ``record_path`` (where the record will be written), so `verify` finds
+    the files wherever the record sits and the record holds no absolute
+    paths."""
     from .scene_io import scene_to_dict
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")          # skipped objects are named below instead
@@ -137,7 +155,8 @@ def make_record(scene, files, export: dict) -> dict:
         "created": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "software": software(),
         "export": dict(export),
-        "files": [{"name": Path(f).name, "bytes": Path(f).stat().st_size, "sha256": content_sha256(f),
+        "files": [{"name": Path(f).name, "path": _relative_path(f, record_path),
+                   "bytes": Path(f).stat().st_size, "sha256": content_sha256(f),
                    "mesh": _mesh_stats(f)} for f in files],
         "rebuildable": not reasons,
         "not_rebuildable_because": reasons,
@@ -157,14 +176,16 @@ def write_record(record: dict, path) -> str:
 def record_export(scene, files, export: dict, record) -> Optional[str]:
     """What the export functions call: write the record for ``files`` when
     ``record`` is True (beside the first file, ``<file>.build.json``, or
-    ``export["base"] + .build.json`` for a multi-file export) or a path."""
+    ``<base>.build.json`` in the same folder for a multi-file export, whose
+    ``export["base"]`` is the base file name) or a path."""
     if not record or not files:
         return None
     if record is True:
-        path = (export["base"] + SUFFIX) if "base" in export else (str(files[0]) + SUFFIX)
+        first = Path(files[0])
+        path = (first.parent / (Path(export["base"]).name + SUFFIX)) if "base" in export else Path(str(first) + SUFFIX)
     else:
-        path = record
-    return write_record(make_record(scene, files, export), path)
+        path = Path(record)
+    return write_record(make_record(scene, files, export, record_path=path), path)
 
 
 # ── Checking ────────────────────────────────────────────────────────────────
@@ -206,13 +227,18 @@ def _load(record_or_path) -> tuple:
 
 
 def verify(record_or_path, directory=None) -> CheckResult:
-    """Check the files a record names, in ``directory`` (default: the
-    record's own folder), against their recorded hashes."""
+    """Check the files a record names against their recorded hashes.
+
+    The files are looked for where the record says, relative to the
+    record's own folder (so a record written away from its files still
+    finds them), or by name in ``directory`` when one is given."""
     record, here = _load(record_or_path)
-    directory = Path(directory or here or ".")
     checks = []
     for f in record["files"]:
-        p = directory / f["name"]
+        if directory is not None:
+            p = Path(directory) / f["name"]
+        else:
+            p = Path(here or ".") / f.get("path", f["name"])
         checks.append(FileCheck(f["name"], f["sha256"], content_sha256(p) if p.exists() else None))
     return CheckResult(checks)
 

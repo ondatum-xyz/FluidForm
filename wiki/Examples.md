@@ -86,7 +86,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
 | `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
 | `example_porous_implant.py` | A graded gyroid bone scaffold and a lattice interbody cage, checked with lattice metrology. Design studies, not medical devices. |
-| `example_cold_plate.py` | A copper liquid cold plate with a gyroid graded towards the hot spot, compared with a skived-fin plate. |
+| `example_cold_plate.py` | A copper liquid cold plate with a gyroid graded towards the hot spot, compared with a skived-fin plate: lower thermal resistance at the same flow, higher at the same pressure drop. |
 
 Command line arguments:
 

@@ -374,7 +374,7 @@ cable bundle as unprinted references.
 **Porous Implant Design Studies**: two Ti-6Al-4V lattice parts of the kind
 printed for bone ingrowth. A 10 x 12 mm **graded scaffold** of skeletal
 gyroid, three radial zones stepping from 50% porosity at the rim to 66% in
-the core; and a 26 x 11 x 10 mm **interbody cage**, a solid frame with a
+the core; and a 26 x 10 x 11 mm (10 mm tall) **interbody cage**, a solid frame with a
 tool hole round a lattice core open top and bottom. Each zone's thickness is
 solved for its target porosity, then `analyse_lattice` measures it: pores
 0.74-0.91 mm and struts 0.34-0.46 mm (median), every pore open, no closed
@@ -387,19 +387,25 @@ cleared.
 ### `Advanced/example_cold_plate.py`
 **Lattice Cold Plate**: a 60 x 60 x 8 mm copper liquid cold plate for a
 300 W package on a 40 x 40 mm die. Water crosses a 4 mm skeletal-gyroid
-cavity from one plenum to the other; the gyroid ties base to lid, so every
-wall is a fin fed from both faces. It is graded towards the hot spot: 58%
-porosity over the die, 66% outside, each zone measured with
-`analyse_lattice` (porosity, wetted area per volume, struts 0.31-0.38 mm,
-pores 0.79-0.84 mm). `--report` models the lattice as a porous medium
-(Wakao & Kaguei heat transfer, Ergun pressure drop, porous-fin efficiency,
-effectiveness-NTU) against a skived-fin plate in the same envelope (Shah &
-London ducts): at 1 L/min the lattice gives 8% lower thermal resistance at
-about twice the pressure drop, and the water's own heat capacity sets most
-of the resistance of both. Reduced-order estimates for comparing designs,
-not a validation (issue #308 tracks CFD). `--stl PATH` writes an STL with a
-build record beside it; `--3mf PATH` writes the plate at print resolution
-(0.1 mm grid simplified to 0.01 mm: 1.5 million triangles, 16 MB).
+cavity from one plenum to the other. The gyroid ties base to lid, but only
+the base is heated, so each wall is one fin of the cavity's full height fed
+from the base, with an adiabatic tip at the lid. It is graded towards the
+hot spot: 58% porosity in a 28 mm disc at the centre of the die, 66%
+outside, each zone measured with `analyse_lattice` (porosity, wetted area
+per volume, struts 0.31-0.38 mm, pores 0.79-0.84 mm). `--report` models the
+lattice as a porous medium (Wakao & Kaguei heat transfer, Ergun pressure
+drop, porous-fin efficiency, effectiveness-NTU) against a skived-fin plate
+in the same envelope (Shah & London ducts), counting the wetted floor for
+both and the unheated lid for neither. At the same 1 L/min the lattice gives
+about 9% lower thermal resistance (0.0204 against 0.0224 K/W) at about 2.2
+times the pressure drop; at the same pressure drop the skived plate, taking
+about 2.2 L/min, wins (0.017 K/W). So the lattice suits a loop whose flow is
+fixed and whose pressure is cheap, and the skived plate a pump-limited one.
+The water's own heat capacity sets most of the resistance of both.
+Reduced-order estimates for comparing designs, not a validation (issue #308
+tracks CFD). `--stl PATH` writes an STL with a build record beside it;
+`--3mf PATH` writes the plate at print resolution (0.1 mm grid simplified
+to 0.01 mm: 1.5 million triangles, 16 MB).
 
 ---
 

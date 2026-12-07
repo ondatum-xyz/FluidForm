@@ -2,6 +2,7 @@ import contextlib
 import itertools
 import logging
 import math
+import os
 
 import numpy as np
 import trimesh
@@ -391,7 +392,7 @@ class MarchingCubes:
         log.info(f"[MarchingCubes] Done — {len(written)} file(s) written.")
         if record:
             from .build_record import record_export
-            record_export(scene, written, dict({"kind": "stl-multi", "base": str(base_filename),
+            record_export(scene, written, dict({"kind": "stl-multi", "base": os.path.basename(str(base_filename)),
                                                 "resolution": int(resolution), "printed_only": bool(printed_only)},
                                                **_mesh_settings(tolerance, voxel)),
                           record)

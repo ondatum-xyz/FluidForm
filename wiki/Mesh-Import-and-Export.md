@@ -285,12 +285,12 @@ build_record.rebuild("part.stl.build.json").ok    # True: the scene rebuilds the
 |---|---|
 | `software` | FluidForm's version and git commit, `git_dirty` when the checkout had uncommitted changes, Python, the platform, and the versions of NumPy, SciPy, scikit-image, trimesh and wgpu. |
 | `export` | The export kind (`stl`, `stl-multi`, `3mf`, `step`) and its arguments; `tolerance` and `voxel` only when they were set. |
-| `files` | Each file's name, size and SHA-256, and for an STL or 3MF its triangle count, volume, area, bounding box and whether it is watertight. |
+| `files` | Each file's name, its `path` relative to the record's folder, its size and SHA-256, and for an STL or 3MF its triangle count, volume, area, bounding box and whether it is watertight. |
 | `scene` | The whole scene, in the [scene-file](Scene-Files.md) format. |
 | `geometry_sha256` | A hash of the objects and build volume only, so a moved camera keeps it and a moved object changes it. |
 | `rebuildable`, `not_rebuildable_because` | Whether the record can make the part again, and if not, why. |
 
-`rebuild` loads the record's scene, runs the same export into a temporary folder and compares the hashes. `verify` checks the files beside the record. From a shell, each exits 0 on a match and 1 otherwise:
+`rebuild` loads the record's scene, runs the same export into a temporary folder and compares the hashes. `verify` checks the files where the record says they are, relative to the record's own folder, so a record written elsewhere with `record=PATH` still finds them (`verify(record, directory)` looks by name in `directory` instead). Records hold no absolute paths: files are named relative to the record, and a multi-material export's `base` is a file name. From a shell, each exits 0 on a match and 1 otherwise:
 
 ```bash
 python -m fluidform.build_record verify part.stl.build.json
@@ -299,6 +299,7 @@ python -m fluidform.build_record rebuild part.stl.build.json
 
 Things to know:
 
+- Scene files keep each object's `printed` flag, so a `printed_only=True` export rebuilds the same part.
 - A record can rebuild only what a scene file can store. A `CustomSDF`, a `MeshObject`, a fluid or a [grid edit](Grid-Edits.md) makes `rebuildable` false and is named in `not_rebuildable_because`; the hashes and statistics are still recorded, so `verify` still works.
 - STEP files carry the write time and path in their `FILE_NAME` header line, so STEP hashes leave that line out.
 - A rebuild matches byte for byte with the same FluidForm and library versions. Across versions, compare the mesh statistics instead.

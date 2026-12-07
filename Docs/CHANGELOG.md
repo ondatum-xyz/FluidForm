@@ -20,10 +20,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   the export settings, the scene, and each file's hash and mesh statistics. `fluidform.build_record.verify`
   checks files against a record and `rebuild` makes them again from it (byte for byte for every export kind;
   `python -m fluidform.build_record`). A record names what it can't rebuild (a `CustomSDF`, a mesh, grid edits).
-  `scene_io` gains `scene_to_dict` / `scene_from_dict`. Suite `issue310_build_record`.
+  Records name their files relative to themselves (no absolute paths), so `verify` works wherever the record is
+  written. `scene_io` gains `scene_to_dict` / `scene_from_dict`, and scene files now keep each object's `printed`
+  flag (absent in older files: printed), so a `printed_only` export rebuilds too. Suite `issue310_build_record`.
 - **Lattice metrology (#311).** `analyse_lattice(target, region, resolution)` returns a `LatticeReport`:
   solid fraction and porosity, surface area per total and per solid volume, pore-size and strut-thickness
-  distributions (local thickness, `SizeStats`), interconnectivity and closed pores. Checked against a slab,
+  distributions (local thickness, `SizeStats`), interconnectivity and closed pores. The surface is meshed
+  one voxel past the region and clipped at its faces, so no boundary shell of area is lost (the slab's area
+  is exact, the gyroid minimal surface within 0.2% of Schoen's constant). Checked against a slab,
   a sealed sphere, Schoen's gyroid area constant, the manual's gyroid fractions and a grid lattice
   (suite `issue311_lattice_metrics`); documented under "Measuring a lattice" in Infills and Lattices.
 - **Porous implant design studies (#314).** `Examples/Advanced/example_porous_implant.py`: a graded
@@ -32,9 +36,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
   published targets (`--report`; suite `porous_implant`). Design studies, not medical devices.
 - **Lattice cold plate (#313).** `Examples/Advanced/example_cold_plate.py`: a printed copper cold plate whose
   gyroid is graded towards the die (58% to 66% porosity), measured with `analyse_lattice`, with a reduced-order
-  thermal and hydraulic report against a skived-fin plate (`--report`: 8% lower thermal resistance at about twice
-  the pressure drop at 1 L/min), printability checks, and `--stl` with a build record. Suite `cold_plate`;
-  in the advanced gallery.
+  thermal and hydraulic report against a skived-fin plate (`--report`: each wall a full-height fin fed from the
+  base, the lid unheated; at the same 1 L/min the lattice has about 9% lower thermal resistance at about 2.2 times
+  the pressure drop, but at the same pressure drop the skived plate is lower), printability checks, and `--stl`
+  with a build record. Suite `cold_plate`; in the advanced gallery.
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,

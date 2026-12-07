@@ -6,13 +6,15 @@ analyse_lattice reports solid fraction, surface area, pore and strut sizes
 and interconnectivity. Each check compares with a shape whose answer is known:
 
 L1  A 2 mm slab: strut thickness 2 mm (within a voxel), surface density
-    2 faces / region width, no closed pores
+    2 faces / region width (within 0.5%), no closed pores; a region under a
+    voxel thick still measures (marching cubes needs two samples per axis)
 L2  A sealed 4 mm spherical pore: one closed pore, interconnectivity 0,
     pore size 4 mm within three voxels (ball centres sit on voxel centres,
     and here the pore's centre is on a voxel corner: the worst case), closed
     volume = the sphere's
 L3  The gyroid minimal surface (sheet, thickness 0): area per volume
-    3.0915 / period (Schoen's constant) within 4%, solid fraction 0.5
+    3.0915 / period (Schoen's constant) within 0.5% (the mesh is clipped at
+    the region's faces, not half a voxel inside them), solid fraction 0.5
 L4  Gyroid solid fractions match the manual's table (skeletal 0.2 -> 0.13,
     sheet 0.5 -> 0.66); every gyroid labyrinth is open (interconnectivity 1)
 L5  Sizes scale with the period: doubling it doubles pore and strut sizes
@@ -61,11 +63,14 @@ def test_slab():
     _assert(abs(r.strut_thickness.median - 2.0) <= r.cell, "strut thickness 2 mm",
             f"{r.strut_thickness.median:.3f}, cell {r.cell:.3f}")
     _assert(abs(r.solid_fraction - 0.2) < 0.01, "solid fraction 0.2", f"{r.solid_fraction:.3f}")
-    _assert(abs(r.surface_density - 2 / 10.0) < 0.01, "surface density = two faces / 10 mm",
+    _assert(abs(r.surface_density - 2 / 10.0) < 0.001, "surface density = two faces / 10 mm",
             f"{r.surface_density:.4f}")
-    _assert(abs(r.specific_surface - 1.0) < 0.05, "specific surface = 2 faces / 2 mm",
+    _assert(abs(r.specific_surface - 1.0) < 0.01, "specific surface = 2 faces / 2 mm",
             f"{r.specific_surface:.4f}")
     _assert(r.n_closed_pores == 0 and r.interconnectivity == 1.0, "no closed pores")
+    thin = analyse_lattice(slab, ((-5, -4, -4), (5, 4, -3.95)), resolution=100)
+    _assert(abs(thin.surface_density - 2 / 10.0) < 0.002 and abs(thin.solid_fraction - 0.2) < 0.01,
+            "a region thinner than a voxel still measures", f"{thin.surface_density:.4f}")
 
 
 def test_closed_pore():
@@ -87,7 +92,7 @@ def test_minimal_surface():
     r = analyse_lattice(Gyroid(period=a, thickness=0.0, lattice_type="sheet"),
                         ((0, 0, 0), (2 * a, 2 * a, 2 * a)), resolution=96)
     expect = 3.0915 / a
-    _assert(abs(r.surface_density - expect) / expect < 0.04, "area per volume = 3.0915 / period",
+    _assert(abs(r.surface_density - expect) / expect < 0.005, "area per volume = 3.0915 / period",
             f"{r.surface_density:.4f} vs {expect:.4f}")
     _assert(abs(r.solid_fraction - 0.5) < 0.01, "solid fraction 0.5", f"{r.solid_fraction:.3f}")
 
