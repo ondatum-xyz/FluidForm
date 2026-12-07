@@ -201,6 +201,10 @@ def test_quality(wgsl_run):
     img = ws.path_trace(CAM, TGT, mats, lights, env, RES, samples=8, max_bounces=4, seed=1, denoise="fast")
     check("path_trace(denoise=...) gives a finite image in [0, 1]", img.shape == (*RES, 3)
           and bool(np.isfinite(img).all()) and float(img.min()) >= 0 and float(img.max()) <= 1)
+    on = ws.path_trace(CAM, TGT, mats, lights, env, RES, samples=8, max_bounces=4, seed=1, denoise=True)
+    off = ws.path_trace(CAM, TGT, mats, lights, env, RES, samples=8, max_bounces=4, seed=1, denoise=False)
+    check("path_trace(denoise=True) denoises ('high'); False leaves it noisy",
+          on.shape == off.shape and float(np.abs(on - off).mean()) > 1e-3)
 
 
 # ── N5 ──────────────────────────────────────────────────────────────────────
@@ -265,6 +269,24 @@ def test_viewer():
     sc.rt_denoise = False
     sc.render()
     check("turning it off stops denoising", v.session.denoising is None and not v.session.denoised)
+    # an OIDN failure mid-session: the frame carries on, the toggle goes off, one warning
+    from fluidform import denoise as dn
+    real = dn.denoise
+    def broken(*a, **k):
+        raise RuntimeError("device lost")
+    dn.denoise = broken
+    try:
+        sc.rt_denoise = True
+        for _ in range(24):
+            sc.render()        # must not raise
+        check("an OIDN failure doesn't end the frame", True)
+        sc.render()
+        check("and switches rt_denoise off", sc.rt_denoise is False and v.session.denoising is None
+              and v.session.denoise_error is None)
+    except Exception as e:
+        check("an OIDN failure doesn't end the frame", False, repr(e))
+    finally:
+        dn.denoise = real
 
 
 if __name__ == "__main__":

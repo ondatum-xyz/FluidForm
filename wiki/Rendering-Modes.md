@@ -67,12 +67,12 @@ scene.save_image("room.png", samples=16, denoise=True)   # or render_image(..., 
 scene.rt_denoise = True                                  # the window: the Render tab's Denoise toggle
 ```
 
-The path tracer hands OIDN the linear colour, before exposure and tone mapping, with two guides: the colour (albedo) and the facing (normal) of the first surface each pixel sees. The guides keep edges, textures and thin lattice struts sharp. Glass and other clear surfaces count as white in the albedo guide, as OIDN expects.
+The path tracer hands OIDN the linear colour, before exposure and tone mapping, with two guides: the colour (albedo) and the facing (normal) of the first surface each pixel sees. The guides keep edges, textures and thin lattice struts sharp. Glass and other clear surfaces count as white in the albedo guide, as OIDN expects. Overlays such as the build volume and the slice plane are part of the albedo guide too, so their lines stay sharp.
 
 | Setting | Values | Meaning |
 |---|---|---|
 | `render_image(denoise=...)` | `False` (default), `True` or `"high"`, `"balanced"`, `"fast"` | Denoise the finished image, at that quality. |
-| `scene.rt_denoise` | the same | The window denoises at 16, 32, 64 ... samples and once more when the picture settles. It shows the last denoised picture in between, and the noisy preview while the camera moves. |
+| `scene.rt_denoise` | the same | The window denoises when the Render tab's Samples counter reaches 16, 32, 64 ..., and once more when the picture settles. It shows the last denoised picture in between, and the noisy preview while the camera moves. If OIDN fails (a device or driver error), the window logs one warning, switches the toggle off and keeps rendering. |
 
 OIDN runs on the GPU where its library supports it (Metal on Apple silicon; CUDA, HIP or SYCL elsewhere), otherwise on the CPU. On an M-series Mac a 1600 x 900 frame takes about 0.15 s on Metal and about 1 s on the CPU. `fluidform.denoise.device_name()` says which one is in use. Without the package, `denoise=True` raises `ImportError` before rendering, and the Render tab shows how to install it in place of the toggle.
 

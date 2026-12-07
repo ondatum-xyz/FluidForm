@@ -590,7 +590,8 @@ class WgslScene:
         return img[:, :3].reshape(res[0], res[1], 3).copy()
 
     def path_trace(self, cam, target, materials, lights, env=None, res=(160, 100), samples=8,
-                   max_bounces=3, t_max=None, seed=0, first_sample=0, low=False, denoise=None):
+                   max_bounces=3, t_max=None, seed=0, first_sample=0, low=False, volume_bounces=64,
+                   denoise=None):
         """A path-traced image, as ``Scene.render_raytrace_sample`` accumulated
         over ``samples`` samples and tone mapped: an (w, h, 3) float image in
         [0, 1], indexed [i, j]. Each pixel averages ``samples`` jittered paths
@@ -600,11 +601,15 @@ class WgslScene:
         material's coat, textures and the HDRI are not mirrored. The editor
         state (:meth:`set_editor`) cuts the objects and draws its overlays on
         the camera ray (not in reflections). ``low`` renders the low-resolution look
-        (:attr:`PathSession.low`). ``denoise`` (None, or a quality: "high", "balanced",
-        "fast") runs Open Image Denoise over the result (:meth:`PathSession.denoise`).
-        For a live view use :class:`PathSession`."""
+        (:attr:`PathSession.low`). ``volume_bounces`` caps the scattering events inside a
+        glass medium per path, apart from ``max_bounces`` (which counts surface events), so a
+        cloudy object doesn't use up the surface bounces. ``denoise`` (None, or True or a
+        quality: "high", "balanced", "fast") runs Open Image Denoise over the result
+        (:meth:`PathSession.denoise`). For a live view use :class:`PathSession`."""
+        denoise = "high" if denoise is True else (None if denoise is False else denoise)
         sess = PathSession(self, res, materials, lights, env, max_bounces=max_bounces,
-                           t_max=t_max, seed=seed, low=low, aov=denoise is not None)
+                           t_max=t_max, seed=seed, low=low, volume_bounces=volume_bounces,
+                           aov=denoise is not None)
         sess.set_camera(cam, target)
         sess._build_tiles()
         for k in range(samples):
@@ -647,7 +652,7 @@ class PathSession:
     """
 
     def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=None,
-                 seed=0, threshold=1e-3, budget_ms=None, low=False, aov=False):
+                 seed=0, threshold=1e-3, budget_ms=None, low=False, volume_bounces=64, aov=False):
         from . import progressive
         self.scene = scene
         # low: the low-resolution look (C[158]): every surface opaque, non-metallic and
@@ -655,7 +660,10 @@ class PathSession:
         self.low = bool(low)
         self.aov = bool(aov)
         self.denoising = None               # a quality: frame() denoises as it refines
+        self.denoise_error = None           # why live denoising stopped (an OIDN failure)
         self._denoised_at = -1
+        # scattering events inside a glass medium allowed per path, apart from max_bounces
+        self.volume_bounces = int(volume_bounces)
         self._wgpu, self._ws = scene._wgpu, scene._ws
         self.device = scene.device
         self.max_bounces, self.t_max, self.seed, self.threshold = int(max_bounces), t_max, seed, threshold
@@ -815,6 +823,7 @@ class PathSession:
         cfg[36] = float(self._use_prev)
         cfg[157] = self._env.exposure
         cfg[158] = float(self.low)
+        cfg[159] = self.volume_bounces
         cfg[30], cfg[31], cfg[32], cfg[33], cfg[34] = sample, self.seed, stride, float(adaptive), self.threshold
         if bounces is not None:
             cfg[28] = bounces
@@ -902,8 +911,7 @@ class PathSession:
         if step.samples == 0:
             # settled: one last denoise of the final accumulation
             if self.denoising and self.state.settled and self._denoised_at != self.state.frame_count:
-                self.denoise(self.denoising)
-                return True
+                return self._live_denoise()
             return False
         # timing waits for the GPU (a stall the CPU would otherwise overlap with the next frame's
         # work), so only every 4th moving frame is timed
@@ -923,7 +931,7 @@ class PathSession:
         fc = self.state.frame_count
         if (self.denoising and step.display == "full" and step.stride == 1 and not moving
                 and step.bounces is None and fc >= DENOISE_FIRST and fc & (fc - 1) == 0):
-            self.denoise(self.denoising)
+            self._live_denoise()
         self._displayed = True
         return True
 
@@ -940,7 +948,20 @@ class PathSession:
         elif quality is not None:
             self._denoised_at = -1
             if self.state.stride == 1 and self.state.frame_count >= DENOISE_FIRST:
-                self.denoise(quality)
+                self._live_denoise()
+
+    def _live_denoise(self) -> bool:
+        """:meth:`denoise` for the live view: an OIDN failure (a device or driver error)
+        stops live denoising and is kept in ``denoise_error`` instead of ending the frame."""
+        try:
+            self.denoise(self.denoising)
+            return True
+        except Exception as e:  # OIDN's own errors are RuntimeError; keep the viewer running
+            self.denoise_error = f"{type(e).__name__}: {e}"
+            self.denoising = None
+            self._denoised = None
+            self._show(1)
+            return True
 
     def _acc(self) -> np.ndarray:
         return np.frombuffer(self.device.queue.read_buffer(self.b_acc), dtype=np.float32).reshape(-1, 4)

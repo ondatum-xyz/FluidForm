@@ -55,8 +55,9 @@ class _Runner:
     def __init__(self, oidn, kind):
         self.oidn, self.kind = oidn, kind
         self.device = oidn.Device(kind)
-        if self.device._device == oidn.capi.oidn_ffi.NULL:
-            raise RuntimeError("no such OIDN device")
+        err = self.device.get_error()  # "unsupported device type: …"
+        if err:
+            raise RuntimeError(err)
         self.device.commit()
         err = self.device.get_error()
         if err:

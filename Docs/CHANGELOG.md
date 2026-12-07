@@ -35,7 +35,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
   what is left after that many mm), so thick parts are deeper in colour than thin ones; `scatter` (per mm) and
   `anisotropy` (Henyey-Greenstein `g`) scatter light inside it, sampled by free-flight distance, with each
   scattering lit directly by the lights and sun (next-event estimation, extinction along the way out). Glass with
-  no medium is still tinted once, as before. The WGSL shader's material table has a fifth row per object for it;
+  no medium is still tinted once, as before. Scattering has its own bounce budget (`volume_bounces`, 64 per path, apart from `max_bounces`), and a path
+  cut off while still inside a medium adds nothing rather than the backdrop, so few bounces read slightly dark,
+  never too bright. The WGSL shader's material table has a fifth row per object for it;
   the deterministic glass preview (`WgslScene.render(glass=True)`) applies the absorption. New example
   `Examples/Features/example_glass_media.py` (render `Renders/glass_media.jpg`) and suite `volumetric_scattering`:
   Beer-Lambert through a slab against `color ** (L / d)`, a white-furnace test (scattering neither makes nor loses

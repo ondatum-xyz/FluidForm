@@ -521,6 +521,12 @@ class Viewer:
                     log.warning(f"[FluidForm] {why}")
                     self._denoise_warned = True
                 quality = None
+        if quality is not None and self.session.denoise_error is not None:
+            # an OIDN failure in an earlier frame: say so once and switch the toggle off
+            log.warning(f"[FluidForm] denoising stopped: {self.session.denoise_error}")
+            sc.rt_denoise = False
+            self.session.denoise_error = None
+            quality = None
         if quality is not None and not self.session.aov:
             self.sync.session_kw["aov"] = True
             cam = self.session._cam

@@ -167,8 +167,9 @@ SUITES: list[dict] = [
     {
         "name":    "volumetric_scattering",
         "file":    "test_volumetric_scattering.py",
-        "desc":    "Glass media (set_medium): the material, scene files and the shader's fifth material row; legacy glass still tints once; Beer-Lambert through a slab in the preview and the path tracer; a white furnace; single scattering against a NumPy integral (render checks need wgpu)",
+        "desc":    "Glass media (set_medium): the material, scene files and the shader's fifth material row; legacy glass still tints once; Beer-Lambert through a slab in the preview and the path tracer; a white furnace; the scattering bounce budget (no backdrop for a path cut off inside a medium); single scattering against a NumPy integral for g = 0 and +-0.5 in linear radiance (render checks need wgpu)",
         "timeout": 600,
+        "tags":    ["gpu"],
     },
     {
         "name":    "emissive_nee",
