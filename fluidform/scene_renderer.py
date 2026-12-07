@@ -858,6 +858,9 @@ class Scene:
         # rt_motion_max_bounces : depth for the cheap motion preview used
         #                         while the camera is panning / zooming.
         self.rt_max_bounces        = 3
+        # rt_denoise : the viewer denoises the path-traced picture as it refines (Open Image
+        # Denoise, the ``denoise`` extra): False, True ("high") or "balanced" / "fast".
+        self.rt_denoise            = False
         self.rt_motion_max_bounces = 1
 
         # Phase 8: RT dynamic scene support.
@@ -2452,7 +2455,8 @@ class Scene:
         something."""
         return self._viewer.idle and not self.camera.is_over_ui
 
-    def render_image(self, samples=64, res=None, camera=None, bounces=None, seed=0, backend=None):
+    def render_image(self, samples=64, res=None, camera=None, bounces=None, seed=0, backend=None,
+                     denoise=False):
         """Path-trace the scene to an image: float32 (H, W, 3) in [0, 1], top row first.
 
         Works on a headless Scene (no window needed). ``camera`` is a ``Camera`` or
@@ -2462,9 +2466,20 @@ class Scene:
         repeatable for a ``seed``; it raises where wgpu has no adapter or the scene has a
         part it can't draw (``viewer.unsupported``). ``backend`` is kept for old scripts
         ("wgsl" only; "taichi" raises).
+
+        ``denoise`` runs Intel Open Image Denoise over the result, guided by each pixel's
+        albedo and normal (``fluidform.denoise``; ``pip install fluidform[denoise]``): True
+        for its "high" quality, or "balanced" / "fast". A few dozen samples then give a clean
+        picture; it raises ``ImportError`` without the package.
         """
         from . import viewer
         from .ir import wgsl_run
+        quality = ("high" if denoise is True else denoise) if denoise else None
+        if quality is not None:
+            from . import denoise as dn
+            if quality not in dn.QUALITIES:
+                raise ValueError(f"denoise must be True, False or one of {dn.QUALITIES}")
+            dn._oidn()                  # fail before rendering, not after
         if backend is not None:
             viewer.resolve_backend(backend, True)
         if camera is None:
@@ -2482,7 +2497,8 @@ class Scene:
         self.sync_objects_to_gpu(_keep_grid_edits=True)
         ws, mats, lights, env = wgsl_inputs(self)
         img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
-                            max_bounces=bounces, seed=int(seed), low=self.render_mode == "low")
+                            max_bounces=bounces, seed=int(seed), low=self.render_mode == "low",
+                            denoise=quality)
         return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
 
     def save_image(self, path, **kw):

@@ -134,6 +134,43 @@ Most recent work at the top. Dates are approximate (derived from git log).
   Out to four voxels the distance is to the grid's own zero set (its marching-cubes mesh), and the voxels next to
   it are checked exactly, so every value is a lower bound on the distance to the surface the grid holds. A missing optional reader raises an `ImportError` naming the
   `medical` extra. Manual page Medical Imaging; suite `issue312_medical`.
+- **Denoised path-traced renders with Intel Open Image Denoise.** `render_image(denoise=True)` / `save_image` (or
+  "balanced" / "fast") and, in the window, `scene.rt_denoise` (the Render tab's Denoise toggle) clean up a
+  path-traced picture from a few samples. The path kernel can also sum each pixel's first-surface albedo and normal
+  (`PathSession(aov=True)`, binding 15, compiled in only when asked for, so other renders' kernels are unchanged);
+  `PathSession.denoise` hands OIDN the linear radiance with those guides and shows the result through the usual tone
+  map and overlays. A live session denoises at 16, 32, 64 ... samples and when it settles, and holds the last
+  denoised picture in between. New module `fluidform.denoise`, on OIDN's GPU device where it has one (Metal on Apple
+  silicon: about 0.15 s for 1600 x 900, against 1 s on the CPU). Optional extra `denoise` (`pyoidn>=2.5`); without
+  it `denoise=True` raises `ImportError` with the install line. The Metal CI job installs the extra. New example
+  `Examples/Features/example_denoise.py` (render `Renders/denoise.jpg`) and suite `denoise`.
+
+- **Emissive objects light the scene directly in the path tracer.** An opaque object with `emissivity` above 0 is now
+  a light the path tracer samples: at each diffuse hit one ray is aimed at a uniform point in a picked emitter's
+  bounding box (picked by brightness times box area), and that light sample and the surface's own cosine-weighted
+  bounce are combined by the power heuristic (next-event estimation with multiple importance sampling), so a
+  small lamp lights a scene in a few dozen samples instead of a speckle of fireflies. A coated surface samples
+  its diffuse lobe; metals, glass and the coat keep their own rays. The emitters ride in the environment rows
+  (`WgslScene._emitter_rows`, two per emitter) and follow `set_tree` and `set_hidden` at the next restart; scenes
+  without emitters draw no extra random numbers and render as before. New example
+  `Examples/Features/example_lamps.py` (render `Renders/lamps.jpg`) and suite `emissive_nee`: the closed-form
+  irradiance under a sphere lamp, the same converged image as BSDF rays alone, and about 5x less noise at 16
+  samples.
+
+- **Coloured and cloudy glass: volumetric media in the path tracer.** `GeometryObject.set_medium(attenuation_distance,
+  scatter, anisotropy, color)` fills a glass object with a medium, stored on `Material` as three new fields (saved in
+  scene files; older files load with none). `attenuation_distance` absorbs along the path (Beer-Lambert: `color` is
+  what is left after that many mm), so thick parts are deeper in colour than thin ones; `scatter` (per mm) and
+  `anisotropy` (Henyey-Greenstein `g`) scatter light inside it, sampled by free-flight distance, with each
+  scattering lit directly by the lights and sun (next-event estimation, extinction along the way out). Glass with
+  no medium is still tinted once, as before. Scattering has its own bounce budget (`volume_bounces`, 64 per path, apart from `max_bounces`), and a path
+  cut off while still inside a medium adds nothing rather than the backdrop, so few bounces read slightly dark,
+  never too bright. The WGSL shader's material table has a fifth row per object for it;
+  the deterministic glass preview (`WgslScene.render(glass=True)`) applies the absorption. New example
+  `Examples/Features/example_glass_media.py` (render `Renders/glass_media.jpg`) and suite `volumetric_scattering`:
+  Beer-Lambert through a slab against `color ** (L / d)`, a white-furnace test (scattering neither makes nor loses
+  light) and single scattering against a NumPy integral.
+
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,

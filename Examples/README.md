@@ -439,6 +439,25 @@ Startup: about 3 s.
 plano-convex, meniscus, ball, vesica, dome, bowl) in front of a red sphere
 so refraction is visible. Startup: about 4 s.
 
+### `Features/example_glass_media.py`
+**Glass Media** — what fills a glass object (`set_medium`): amber slabs 2, 5 and
+10 mm thick tinted once (all one colour) and as absorbing resin (deeper the
+thicker), an opal sphere that scatters light, and smoky quartz that scatters
+mostly onward. `--render PATH [--quick]` path-traces it. Startup: about 4 s.
+
+### `Features/example_denoise.py`
+**Denoise** — the lamp-lit room of `example_lamps.py` at 16 samples per pixel,
+as traced and cleaned up by Intel Open Image Denoise (guided by the albedo and
+normal), side by side. Needs `pip install 'fluidform[denoise]'`. `--render PATH
+[--quick]` writes the comparison; the window opens with the Render tab's Denoise
+toggle on. Startup: about 4 s.
+
+### `Features/example_lamps.py`
+**Lamps** — a gyroid lattice block, a glazed ball and a floor in a dark room, lit
+only by two emissive objects: a small warm lamp and a cool strip light. The path
+tracer aims a ray at a lamp from every diffuse surface, so it settles in a few
+dozen samples. `--render PATH [--quick]` path-traces it. Startup: about 4 s.
+
 ### `Features/example_pointcloud.py`
 **Point Cloud Galaxy** — a procedural spiral galaxy generated in NumPy and
 rendered with the `PointCloud` system. Startup: about 3 s.

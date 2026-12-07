@@ -39,6 +39,15 @@ class Material:
     glaze over ceramic. ``coat`` = layer weight (0 = off, the default);
     ``coat_roughness`` = its GGX roughness. Only used on opaque, non-metal
     materials.
+
+    The inside of a glass object (``alpha`` below 0.99), in the path tracer
+    (``render_mode = "full"``): with ``attenuation_distance`` 0 (the default) the
+    light that passes through is tinted by ``color`` once, however far it went.
+    With ``attenuation_distance`` > 0 it is absorbed along its path (Beer-Lambert):
+    after that many mm what is left is ``color``, so thick parts are deeper in
+    colour than thin ones. ``scatter`` (per mm) scatters it inside, as in milky
+    glass, jade or resin; ``anisotropy`` (-1 to 1, Henyey-Greenstein) sends it
+    back (< 0) or on (> 0) at each scattering. See ``GeometryObject.set_medium``.
     """
     color: Any = (0.0, 0.0, 0.0)
     alpha: float = 0.0
@@ -50,6 +59,9 @@ class Material:
     radiance: Any = (0.0, 0.0, 0.0)
     coat: float = 0.0
     coat_roughness: float = 0.0
+    attenuation_distance: float = 0.0
+    scatter: float = 0.0
+    anisotropy: float = 0.0
 
     def __setattr__(self, name, value):
         object.__setattr__(self, name, _mat_value(name, value))
@@ -621,6 +633,47 @@ class GeometryObject:
         self._ir_record(op, "displace", pattern=hm.spec if hm.spec is not None else hm, depth=depth_,
                         size=(su, sv), mapping=mapping, axis=axis if isinstance(axis, str) else tuple(axis),
                         angle=float(angle), offset=offset_, radius=radius_, sharpness=sharp)
+        return self
+
+    def set_medium(self, attenuation_distance: float = None, scatter: float = 0.0, anisotropy: float = 0.0,
+                   color=None) -> "GeometryObject":
+        """Fill a glass object with a coloured, cloudy medium (the path tracer,
+        ``render_mode = "full"``). Makes the object glass if it isn't (alpha 0.5).
+
+        Parameters
+        ----------
+        attenuation_distance : mm after which the light left is ``color``
+                  (Beer-Lambert): thick parts are deeper in colour than thin ones.
+                  None or 0: no absorption along the path.
+        scatter : scattering per mm. About 1 / (the distance a ray goes before it
+                  scatters): 0.05 is a light haze in a 20 mm part, 1 milky.
+        anisotropy : -1 to 1: where scattered light goes (Henyey-Greenstein):
+                  0 every way, > 0 mostly on (smoke, milk), < 0 mostly back.
+        color   : the colour light takes on (the material's colour if None), each
+                  channel 0 to 1.
+        """
+        import math
+        vals = [float(anisotropy), float(scatter)] + ([] if attenuation_distance is None
+                                                      else [float(attenuation_distance)])
+        if not all(math.isfinite(v) for v in vals):
+            raise ValueError("set_medium's arguments must be finite numbers")
+        if not -0.99 <= float(anisotropy) <= 0.99:
+            raise ValueError("anisotropy is between -0.99 and 0.99")
+        if float(scatter) < 0 or (attenuation_distance is not None and float(attenuation_distance) < 0):
+            raise ValueError("scatter and attenuation_distance can't be negative")
+        if color is not None:
+            c = [float(x) for x in color]
+            # absorption is -log(color) / distance: a channel above 1 would add light
+            if len(c) != 3 or not all(math.isfinite(x) and 0.0 <= x <= 1.0 for x in c):
+                raise ValueError("color is three numbers from 0 to 1")
+        m = self.material
+        if color is not None:
+            m.color = tuple(c)
+        if float(m.alpha) >= 0.99:
+            m.alpha = 0.5
+        m.attenuation_distance = 0.0 if attenuation_distance is None else float(attenuation_distance)
+        m.scatter = float(scatter)
+        m.anisotropy = float(anisotropy)
         return self
 
     # ── Domain Repetition / Instancing ────────────────────────────────────────

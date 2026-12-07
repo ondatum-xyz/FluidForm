@@ -945,11 +945,12 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   where `p_bsdf` is `_ggx_pdf` (metallic) or `_lambert_pdf` (diffuse).
   Zero overhead when disabled. See Phase 16 entry below.
 
-- **[ ] Volumetric scattering** (L) — deferred
-  Participating media (fog, glass interiors) via delta tracking.
+- **[x] Volumetric scattering** (L) — glass interiors (`set_medium`), free-flight sampling in a
+  homogeneous medium per object; see "RT mode: volumetric scattering".
 
-- **[ ] OIDN wrapper** (L) — deferred
-  Optional offline quality pass using OpenImageDenoise.
+- **[x] OIDN wrapper** (L) — done December 2026
+  `fluidform.denoise` (the `denoise` extra, `pyoidn`): `render_image(denoise=...)` and the viewer's
+  `rt_denoise`, guided by first-hit albedo and normal from the path kernel (`PathSession(aov=True)`).
 
 ### Phase 16 — Full NEE / MIS Integration (M) ✅
 
@@ -970,9 +971,8 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 - **[x] Tests** (S)
   `Tests/test_nee_mis.py` Section M (M1–M7). Registered as `nee_mis` suite.
 
-- **[ ] Area light NEE sampling** (L) — deferred to Phase 17
-  Sample random points on emissive scene objects; apply balance-heuristic
-  weight against BSDF PDF to prevent double-counting with the scatter path.
+- **[x] Area light NEE sampling** (L) — emissive objects in the WGSL path tracer: a uniform point in a
+  picked emitter's bounding box, power-heuristic MIS against the diffuse bounce (`emissive_nee` suite).
 
 ### Phase 17 — Baseline profiling (prerequisite for everything below) (S)
 
@@ -1321,8 +1321,8 @@ here so they aren't silently forgotten, not because they're queued work.
 - **[x] RT mode: denoiser** (M) — Phase 15. Temporal EMA denoiser.
 - **[x] Adaptive LOD for lattice infills** (M) — Phase 10. Period scaling at distance.
 
-- **[ ] RT mode: volumetric scattering** (L)
-  Fog / participating media for glass objects.
+- **[x] RT mode: volumetric scattering** (L) — `set_medium`: Beer-Lambert absorption, Henyey-Greenstein
+  scattering with next-event estimation, in the WGSL path tracer (Dec 2026).
 
 - **[x] Displacement map support** (L)
   `GeometryObject.displace(pattern, depth, size, mapping)` moves the surface

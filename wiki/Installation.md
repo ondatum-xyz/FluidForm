@@ -67,7 +67,11 @@ To use an unreleased commit or tag without keeping a clone:
 pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@main"
 ```
 
-One optional extra exists: `pip install "fluidform[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing in this manual needs it.
+Three optional extras exist:
+
+- `pip install "fluidform[denoise]"` adds `pyoidn` (Intel Open Image Denoise, about 50 MB) for [denoised renders](Rendering-Modes.md#denoising).
+- `pip install "fluidform[medical]"` adds `pydicom` and `nibabel` for compressed DICOM and NIfTI-2 scans ([Medical Imaging](Medical-Imaging.md)); the built-in readers cover uncompressed DICOM and NIfTI-1.
+- `pip install "fluidform[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing in this manual needs it.
 
 ## Verify the install
 

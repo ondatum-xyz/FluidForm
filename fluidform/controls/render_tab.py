@@ -25,6 +25,15 @@ def draw(gui, renderer, state):
             if new_bounces != bounces:
                 r.rt_max_bounces = int(new_bounces)
             hint(gui, "More bounces show more through glass and reflections, but each sample is slower")
+            from .. import denoise as dn
+            on = bool(r.rt_denoise)
+            if dn.available():
+                new_on = gui.checkbox("Denoise", on)
+                if new_on != on:
+                    r.rt_denoise = new_on
+                hint(gui, "Cleans up the picture at 16, 32, 64 ... samples and once it settles")
+            else:
+                hint(gui, "Denoise: pip install 'fluidform[denoise]'", caution=True)
 
     modes = ["Clip", "Red", "On"]
     if section(gui, state, "oob_visibility", "OOB & Visibility", summary=f"OOB {modes[r.oob_mode]}"):

@@ -72,6 +72,9 @@ def _extract_material(mat) -> Dict[str, Any]:
         "radiance":    _vec_to_list(mat.radiance),
         "coat":        float(mat.coat),
         "coat_roughness": float(mat.coat_roughness),
+        "attenuation_distance": float(mat.attenuation_distance),
+        "scatter": float(mat.scatter),
+        "anisotropy": float(mat.anisotropy),
     }
 
 
@@ -89,6 +92,9 @@ def _apply_material(obj, mat_dict: Dict[str, Any]) -> None:
         radiance=Vec(mat_dict["radiance"]),
         coat=mat_dict.get("coat", 0.0),
         coat_roughness=mat_dict.get("coat_roughness", 0.0),
+        attenuation_distance=mat_dict.get("attenuation_distance", 0.0),
+        scatter=mat_dict.get("scatter", 0.0),
+        anisotropy=mat_dict.get("anisotropy", 0.0),
     )
 
 

@@ -196,7 +196,9 @@ def materials(scene):
     from .wgsl_scene import Material
     return [Material(_vec(o.material.color), float(o.material.metallic), float(o.material.roughness),
                      float(o.material.emissivity), _vec(o.material.radiance), float(o.material.alpha),
-                     float(o.material.ior), float(o.material.coat), float(o.material.coat_roughness), _paint(o))
+                     float(o.material.ior), float(o.material.coat), float(o.material.coat_roughness), _paint(o),
+                     float(getattr(o.material, "attenuation_distance", 0.0)), float(getattr(o.material, "scatter", 0.0)),
+                     float(getattr(o.material, "anisotropy", 0.0)))
             for o in scene.objects]
 
 
