@@ -92,6 +92,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
   the true distance. Scene files store patterns, text (the default font by name, not path) and image files, with
   their `blurred()` / `inverted()` steps replayed in order, so they reload to the bit. New manual page: Surface
   Textures; example `Examples/Features/example_surface_textures.py`; suite `displacement_maps`.
+- **Ready for PyPI: `pip install fluidform`.** `.github/workflows/release.yml` publishes with trusted publishing
+  (no API token) when a `vX.Y.Z` tag is pushed. It builds once, smoke-tests the wheel on Linux, macOS and Windows
+  (Python 3.11 and 3.14, no GPU), uploads to TestPyPI and installs from there, then uploads to PyPI behind an
+  approval and creates the GitHub Release from the changelog section. Run by hand, it is a dry run that stops after
+  TestPyPI and uploads `X.Y.Z.devN` there, so the tag's later upload of `X.Y.Z` isn't refused; the TestPyPI install
+  checks the wheel's SHA-256 against the one built, PyPI and the Release run only on a tag push, and every action is
+  pinned to a commit SHA. `Tests/ci_release.py` checks the tag against the version and the changelog. The README's links and
+  images are absolute, so they work on PyPI's project page. `setup.cfg` gains project URLs and keywords, and declares the licence as a PEP 639 expression
+  (`license_expression = Apache-2.0`, built with setuptools 77 or newer) in place of the deprecated classifier. The README
+  and the manual's Installation page now say `pip install fluidform`, from 0.5.0, and how to install a tag until then. New suite `release`. Publishing needs the
+  owner's one-off PyPI setup (`Docs/RELEASE_ROADMAP.md`, Phase 5).
 
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
