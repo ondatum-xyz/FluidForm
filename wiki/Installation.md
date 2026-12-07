@@ -22,7 +22,7 @@ The renderer has been tested on Metal. Vulkan and Direct3D 12 are supported by w
 | `trimesh` | 4.0 | Mesh import |
 | `lxml` | 4.9.3 | 3MF import through trimesh |
 | `rtree` | 1.0.1 | Signed distance to an imported mesh |
-| `Pillow` | 10.0 | Panel text, loading screen, `Scene.save_image` |
+| `Pillow` | 13.0 | Panel text, loading screen, `Scene.save_image` |
 | `imageio` | 2.30 | `Scene.load_hdri` |
 | `wgpu` | 0.31 | The renderer |
 | `rendercanvas` | 2.7 | The window |

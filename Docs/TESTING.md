@@ -79,15 +79,21 @@ Actions can't (or before pushing):
 
 ```bash
 Tests/ci_local.sh                # package build/checks, then the suites with CI's skip tags
-Tests/ci_local.sh --min --gpu    # also the minimum-versions run and gpu-metal.yml (Metal suites + goldens)
+Tests/ci_local.sh --min --gpu    # also the minimum-versions run (Python 3.11) and gpu-metal.yml (Metal suites + goldens)
 Tests/ci_local.sh --head         # test the last commit in a throwaway worktree
 Tests/ci_local.sh -- sdf_ir      # only suites matching sdf_ir
 ```
 
 Each job gets its own venv under `~/.cache/fluidform-ci/local` (override with
 `FF_CI_DIR`), with one log per job in `logs/`.
-Not covered: the wheel smoke jobs, and Python 3.14 (it defaults
-to the 3.14 framework build; `--python` picks another interpreter).
+The package and tests jobs use the 3.14 framework build, like CI's
+latest-dependencies leg (`--python` picks another interpreter). `--min` runs
+CI's minimum-versions leg on Python 3.11, the `python_requires` floor, as
+`ci.yml` does: the lower-bound pins have no wheels for 3.14. It takes
+`--min-python PATH` or `$FF_MIN_PYTHON`, else the 3.11 framework build,
+`python3.11` on `PATH` or uv's 3.11, and stops with a message if there is none
+(`uv python install 3.11`). Not covered: the wheel smoke jobs, and Python
+3.11 unless you pass `--min`.
 
 ### Self-hosted runners
 
