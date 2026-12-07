@@ -12,10 +12,14 @@ test_displacement_maps.py — Height-map surface displacement (GeometryObject.di
 3  A true lower bound: on four shapes (triplanar, cylindrical, planar text,
    engraved) the field never exceeds the distance to its own surface (brute
    force over a marching-cubes mesh), and it is 1-Lipschitz everywhere
-4  Cylindrical: whole tiles round the circumference, so the pattern is
-   continuous across the atan2 seam
-5  Bounds, scene files (patterns save and reload exactly; an array map can't be
-   saved) and export (the knob's mesh reaches radius + depth)
+4  Cylindrical: whole tiles of a pattern round the circumference, so it is
+   continuous across the atan2 seam; text and pictures keep their width, and
+   one wider than the circumference fades out at the seam (no jump; the slope
+   stays within analysis.lipschitz)
+5  Bounds, scene files (patterns save and reload exactly; chained blurred() /
+   inverted() maps reload to the bit; the default font is saved by name, not
+   path; an array map can't be saved) and export (the knob's mesh reaches
+   radius + depth)
 6  The GPU (WGSL) agrees with NumPy, and a render shows the texture (skipped
    without wgpu)
 
@@ -177,6 +181,42 @@ def test_cylindrical():
     b = f(obj, np.stack([-(R + 0.3) * np.cos(eps) * np.ones(9), ys, -(R + 0.3) * np.sin(eps) * np.ones(9)], 1))
     check("continuous across the seam", np.abs(a - b).max() < 1e-3, f"{np.abs(a - b).max():.2e}")
 
+    # Text and pictures, placed once, keep their width: 40 mm of text round a
+    # 50 mm circumference is not stretched to one whole tile.
+    lettering = tx.text("FluidForm")
+    obj = Cylinder(center=(0, 0, 0), radius=R, height=30).displace(lettering, depth=0.8, size=40.0,
+                                                                 mapping="cylindrical", axis="y")
+    ink = np.flatnonzero(lettering.data.max(axis=1) > 0.5)
+    want = (ink.max() - ink.min() + 1) / lettering.shape[0] * 40.0      # the letters' width in the 40 mm tile
+    ang = np.linspace(-math.pi, math.pi, 20001)
+    span = 0.0
+    for y in np.linspace(-3.0, 3.0, 25):
+        pts = np.stack([(R + 0.4) * np.cos(ang), np.full_like(ang, y), (R + 0.4) * np.sin(ang)], 1)
+        hit = np.flatnonzero(f(obj, pts) < 0)
+        if len(hit):
+            span = max(span, (ang[hit].max() - ang[hit].min()) * R)
+    check("text keeps its width round a cylinder", abs(span - want) < 0.06 * want,
+          f"letters span {span:.2f} mm of arc, {want:.2f} mm in the map")
+
+    # A picture wider than the circumference, with bright edges: no jump at the
+    # seam behind it, and the slope near the seam within the node's bound.
+    rng = np.random.default_rng(7)
+    pic = tx.image(rng.random((40, 20)) * 0.5 + 0.5, blur=0.5)
+    for width in (49.0, 60.0):
+        obj = Cylinder(center=(0, 0, 0), radius=R, height=30).displace(pic, depth=0.8, size=width,
+                                                                     mapping="cylindrical", axis="y")
+        a = f(obj, np.stack([-(R + 0.2) * np.cos(eps) * np.ones(9), ys, (R + 0.2) * np.sin(eps) * np.ones(9)], 1))
+        b = f(obj, np.stack([-(R + 0.2) * np.cos(eps) * np.ones(9), ys, -(R + 0.2) * np.sin(eps) * np.ones(9)], 1))
+        q = np.stack([-(R + rng.uniform(-0.8, 0.8, 20000)), rng.uniform(-6, 6, 20000), rng.uniform(-2, 2, 20000)], 1)
+        dirs = rng.normal(size=q.shape)
+        dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
+        step = 0.002
+        steep = float((np.abs(f(obj, q + step * dirs) - f(obj, q)) / step).max())
+        lip = analysis.lipschitz(obj.to_ir(), native=1.0)
+        check(f"a {width:.0f} mm picture round a {2 * math.pi * R:.1f} mm circumference: no seam jump",
+              np.abs(a - b).max() < 1e-3 and steep <= lip + 1e-6,
+              f"jump {np.abs(a - b).max():.1e}, slope {steep:.3f} vs bound {lip:.3f}")
+
 
 def test_bounds_io_export():
     print("\n5  bounds, scene files, export")
@@ -196,6 +236,27 @@ def test_bounds_io_export():
     pts = np.random.default_rng(3).uniform(-8, 18, (3000, 3))
     err = max(float(np.abs(f(a, pts) - f(b, pts)).max()) for a, b in zip(objs, back.objects))
     check("patterns and text save and reload exactly", len(back.objects) == 2 and err == 0.0, f"{err:.2e}")
+    # Chained steps replay in the order they were made: blurs and inversions
+    # don't commute on a picture (its blur pads with zero) and two blurs aren't
+    # one blur of the summed width.
+    chained = [tx.text("A").inverted(), tx.knurl().blurred(2.0).blurred(3.0),
+               tx.text("Hi").blurred(2.0).inverted().blurred(1.0), tx.hexagons().inverted().blurred(1.5),
+               tx.ribs("square", invert=True).blurred(0.5).inverted()]
+    objs = [Box(center=(12.0 * i, 0, 0), bounds=(4, 2, 4)).displace(m, depth=0.3, size=3.0)
+            for i, m in enumerate(chained)]
+    scene = Scene(headless=True, res=(32, 32), objects=objs, build_volume=None)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "s.json")
+        scene_io.save_scene(scene, path)
+        with open(path) as fh:
+            saved = fh.read()
+        back = scene_io.load_scene(path, headless=True)
+    same = [np.array_equal(np.asarray(a.to_ir().height.array()), np.asarray(b.to_ir().height.array()))
+            for a, b in zip(objs, back.objects)]
+    check("chained blurred() / inverted() maps reload to the bit", len(back.objects) == len(objs) and all(same),
+          f"{sum(same)} of {len(objs)} identical")
+    check("the default font is saved by name, not path", tx.text("A").spec["font"] is None
+          and "Fonts" not in saved and "IBMPlex" not in saved)
     arr = Box(center=(0, 0, 0), bounds=(2, 2, 2)).displace(tx.HeightMap(np.eye(8)), depth=0.2, size=1.0)
     check("an array map can't be saved (and says why)", not scene_io.can_save(arr)
           and "array" in scene_io._unsavable_reason(arr))

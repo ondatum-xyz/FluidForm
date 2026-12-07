@@ -497,7 +497,8 @@ class GeometryObject:
                   map's aspect. For text and pictures, their width.
         mapping : "triplanar" (every face, blended at the edges), "planar" (faces
                   turned toward ``axis``: a label, a logo on a lid) or "cylindrical"
-                  (round ``axis``: a knurled knob; whole tiles round the circumference).
+                  (round ``axis``: a knurled knob; a pattern fits whole tiles round
+                  the circumference, text and pictures keep their width).
         axis    : "x", "y", "z", "-z", ... or a vector, in the object's own frame.
         angle   : degrees the pattern turns about ``axis``.
         offset  : (u, v) mm the pattern moves across the plane (planar) or along
@@ -549,7 +550,7 @@ class GeometryObject:
                 local = (analysis._corners(*b) - c) @ rows.T
                 R0 = 0.25 * float(np.ptp(local[:, 0]) + np.ptp(local[:, 1]))
             R0 = 1.0 if R0 is None else R0
-            lip = _disp.lipschitz(mapping, depth_, tap, (su, sv), slope, texels, sharp, R0)
+            lip = _disp.lipschitz(mapping, depth_, tap, (su, sv), slope, texels, sharp, R0, hm.repeat)
             return _irn.Displace(base, hm.volume, tuple(c), tuple(rows.ravel()), (su, sv), depth_, sharp, R0,
                                  tap, tap, lip, mapping, int(hm.repeat))
 

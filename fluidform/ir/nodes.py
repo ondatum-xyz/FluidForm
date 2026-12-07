@@ -689,7 +689,9 @@ class Displace(Node):
     - "triplanar": the three axis projections of ``q / size``, weighted by
       ``|n_i|^sharp`` (``n`` in the frame), normalised.
     - "cylindrical": around the frame's z: ``u = atan2(q.y, q.x) / 2 pi`` times
-      ``round(2 pi radius / size.x)`` tiles, ``v = q.z / size.y``, weighted by
+      ``round(2 pi radius / size.x)`` tiles (``2 pi radius / size.x`` unrounded
+      for a map placed once, so it keeps its width, faded to zero over ``tap``
+      of arc toward the seam behind it), ``v = q.z / size.y``, weighted by
       ``clamp(n . r_hat, 0, 1)`` and faded in from 0.5 to 0.75 of ``radius``.
 
     ``n`` is the child's normal from a tetrahedral difference of step ``tap``,

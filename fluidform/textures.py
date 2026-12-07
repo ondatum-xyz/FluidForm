@@ -37,6 +37,7 @@ import numpy as np
 __all__ = ["HeightMap", "knurl", "ribs", "hexagons", "dimples", "voronoi", "image", "text", "from_spec"]
 
 _RES = 128
+_DEFAULT_FONT = os.path.join(os.path.dirname(__file__), "assets", "Fonts", "IBMPlexSans[wdth,wght].ttf")
 
 
 class HeightMap:
@@ -47,7 +48,9 @@ class HeightMap:
     is zero outside (pictures and text). ``aspect`` is the tile's height over its
     width, so a scalar ``size`` gives a tile of ``size`` by ``size * aspect`` mm.
     ``spec`` names the generator and its arguments, so a scene file can store the
-    map (None for an array given directly)."""
+    map (None for an array given directly); ``blurred`` and ``inverted`` append
+    themselves to its ``ops`` list, which ``from_spec`` replays in order, so a
+    reloaded map is the same to the bit."""
 
     def __init__(self, data, repeat: bool = True, aspect: float = 1.0, spec: Optional[dict] = None):
         from .ir import grids
@@ -82,13 +85,19 @@ class HeightMap:
         if texels <= 0:
             return self
         out = ndimage.gaussian_filter(self.data.astype(np.float64), texels, mode="wrap" if self.repeat else "constant")
-        spec = None if self.spec is None else {**self.spec, "blur": float(texels) + float(self.spec.get("blur", 0.0))}
-        return HeightMap(out, self.repeat, self.aspect, spec)
+        return HeightMap(out, self.repeat, self.aspect, self._then(["blur", float(texels)]))
 
     def inverted(self) -> "HeightMap":
         """1 - height: grooves become ridges."""
-        spec = None if self.spec is None else {**self.spec, "invert": not self.spec.get("invert", False)}
-        return HeightMap(1.0 - self.data, self.repeat, self.aspect, spec)
+        return HeightMap(1.0 - self.data, self.repeat, self.aspect, self._then(["invert"]))
+
+    def _then(self, op):
+        """``spec`` with ``op`` appended to its ``ops`` (None for an array map).
+        Blurs and inversions don't commute (a picture's blur pads with zero) and
+        two blurs aren't one, so the record keeps each step in order."""
+        if self.spec is None:
+            return None
+        return {**self.spec, "ops": [*self.spec.get("ops", []), op]}
 
     def sample(self, u, v) -> np.ndarray:
         """Bilinear heights at tile coordinates (u, v) (1 is one tile; wrapped when
@@ -257,12 +266,13 @@ def image(source, *, repeat: bool = False, invert: bool = False, blur: float = 0
 def text(string: str, *, pixels: int = 96, font: Optional[str] = None, pad: float = 0.15, blur: float = 1.0,
          invert: bool = False) -> HeightMap:
     """A line of text as heights (1 on the letters), placed once: ``displace``'s
-    ``size`` is its width in mm. ``font`` is a TrueType file (default IBM Plex
-    Sans, which FluidForm ships); ``pixels`` is the letter height in texels."""
+    ``size`` is its width in mm. ``font`` is a TrueType file (default None: IBM
+    Plex Sans, which FluidForm ships, found wherever FluidForm is installed, so a
+    scene file names no path for it); ``pixels`` is the letter height in texels."""
     from PIL import Image, ImageDraw, ImageFont
-    if font is None:
-        font = os.path.join(os.path.dirname(__file__), "assets", "Fonts", "IBMPlexSans[wdth,wght].ttf")
-    face = ImageFont.truetype(font, int(pixels))
+    if font is not None and os.path.abspath(os.fspath(font)) == os.path.abspath(_DEFAULT_FONT):
+        font = None
+    face = ImageFont.truetype(_DEFAULT_FONT if font is None else os.fspath(font), int(pixels))
     try:
         face.set_variation_by_name("SemiBold")
     except Exception:  # noqa: BLE001  (a static font has no named instances)
@@ -274,7 +284,8 @@ def text(string: str, *, pixels: int = 96, font: Optional[str] = None, pad: floa
     ImageDraw.Draw(img).text((p - left, p - top), string, fill=255, font=face)
     a = np.asarray(img, np.float64) / 255.0
     data = a[::-1].T
-    spec = dict(kind="text", string=string, pixels=int(pixels), font=font, pad=pad, blur=blur, invert=invert)
+    spec = dict(kind="text", string=string, pixels=int(pixels), font=None if font is None else os.fspath(font),
+                pad=pad, blur=blur, invert=invert)
     m = HeightMap(1.0 - data if invert else data, False, h / w, spec)
     return HeightMap(m.blurred(blur).data, False, h / w, spec) if blur > 0 else m
 
@@ -283,13 +294,25 @@ _KINDS = {"knurl": knurl, "ribs": ribs, "hexagons": hexagons, "dimples": dimples
 
 
 def from_spec(spec: dict) -> HeightMap:
-    """The height map a ``spec`` (``HeightMap.spec``, as a scene file stores it) describes."""
+    """The height map a ``spec`` (``HeightMap.spec``, as a scene file stores it)
+    describes: its generator, then each ``blurred`` / ``inverted`` step in the
+    order they were made."""
     spec = dict(spec)
     kind = spec.pop("kind")
+    ops = spec.pop("ops", [])
     if kind in _KINDS:
-        return _KINDS[kind](**spec)
-    if kind == "image":
-        return image(spec.pop("path"), **spec)
-    if kind == "text":
-        return text(spec.pop("string"), **spec)
-    raise ValueError(f"unknown height map kind {kind!r}")
+        m = _KINDS[kind](**spec)
+    elif kind == "image":
+        m = image(spec.pop("path"), **spec)
+    elif kind == "text":
+        m = text(spec.pop("string"), **spec)
+    else:
+        raise ValueError(f"unknown height map kind {kind!r}")
+    for op in ops:
+        if op[0] == "blur":
+            m = m.blurred(float(op[1]))
+        elif op[0] == "invert":
+            m = m.inverted()
+        else:
+            raise ValueError(f"unknown height map step {op!r}")
+    return m

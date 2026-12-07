@@ -1121,10 +1121,18 @@ def _emit_displace(node, o, counter, out, prefix, name, sig):
         body += [
             f"    let rr = {_p(o + 16)};",
             "    let r = length(ql.xy);",
-            "    let count = max(round(2.0 * IR_PI * rr / su), 1.0);",
-            "    let u = atan2(ql.y, ql.x) / (2.0 * IR_PI) * count + 0.5;",
+            # whole tiles for a pattern; a picture placed once keeps its width
+            # and fades to zero over tap of arc toward the seam (displace.cyl_seam)
+            ("    let count = max(round(2.0 * IR_PI * rr / su), 1.0);" if node.repeat
+             else "    let count = 2.0 * IR_PI * rr / su;"),
+            "    let ang = atan2(ql.y, ql.x);",
+            "    let u = ang / (2.0 * IR_PI) * count + 0.5;",
             "    let facing = clamp((nl.x * ql.x + nl.y * ql.y) / max(r, 1e-9), 0.0, 1.0);",
-            f"    let fade = clamp((r - {dsp.FADE_LO!r} * rr) / ({dsp.FADE_HI - dsp.FADE_LO!r} * rr), 0.0, 1.0);",
+            f"    var fade = clamp((r - {dsp.FADE_LO!r} * rr) / ({dsp.FADE_HI - dsp.FADE_LO!r} * rr), 0.0, 1.0);",
+        ]
+        if not node.repeat:
+            body.append("    fade = fade * clamp((IR_PI - abs(ang)) * rr / e, 0.0, 1.0);")
+        body += [
             f"    let hh = facing * fade * {h('u', 'ql.z / sv + 0.5')};",
         ]
     body += [f"    let gi = (d - depth * hh) / {_p(o + 19)};",

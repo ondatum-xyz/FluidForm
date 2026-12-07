@@ -447,8 +447,10 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         return lipschitz(node.child, region, native) + _noise_slope(node)
     if t is n.Displace:
         # Near the surface the value is divided by a bound on its own gradient
-        # (for a 1-Lipschitz child); farther out it is the child's, shifted.
-        return lipschitz(node.child, region, native)
+        # for a 1-Lipschitz child, so it is 1-Lipschitz there however gentle the
+        # child (a child steeper than 1 scales the bound up with it); farther
+        # out it is the child's, shifted.
+        return max(lipschitz(node.child, region, native), 1.0)
     if t is n.Bend:
         # The library rescales the child's distance by clamp(r k, 0.25, 1),
         # whose slope times |d| grows with the distance: nothing is proven.

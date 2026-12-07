@@ -54,9 +54,28 @@ def height_at(arr: np.ndarray, u, v, repeat: bool) -> np.ndarray:
     return a * (1 - fy) + b * fy
 
 
-def cyl_count(radius: float, size_u: float) -> float:
-    """Whole tiles round a cylinder of ``radius``, so the pattern closes up."""
+def cyl_count(radius: float, size_u: float, repeat: bool = True) -> float:
+    """Tiles round a cylinder of ``radius``: a whole number for a repeating
+    pattern, so it closes up; for a picture placed once, its true width (no
+    rounding, so lettering keeps the size it was given)."""
+    if not repeat:
+        return 2.0 * math.pi * radius / size_u
     return max(float(np.round(2.0 * math.pi * radius / size_u)), 1.0)
+
+
+def cyl_seam(ang: np.ndarray, radius: float, tap: float) -> np.ndarray:
+    """A picture placed once round a cylinder: 1, falling to 0 over ``tap`` (of
+    arc at ``radius``) toward the atan2 seam behind it, where a picture wider
+    than the circumference would otherwise jump from one edge to the other."""
+    return np.clip((math.pi - np.abs(ang)) * radius / tap, 0.0, 1.0)
+
+
+def seam_clear(radius: float, size_u: float, nu: int, tap: float) -> bool:
+    """True when a picture placed once round a cylinder (zero beyond half a texel
+    past its edges) stops at least ``tap`` short of the seam on both sides, so
+    the seam fade never touches it."""
+    gap = 2.0 * math.pi * radius - size_u * (1.0 + 1.0 / nu)
+    return gap >= 2.0 * tap
 
 
 def height(node: n.Displace, q: np.ndarray, nrm: np.ndarray) -> np.ndarray:
@@ -80,11 +99,13 @@ def height(node: n.Displace, q: np.ndarray, nrm: np.ndarray) -> np.ndarray:
     R0 = node.radius
     r = np.hypot(ql[:, 0], ql[:, 1])
     ang = np.arctan2(ql[:, 1], ql[:, 0])
-    u = ang / (2.0 * math.pi) * cyl_count(R0, su) + 0.5
+    u = ang / (2.0 * math.pi) * cyl_count(R0, su, rep) + 0.5
     v = ql[:, 2] / sv + 0.5
     rs = np.maximum(r, 1e-9)
     facing = np.clip((nl[:, 0] * ql[:, 0] + nl[:, 1] * ql[:, 1]) / rs, 0.0, 1.0)
     fade = np.clip((r - FADE_LO * R0) / ((FADE_HI - FADE_LO) * R0), 0.0, 1.0)
+    if not rep:
+        fade = fade * cyl_seam(ang, R0, node.tap)
     return facing * fade * height_at(arr, u, v, rep)
 
 
@@ -129,18 +150,22 @@ def triplanar_spread(k: float) -> float:
 
 
 def lipschitz(mapping: str, depth: float, tap: float, size, slope, texels, sharp: float = 4.0,
-              radius: float = 1.0) -> float:
+              radius: float = 1.0, repeat: bool = True) -> float:
     """A bound on |grad (d - depth H)| near the surface, for a 1-Lipschitz child:
     1 + |depth| |grad H|, with ``slope`` the map's largest neighbour difference
-    along u and v and ``texels`` its (nu, nv)."""
+    along u and v and ``texels`` its (nu, nv). A picture placed once round a
+    cylinder that reaches the seam fades over ``tap`` of arc there: its weight's
+    slope is at most 1 / (FADE_LO radius) * radius / tap."""
     su, sv = size
     du, dv = slope
     nu, nv = texels
     cn = 2.0 * math.sqrt(3.0) / tap            # |grad n|: |grad g| <= sqrt(3) / tap, over |g| >= 1/2
     if mapping == "cylindrical":
-        gu = du * nu * cyl_count(radius, su) / (2.0 * math.pi * FADE_LO * radius)
+        gu = du * nu * cyl_count(radius, su, repeat) / (2.0 * math.pi * FADE_LO * radius)
         gh = math.hypot(gu, dv * nv / sv)
         gw = cn + 1.0 / (FADE_LO * radius) + 1.0 / ((FADE_HI - FADE_LO) * radius)
+        if not repeat and not seam_clear(radius, su, nu, tap):
+            gw += 1.0 / (FADE_LO * tap)
         grad_h = gh + gw
     else:
         gh = math.hypot(du * nu / su, dv * nv / sv)

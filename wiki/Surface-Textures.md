@@ -30,7 +30,7 @@ lid.displace(text("FluidForm"), depth=1.0, size=34.0, mapping="planar", axis="y"
 | `image(path)` | A picture: a file, a PIL image or an array. Light is high; `invert=True` makes dark high. |
 | `HeightMap(array, repeat=True)` | Your own heights, indexed `[u, v]`. |
 
-`map.blurred(texels)` softens a map and `map.inverted()` swaps high and low. Every function takes `invert=` and `blur=` as well.
+`map.blurred(texels)` softens a map and `map.inverted()` swaps high and low; they chain, and the map records each step in order. Every function takes `invert=` and `blur=` as well.
 
 ## displace()
 
@@ -56,7 +56,7 @@ Each call adds one texture, so a part can carry several. For example, a knurl ro
 |---|---|
 | `"triplanar"` | Every face. Each of the three axis projections is weighted by how squarely the surface faces it, so the pattern blends round edges. Best for repeating patterns on blocks and organic shapes. |
 | `"planar"` | Only faces turned toward `axis`, fading as they turn away: a label on a lid, a logo on a face. For text facing `+y`, the text reads along `+x`. |
-| `"cylindrical"` | Wrapped round `axis`. The tile width is adjusted so a whole number of tiles fits round the circumference, so the pattern closes up without a seam. The flat ends are left plain. |
+| `"cylindrical"` | Wrapped round `axis`. For a repeating pattern the tile width is adjusted so a whole number of tiles fits round the circumference, so the pattern closes up without a seam. Text and pictures keep the width `size` gives them, centred where the pattern's u axis points out (+x for `axis="y"`); one wider than the circumference is cut off at the seam behind, where it fades out over four times `depth`. The flat ends are left plain. |
 
 !!! note "Edges"
     The surface normal that steers the texture is averaged over about four times `depth`. So within that distance of a sharp edge the texture blends round the edge rather than stopping at it, and a raised texture can lift an edge slightly.
@@ -74,7 +74,7 @@ A steep map, such as sharp text or a binary picture, makes the bound large, so r
 
 ## Scene files
 
-Patterns, text and image files are saved with the scene and rebuilt on load. A `HeightMap` made from an array has nothing to rebuild from, so an object textured with one is skipped with a warning.
+Patterns, text and image files are saved with the scene and rebuilt on load, with their `blurred()` and `inverted()` steps replayed in the order they were made, so a reloaded map is the same to the bit. Text in the default font saves no font path, so the scene loads on any machine; a font of your own (`font=`) and a picture are saved by their path. A `HeightMap` made from an array has nothing to rebuild from, so an object textured with one is skipped with a warning.
 
 ## Example
 
