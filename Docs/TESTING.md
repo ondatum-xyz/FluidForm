@@ -84,7 +84,11 @@ On Windows the HLSL is compiled by DXC from the runner's Windows SDK
 (`wgsl_run._find_dxc`): under FXC, wgpu's default, several shaders lost the
 WARP device outright. The golden images run with
 `FLUIDFORM_GOLDEN_PIXEL_SLACK=0.001` (0.1% of pixels may pass the per-pixel
-limit; the mean error is held as usual), because the goldens are Metal's.
+limit, each by at most `FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX`, default 0.25; the
+mean error is held as usual), because the goldens are Metal's. `wgsl_hdri`'s
+sky check is likewise looser (99% of pixels to 2e-3, all to 0.1) only on a
+software adapter (`adapter_type` `CPU`); Metal is held to 2e-3 everywhere. The
+`gpu_backends` suite checks these and the DXC warning without a GPU.
 
 ### Running CI locally
 

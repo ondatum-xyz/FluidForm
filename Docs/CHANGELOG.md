@@ -11,9 +11,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
   (Direct3D 12, Windows), weekly, on pushes to main and on pull requests. `Tests/gpu_adapter_check.py` checks the
   adapter, a traced sphere and a render, then the scene grid stage by stage. Found on the way: wgpu's default
   Direct3D 12 compiler, FXC, builds shaders that lose the device, so `wgsl_run` now compiles with DXC when
-  `dxcompiler.dll` is installed (Windows SDK, wgpu's resources or `FLUIDFORM_DXC_PATH`) and warns when it isn't;
-  a machine with no GPU falls back to a software adapter; the goldens allow 0.1% of pixels past the per-pixel limit
-  on those backends (`FLUIDFORM_GOLDEN_PIXEL_SLACK`); and `run_tests` shows a failing suite's stderr.
+  `dxcompiler.dll` is installed (Windows SDK, wgpu's resources or `FLUIDFORM_DXC_PATH`) and, when it isn't, warns
+  if the adapter is Direct3D 12 (never when Vulkan is forced or chosen); a machine with no GPU falls back to a
+  software adapter; the goldens allow 0.1% of pixels past the per-pixel limit on those backends
+  (`FLUIDFORM_GOLDEN_PIXEL_SLACK`), each by at most 0.25 (`FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX`); `wgsl_hdri`'s sky
+  check is looser on software adapters only; and `run_tests` shows a failing suite's stderr. New suite `gpu_backends`.
 
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with

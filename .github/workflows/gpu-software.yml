@@ -101,8 +101,9 @@ jobs:
           fi
 
       # The goldens are Metal's renders: allow 0.1% of pixels (65 of 256 x 256)
-      # past the per-pixel limit for the backends' last-bit differences. The
-      # mean error is held to the usual limit.
+      # past the per-pixel limit for the backends' last-bit differences, each
+      # by at most FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX (default 0.25). The mean
+      # error is held to the usual limit.
       - name: Golden images
         if: (success() || failure()) && steps.adapter.outcome == 'success'
         env:

@@ -199,6 +199,12 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "gpu_backends",
+        "file":    "test_gpu_backends.py",
+        "desc":    "Vulkan / Direct3D 12 support without those backends: the DXC warning only for a D3D12 adapter (never with Vulkan forced), the golden comparison's pixel slack and its per-pixel cap, the HDRI sky's looser tolerance on software adapters only",
+        "timeout": 120,
+    },
+    {
         "name":    "wgsl_hdri",
         "file":    "test_wgsl_hdri.py",
         "desc":    "The HDRI environment in the WGSL renderer: the sky vs Scene.sample_hdri, path tracing with an HDRI, the session taking and dropping one (needs wgpu)",

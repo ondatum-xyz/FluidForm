@@ -61,30 +61,37 @@ def _use_dxc():
     """On Windows, compile Direct3D 12 shaders with DXC when it is installed.
     wgpu's default there, FXC, builds shaders that lose the device on some
     scenes (a sphere traced with leaf lists, the field lattices, the baked
-    grid: seen on WARP); DXC's run them. Must run before the wgpu instance exists."""
+    grid: seen on WARP); DXC's run them. Must run before the wgpu instance exists.
+
+    Returns the warning to give if the adapter turns out to be Direct3D 12
+    (DXC missing, or not switched to), else None: the caller warns only then,
+    so forcing Vulkan (``WGPU_BACKEND_TYPE=Vulkan``) or getting a Vulkan
+    adapter never warns about a compiler it doesn't use."""
+    import os
     import sys
     if sys.platform != "win32":
-        return
+        return None
+    forced = os.environ.get("WGPU_BACKEND_TYPE", "").strip().lower()
+    if forced and forced not in ("d3d12", "dx12"):
+        return None
     dxc = _find_dxc()
     if dxc is None:
-        import warnings
-        warnings.warn("FluidForm: dxcompiler.dll not found, so Direct3D 12 shaders compile with FXC, which loses "
-                      "the device on some scenes. Install the Windows SDK, set FLUIDFORM_DXC_PATH, or use "
-                      "Vulkan (WGPU_BACKEND_TYPE=Vulkan).", RuntimeWarning, stacklevel=3)
-        return
+        return ("FluidForm: dxcompiler.dll not found, so Direct3D 12 shaders compile with FXC, which loses "
+                "the device on some scenes. Install the Windows SDK, set FLUIDFORM_DXC_PATH, or use "
+                "Vulkan (WGPU_BACKEND_TYPE=Vulkan).")
     try:
         from wgpu.backends.wgpu_native import extras
         extras.set_instance_extras(dx12_compiler="dxc", dxc_path=dxc)
     except Exception as e:      # an instance already made, or an older wgpu: keep FXC
-        import warnings
-        warnings.warn(f"FluidForm: could not switch Direct3D 12 to DXC ({e})", RuntimeWarning, stacklevel=3)
+        return f"FluidForm: could not switch Direct3D 12 to DXC ({e}), so its shaders compile with FXC"
+    return None
 
 
 def _get_device():
     global _device
     if _device is None:
         import wgpu
-        _use_dxc()
+        dxc_warning = _use_dxc()
         # WGPU_BACKEND_TYPE (Metal, Vulkan, D3D12) picks the backend. A machine
         # with no GPU still gets a software adapter (lavapipe, WARP) if one is
         # installed: slow, but it renders the same.
@@ -94,6 +101,9 @@ def _get_device():
             adapter = None
         if adapter is None:
             adapter = wgpu.gpu.request_adapter_sync(force_fallback_adapter=True)
+        if dxc_warning and adapter is not None and dict(adapter.info).get("backend_type") == "D3D12":
+            import warnings
+            warnings.warn(dxc_warning, RuntimeWarning, stacklevel=2)
         # Ask for what the adapter has, not the WebGPU defaults: the path kernel
         # binds 10 storage buffers (the default is 8) and a scene grid is 64 MiB.
         want = ("max-storage-buffers-per-shader-stage", "max-storage-buffer-binding-size",

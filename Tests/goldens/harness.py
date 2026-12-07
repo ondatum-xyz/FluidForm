@@ -48,6 +48,8 @@ GOLDEN_IMAGES_DIR: Path = Path(__file__).resolve().parent / "images"
 # Default tolerances — tight for analytic primitives; scenes override as needed.
 DEFAULT_TOL_MAE: float = 0.005   # ≈1.3 / 255 per channel, averaged
 DEFAULT_TOL_MAX: float = 0.05    # ≈13  / 255, single worst pixel
+# The largest error a slack pixel may have (FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX).
+SLACK_MAX_DEFAULT: float = 0.25  # ≈64 / 255
 
 
 @dataclass
@@ -172,13 +174,18 @@ def compare(pixels_wh: np.ndarray, golden_hw: np.ndarray,
 
     # FLUIDFORM_GOLDEN_PIXEL_SLACK: the fraction of pixels allowed past tol_max
     # (default 0). The goldens are Metal's; another GPU's sin, atan2 and the like
-    # may differ in the last bits, which moves a few silhouette pixels.
+    # may differ in the last bits, which moves a few silhouette pixels. Those
+    # pixels are still capped, at FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX (default
+    # SLACK_MAX_DEFAULT): a last-bit difference shifts a few of a pixel's 128
+    # samples, so a pixel far past that is a wrong colour, not a moved edge.
     slack = float(os.environ.get("FLUIDFORM_GOLDEN_PIXEL_SLACK", "0") or 0)
+    slack_max = float(os.environ.get("FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX", "") or SLACK_MAX_DEFAULT)
     over = float((diff.max(axis=-1) > tol_max).mean())
-    ok = (mae <= tol_mae) and (max_abs <= tol_max or over <= slack)
+    ok = (mae <= tol_mae) and (max_abs <= tol_max or (over <= slack and max_abs <= max(slack_max, tol_max)))
     detail = (f"MAE={mae:.5f} (tol {tol_mae:.5f}), "
               f"max={max_abs:.5f} (tol {tol_max:.5f})")
     if over > 0:
-        detail += f", {100 * over:.3f}% of pixels past it (slack {100 * slack:.3f}%)"
+        detail += (f", {100 * over:.3f}% of pixels past it (slack {100 * slack:.3f}%, "
+                   f"each at most {slack_max:.5f})")
     return CompareResult(ok=ok, mae=mae, max_abs=max_abs,
                          shape_match=True, detail=detail)
