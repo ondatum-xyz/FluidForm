@@ -18,6 +18,11 @@ test_issue114_s4_lattice.py — Issue #114 S4: stress-graded lattices
    skin is kept solid
 5  The graded part as a shape: its solid fraction follows the graded density,
    region by region
+6  Kept regions are solid in the exported part, as in the analysis: an
+   object's own shape, a callable's kept voxels
+7  lattice_fit's cache is keyed on the fit's settings and the material's
+   Poisson's ratio; grade_lattice fits for its own material
+8  Gravity: graded with self-weight scaled by the graded density
 
 Run:
     python Tests/run_tests.py issue114_s4_lattice
@@ -32,7 +37,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import numpy as np
 
 from fluidform.infills import Gyroid, SchwarzP
-from fluidform.physics import PLA, LoadCase, FixedSupport, Force, VoxelGrid, solve
+from fluidform.physics import PETG, PLA, LoadCase, FixedSupport, Force, Gravity, VoxelGrid, solve
+from fluidform.physics import lattice as lattice_mod
 from fluidform.physics.lattice import (FITTED, _cell_solve, _distance, _local, _periodic_solid, density_curve,
                                        fit_lattice, grade_lattice, lattice_fit)
 from fluidform.primitives import Box
@@ -171,12 +177,89 @@ def test_shape():
     check("empty outside the part", far > 0, f"{far:.1f}")
 
 
+def test_keep():
+    print("\n6  kept regions are solid in the part")
+    from fluidform.ir import numpy_eval
+    block, case = block_case(100.0)
+    boss = Box(center=(0.0, 0.0, 0.0), bounds=(6.0, 6.0, 6.0))            # a 12 mm boss
+    ball = lambda p: np.linalg.norm(p - np.array([25.0, 0.0, 0.0]), axis=1) - 5.0   # noqa: E731
+    g = grade_lattice(block, Gyroid(period=6.0, thickness=0.5), case, PLA, keep=[boss, ball],
+                      density_range=(0.1, 0.6), resolution=32)
+    tree = g.to_object().to_ir()
+    rng = np.random.default_rng(5)
+    pts = rng.uniform(-5.99, 5.99, (20000, 3))
+    frac = float((numpy_eval.evaluate(tree, pts) <= 0).mean())
+    check("a kept object is solid throughout", frac == 1.0, f"{frac:.4f} solid")
+    grid = g.grid
+    check("its voxels are solid in the analysis", bool(g.solid[g.keep_mask].all()) and g.keep_mask.any())
+    # points throughout the voxels the callable kept (solid in the analysis)
+    vox = np.argwhere(g.keep_voxel_mask)
+    pts = grid.origin + (vox[rng.integers(0, len(vox), 20000)] + rng.uniform(0.02, 0.98, (20000, 3))) * grid.cell
+    frac = float((numpy_eval.evaluate(tree, pts) <= 0).mean())
+    check("a kept callable's voxels are solid throughout", frac == 1.0 and len(vox) > 0,
+          f"{frac:.4f} solid over {len(vox)} voxels")
+    g.keep, g.keep_voxel_mask = (), None          # the part as it was exported before kept regions were joined
+    old = float((numpy_eval.evaluate(g.ir(), rng.uniform(-5.99, 5.99, (20000, 3))) <= 0).mean())
+    check("(without joining them the boss would be lattice)", old < 0.8, f"{old:.2f} solid")
+
+
+def test_fit_cache():
+    print("\n7  lattice_fit's cache")
+    saved = dict(lattice_mod._FITS)
+    calls = []
+    real = lattice_mod.fit_lattice
+    lattice_mod.fit_lattice = lambda unit, **kw: calls.append(kw) or real(unit, **kw)
+    try:
+        lattice_mod._FITS.clear()
+        L = SchwarzP(period=4.0, thickness=0.5)
+        coarse = lattice_fit(L, densities=(0.2, 0.36), cells=16)
+        stored = lattice_fit(L)
+        check("a coarse fit doesn't stand in for the default one",
+              len(calls) == 1 and (stored.C, stored.n, stored.A, stored.b) == FITTED[("SchwarzP", 0, False)]
+              and coarse.C != stored.C, f"{len(calls)} fits")
+        petg = lattice_fit(L, PETG, densities=(0.2, 0.36), cells=16)
+        check("another Poisson's ratio is fitted for it", len(calls) == 2
+              and calls[-1]["material"] is PETG and petg.C != coarse.C, f"C {petg.C:.4f} vs {coarse.C:.4f}")
+        again = lattice_fit(SchwarzP(period=9.0, thickness=0.2), PETG, densities=(0.2, 0.36), cells=16)
+        check("and cached for it (any period)", len(calls) == 2 and again.C == petg.C and again.period == 9.0)
+        block, case = block_case(100.0)
+        lattice_mod._FITS[("SchwarzP", 0, False, round(PETG.poisson_ratio, 6), lattice_mod._DENSITIES, 48)] = petg
+        g = grade_lattice(block, L, case, PETG, resolution=16, iterations=1)
+        check("grade_lattice fits for its own material", g.fit is not None and g.fit.C == petg.C and len(calls) == 2)
+    finally:
+        lattice_mod.fit_lattice = real
+        lattice_mod._FITS.clear()
+        lattice_mod._FITS.update(saved)
+
+
+def test_gravity():
+    print("\n8  gravity")
+    block, case = block_case(100.0)
+    heavy = LoadCase().add(*case.items, Gravity(g=(0.0, -9810.0 * 500, 0.0)))   # 500 g: a weight that matters
+    g0 = _G["g"]
+    g = grade_lattice(block, Gyroid(period=6.0, thickness=0.5), heavy, PLA, safety=2.0,
+                      density_range=(0.1, 0.6), resolution=48)
+    print(f"     {g}")
+    w_full = PLA.density * 1e-9 * 80 * 20 * 20 * 9810.0 * 500             # N, were it solid
+    check("it grades (no density needed on the grid)", g.feasible, f"safety {g.safety_percentile():.2f}")
+    check("self-weight adds to the load: a denser part", g.mass_fraction > g0.mass_fraction + 0.01,
+          f"mass {g.mass_fraction:.3f} vs {g0.mass_fraction:.3f} of solid ({w_full:.0f} N if solid)")
+    from fluidform.physics.loads import ScaledLoads
+    sl = ScaledLoads(heavy, g.grid, PLA)
+    weight = -sl.at(np.where(g.solid, 1.0, g.density)).total_force[1] - 100.0
+    want = PLA.density * 1e-9 * g.grid.voxel_volume * 9810.0 * 500 * float(g.density[g.grid.solid].sum())
+    check("each voxel weighs its graded density", abs(weight / want - 1) < 1e-9, f"{weight:.1f} N vs {want:.1f} N")
+
+
 if __name__ == "__main__":
     test_density_curve()
     test_homogenisation()
     test_grading()
     test_limits()
     test_shape()
+    test_keep()
+    test_fit_cache()
+    test_gravity()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

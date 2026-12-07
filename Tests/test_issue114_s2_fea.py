@@ -18,7 +18,8 @@ known answers.
    with resolution, a thin plate coarsens, a part nothing holds is reported
    not converged, x0 restarts converge at once
 7  analyse() from parts: two materials in series stretch as springs in series;
-   stresses scale with load; Gravity on a cantilever
+   each voxel's safety factor uses its own part's yield; stresses scale with
+   load; Gravity on a cantilever
 
 Run:
     python Tests/run_tests.py issue114_s2_fea
@@ -192,6 +193,19 @@ def test_analyse():
     # so the bar is a little stiffer than two free springs
     check("two materials in series stretch as springs in series", abs(got / want - 1) < 0.03, f"{got:.4e} vs {want:.4e}")
     check("the owner array names each part", set(np.unique(r.owner)) == {0, 1} and r.parts == [a, b])
+    # each voxel's safety uses its own part's yield: the PLA half governs, whichever
+    # part comes first (the first part's material is the solve's reference)
+    rev = analyse([b, a], case, cell=0.25, tol=1e-9)
+    pla_vm = float(np.nanmax(np.where(rev.owner == 1, rev.von_mises, np.nan)))
+    ss_vm = float(np.nanmax(np.where(rev.owner == 0, rev.von_mises, np.nan)))
+    want_sf = min(PLA.yield_strength / pla_vm, SS316L.yield_strength / ss_vm)
+    check("multi-material safety factor uses each part's own yield",
+          abs(rev.safety_factor / want_sf - 1) < 1e-9 and abs(r.safety_factor / rev.safety_factor - 1) < 0.02
+          and rev.safety_factor < 0.2 * SS316L.yield_strength / rev.max_von_mises,
+          f"{rev.safety_factor:.3g} (PLA governs; {r.safety_factor:.3g} with the parts swapped)")
+    check("its per-voxel safety and 1st percentile",
+          rev.safety().shape == rev.grid.shape and np.isnan(rev.safety()[~rev.grid.solid]).all()
+          and rev.percentile_safety(1.0) >= rev.safety_factor)
     case2 = LoadCase().add(*case.items[:3], Force(lambda p: 20 - p[:, 0], (2 * F, 0, 0)))
     r2 = analyse([a, b], case2, cell=0.25, tol=1e-9)
     check("stress scales with load", abs(r2.max_von_mises / r.max_von_mises - 2) < 1e-4)

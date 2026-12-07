@@ -10,9 +10,12 @@ test_issue114_s6_overlay.py — Issue #114 S6: the stress overlay and the Build 
 3  show_stress: a VolumePaint over the part, red at the root fibres and blue
    at the tip; the scene's materials carry it (the overlay wins over the
    part's own colour) and clear_stress takes it away
-4  The Build tab: no load case gives a hint; with one, Analyse fills the
-   readouts, Show Stress paints the part and unpainting restores it; a part
-   with no material shows the failure instead of raising
+4  The Build tab: no load case gives a hint; with one, Analyse solves on a
+   worker thread with a progress readout and its results fill the readouts
+   (the safety factor labelled as the 1st percentile, with the worst voxel);
+   Show Stress paints the part and unpainting restores it; editing the part
+   drops its analysis; a part with no material shows the failure instead of
+   raising
 5  Drawn: a headless render of the painted cantilever has red at the root and
    blue at the tip (skipped without a GPU)
 
@@ -132,9 +135,20 @@ def test_build_tab():
     g = FakeGui()
     g.press("Analyse")
     build_tab._structure(g, scene, state)
-    check("Analyse runs and fills the readouts",
+    job = state.get("structure_job")
+    check("Analyse solves on a worker thread", job is not None and job.thread is not None
+          and job.thread.name == "fluidform-fea")
+    job.thread.join(60)
+    check("with a progress readout", job.status().startswith("Analysing: iteration"), job.status())
+    g = FakeGui()
+    build_tab._structure(g, scene, state)
+    check("its results fill the readouts",
           any(t.startswith("Peak Stress") for t in g.texts) and any(t.startswith("Safety Factor") for t in g.texts)
           and any(t.startswith("Max Deflection") for t in g.texts), [t for t in g.texts if ":" in t][:3])
+    res = scene.structure_results[id(beam)]
+    sf = next(t for t in g.texts if t.startswith("Safety Factor"))
+    check("the panel's safety factor is the result's 1st percentile, labelled so, with the strict minimum",
+          f"{res.percentile_safety(1.0):.2g} (1st pct" in sf and f"worst voxel {res.safety_factor:.2g}" in sf, sf)
     g = FakeGui()
     g.override("Show Stress", True)
     build_tab._structure(g, scene, state)
@@ -143,6 +157,21 @@ def test_build_tab():
     g.override("Show Stress", False)
     build_tab._structure(g, scene, state)
     check("and turning it off restores the part", beam.overlay_paint is None)
+    g = FakeGui()
+    g.override("Show Stress", True)
+    build_tab._structure(g, scene, state)
+    g = FakeGui()
+    build_tab._structure(g, scene, state)
+    check("painting doesn't count as an edit", id(beam) in scene.structure_results and beam.overlay_paint is not None)
+    beam.bounds = (20.0, 3.5, 3.0)                  # the part is edited
+    g = FakeGui()
+    build_tab._structure(g, scene, state)
+    check("an edited part loses its analysis and its paint",
+          id(beam) not in scene.structure_results and beam.overlay_paint is None
+          and not any(t.startswith("Peak Stress") for t in g.texts)
+          and any("changed since its analysis" in t for t in g.texts))
+    beam.bounds = (20, 3, 3)
+    state["structure_overlay"] = False
     bare = Box(center=(0, 0, 30), bounds=(5, 1, 1))
     bare.load_case = case
     scene2 = Scene(headless=True, res=(32, 32), objects=[bare], build_volume=None)

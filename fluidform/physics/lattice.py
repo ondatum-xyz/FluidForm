@@ -47,7 +47,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from .fea import FEAResult, solve, voxelise, _distance
-from .loads import FixedSupport, Force, LoadCase, VoxelGrid, region_distance
+from .loads import FixedSupport, Force, LoadCase, ScaledLoads, VoxelGrid, region_distance
 from .materials import MechanicalMaterial, PLA
 
 log = logging.getLogger(__name__)
@@ -250,7 +250,10 @@ def _cell_solve(lattice, thickness, n, material, tol=1e-6):
     return rho, E_star / Es, float(np.percentile(vm, 99.0)), nu_star
 
 
-def fit_lattice(lattice, densities: Sequence[float] = (0.15, 0.2, 0.27, 0.36, 0.48), cells: int = 48,
+_DENSITIES = (0.15, 0.2, 0.27, 0.36, 0.48)
+
+
+def fit_lattice(lattice, densities: Sequence[float] = _DENSITIES, cells: int = 48,
                 material: MechanicalMaterial = PLA) -> LatticeFit:
     """Fit Gibson-Ashby laws to unit-cell runs of ``lattice`` at ``densities``,
     each cell ``cells`` voxels across (a wall at density 0.15 is then about
@@ -282,22 +285,30 @@ FITTED = {
 }
 
 
-def lattice_fit(lattice, **kw) -> LatticeFit:
-    """``fit_lattice``, cached per lattice class, type and period-free shape (the
-    laws don't depend on the period; the density curve scales with it)."""
-    key = (type(lattice).__name__, int(getattr(lattice, "lattice_type", 0) % 10 >= 0.5),
-           bool(getattr(lattice, "invert", 0)))
+def lattice_fit(lattice, material: Optional[MechanicalMaterial] = None,
+                densities: Sequence[float] = _DENSITIES, cells: int = 48) -> LatticeFit:
+    """``fit_lattice``, cached per lattice class, type, Poisson's ratio
+    (``material``'s, default PLA's: the only material property the
+    homogenised ratios depend on) and fitting settings. The laws don't depend
+    on the period; the density curve scales with it."""
+    nu = float((material or PLA).poisson_ratio)
+    shape = (type(lattice).__name__, int(getattr(lattice, "lattice_type", 0) % 10 >= 0.5),
+             bool(getattr(lattice, "invert", 0)))
+    dens = tuple(float(d) for d in densities)
+    key = shape + (round(nu, 6), dens, int(cells))
     fit = _FITS.get(key)
     P = float(lattice.period)
     if fit is None:
         unit = _local(lattice)
         unit.period = 1.0
-        if key in FITTED and not kw:
+        stored = (shape in FITTED and abs(nu - PLA.poisson_ratio) < 1e-9
+                  and dens == _DENSITIES and int(cells) == 48)
+        if stored:
             t, rho = density_curve(unit)
-            name = key[0] + (" sheet" if key[1] else "")
-            fit = LatticeFit(name, 1.0, *FITTED[key], t, rho)
+            name = shape[0] + (" sheet" if shape[1] else "")
+            fit = LatticeFit(name, 1.0, *FITTED[shape], t, rho)
         else:
-            fit = fit_lattice(unit, **kw)
+            fit = fit_lattice(unit, densities=dens, cells=int(cells), material=material or PLA)
         _FITS[key] = fit
     # the laws and the density curve don't depend on the period (the thickness
     # parameter is a level-set offset, not a length)
@@ -331,6 +342,9 @@ class GradedLattice:
     skin: float
     history: List[dict]
     converged: bool
+    keep: tuple = ()                            # the kept regions, as given (objects or callables)
+    keep_mask: Optional[np.ndarray] = None      # (nx, ny, nz) voxels the kept regions hold solid
+    keep_voxel_mask: Optional[np.ndarray] = None  # those held by callables: exported as voxels
 
     @property
     def min_safety(self) -> float:
@@ -407,7 +421,44 @@ class GradedLattice:
         inside = graded
         if self.skin > 0:
             inside = n.Union(inside, n.Shell(part, float(self.skin)))
+        # kept regions are solid in the analysis, so solid in the part: an
+        # object's own shape; a callable's kept voxels as a distance grid
+        if self.keep_voxel_mask is not None and self.keep_voxel_mask.any():
+            inside = n.Union(inside, _mask_sdf(self.keep_voxel_mask, g))
+        for r in self.keep:
+            if hasattr(r, "to_ir"):
+                inside = n.Union(inside, r.to_ir())
         return n.Intersect(part, inside)
+
+
+def _mask_sdf(mask: np.ndarray, grid: VoxelGrid, refine: int = 4):
+    """A distance-grid IR node whose solid covers ``mask``'s voxels (whole
+    cubes). Sampled ``refine`` times finer than the grid over the mask's box
+    (two voxels of void all round), zero on the voxels' faces; trilinear
+    interpolation rounds a convex corner inwards by up to 0.62 of a sample
+    spacing, so the field is lowered by 0.65 of one: the solid then holds every
+    kept voxel whole and reaches past its faces by under a sixth of a voxel."""
+    from scipy import ndimage
+    from ..ir import grids, nodes as n
+    pad, r = 2, max(int(refine), 1)
+    idx = np.argwhere(mask)
+    i0 = idx.min(axis=0) - pad
+    i1 = idx.max(axis=0) + 1 + pad
+    m = np.zeros(tuple(i1 - i0), bool)
+    lo_i, hi_i = np.maximum(i0, 0), np.minimum(i1, mask.shape)
+    m[tuple(slice(a - b, c - b) for a, b, c in zip(lo_i, i0, hi_i))] = mask[tuple(slice(a, c) for a, c in
+                                                                                zip(lo_i, hi_i))]
+    for ax in range(3):
+        m = np.repeat(m, r, axis=ax)
+    h = grid.cell / r
+    d_out = ndimage.distance_transform_edt(~m, sampling=h)
+    d_in = ndimage.distance_transform_edt(m, sampling=h)
+    half = 0.5 * float(h.min())
+    d = (np.where(m, -(d_in - half), d_out - half) - 0.65 * float(h.min())).astype(np.float32)
+    lo = grid.origin + i0 * grid.cell + 0.5 * h                 # the first sample's centre
+    hi = lo + h * (np.array(m.shape) - 1)
+    return n.GridSDF(tuple(float(v) for v in lo), tuple(float(1.0 / c) for c in h),
+                     tuple(float(v) for v in hi), grids.Grid(array=np.ascontiguousarray(d)), 2, 0.0)
 
 
 def _graded_class():
@@ -464,14 +515,19 @@ def grade_lattice(part, lattice, case: LoadCase, material: Optional[MechanicalMa
     lattice       : a TPMS lattice (Gyroid, SchwarzP, SchwarzD, ...): its type,
                     period and orientation are kept; its thickness is graded.
     case          : a ``LoadCase``; supports and loads act on the part's surface.
+                    ``Gravity`` weighs each voxel at the material's density
+                    times its relative density (1 in the skin and kept regions).
     material      : default ``part.mechanical``.
     safety        : the target yield / peak-stress ratio in the lattice's walls.
     density_range : the lightest and densest lattice allowed (relative density).
     skin          : mm of solid wall at the part's surface (0: none).
-    keep          : regions (objects or callables) kept solid.
+    keep          : regions (objects or callables) kept solid, in the analysis
+                    and in ``to_object()``: an object as its own shape, a
+                    callable as the voxels it selects.
     smooth        : mm over which the density is averaged (default one lattice
                     period: a lattice can't change much within a cell).
-    fit           : a ``LatticeFit`` (default: fitted once per lattice type).
+    fit           : a ``LatticeFit`` (default: fitted once per lattice type
+                    and Poisson's ratio).
     """
     if material is None:
         material = getattr(part, "mechanical", None)
@@ -483,7 +539,7 @@ def grade_lattice(part, lattice, case: LoadCase, material: Optional[MechanicalMa
     if getattr(lattice, "lattice_type", 0) % 10 >= 0.5:
         raise ValueError("grade a skeletal lattice: a sheet lattice's thinnest walls need a negative "
                          "thickness, which the field-driven thickness can't reach")
-    fit = fit or lattice_fit(lattice)
+    fit = fit or lattice_fit(lattice, material)
     grid, _, _ = voxelise(part, resolution, cell)
     h = float(grid.cell.min())
     dom = grid.solid
@@ -491,20 +547,30 @@ def grade_lattice(part, lattice, case: LoadCase, material: Optional[MechanicalMa
     if skin > 0:
         d = _distance(part, grid.centres().reshape(-1, 3)).reshape(grid.shape)
         solid |= dom & (d > -float(skin))
-    if keep is not None:
+    keeps = () if keep is None else tuple(keep if isinstance(keep, (list, tuple)) else [keep])
+    keep_mask = np.zeros(grid.shape, bool)
+    keep_voxels = np.zeros(grid.shape, bool)
+    if keeps:
         pts = grid.centres().reshape(-1, 3)
-        for r in (keep if isinstance(keep, (list, tuple)) else [keep]):
-            solid |= dom & (region_distance(r, pts) <= 0.0).reshape(grid.shape)
+        for r in keeps:
+            m = dom & (region_distance(r, pts) <= 0.0).reshape(grid.shape)
+            keep_mask |= m
+            if not hasattr(r, "to_ir"):
+                keep_voxels |= m
+    solid |= keep_mask
     lat = dom & ~solid
     if not lat.any():
         raise ValueError("the skin and kept regions fill the whole part: nothing left to grade")
     radius = (float(smooth) if smooth else float(lattice.period)) / h
-    loads = case.rasterise(grid)
+    # self-weight follows the graded density: the skin and kept regions weigh
+    # the material's density, the lattice that times its relative density
+    scaled = ScaledLoads(case, grid, material)
     allow = material.yield_strength / float(safety)
     rho = np.where(lat, hi_r, 0.0)
     history, converged, res = [], False, None
     for it in range(1, iterations + 1):
         stiff = np.where(solid, 1.0, np.where(lat, fit.stiffness(rho), 0.0))
+        loads = scaled.at(np.where(solid, 1.0, rho))
         res = solve(grid, loads, material, stiffness=stiff, x0=None if res is None else res.displacement)
         vm = np.nan_to_num(res.von_mises)
         need = np.clip(fit.density_for_stress(vm, allow), lo_r, hi_r)
@@ -527,11 +593,12 @@ def grade_lattice(part, lattice, case: LoadCase, material: Optional[MechanicalMa
             break
     # the final density's analysis
     stiff = np.where(solid, 1.0, np.where(lat, fit.stiffness(rho), 0.0))
-    res = solve(grid, loads, material, stiffness=stiff, x0=res.displacement)
+    res = solve(grid, scaled.at(np.where(solid, 1.0, rho)), material, stiffness=stiff, x0=res.displacement)
     vm = np.nan_to_num(res.von_mises)
     sf = _safety(vm, rho, solid, lat, fit, material)
     return GradedLattice(part, lattice, fit, grid, material, np.where(solid, 1.0, rho), solid, sf, res,
-                         float(safety), (lo_r, hi_r), float(skin), history, converged)
+                         float(safety), (lo_r, hi_r), float(skin), history, converged,
+                         keeps, keep_mask, keep_voxels)
 
 
 def _safety(vm, rho, solid, lat, fit, material):

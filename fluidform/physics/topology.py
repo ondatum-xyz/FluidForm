@@ -17,9 +17,11 @@ penalisation) on the voxel grid of :mod:`.fea`:
   minimised under the volume limit, by optimality criteria, with the
   sensitivities from each solve's element strain energies.
 
+    import numpy as np
+    from fluidform import Box
     from fluidform.physics import LoadCase, FixedSupport, Force, PLA, optimise_topology
 
-    space = Box(size=(120, 40, 20))
+    space = Box(center=(0, 0, 0), bounds=(60, 20, 10))  # 120 x 40 x 20 mm (half-extents)
     case = LoadCase().add(FixedSupport(lambda p: p[:, 0] + 59.9),         # the x = -60 face
                           Force(lambda p: np.abs(p[:, 0] - 60) - 0.1, (0, -500, 0)))
     result = optimise_topology(space, case, PLA, volume_fraction=0.3, resolution=60)
@@ -47,7 +49,7 @@ from typing import Callable, List, Optional, Sequence
 import numpy as np
 
 from .fea import FEAResult, solve, voxelise
-from .loads import LoadCase, VoxelGrid, region_distance
+from .loads import LoadCase, ScaledLoads, VoxelGrid, region_distance
 from .materials import MechanicalMaterial
 
 log = logging.getLogger(__name__)
@@ -217,7 +219,10 @@ class TopologyProblem:
         self.volume_fraction = float(volume_fraction)
         self.penal = float(penal)
         self.e_min = float(e_min)
-        self.loads = case.rasterise(grid)
+        # self-weight follows the design: each voxel weighs the material's
+        # density times its own (see ``mass``)
+        self.scaled = ScaledLoads(case, grid, material)
+        self.loads = self.scaled.base
         self.solve_tol = solve_tol
         self.keep = np.zeros(grid.shape, bool) if keep is None else (keep & self.domain)
         self.avoid = np.zeros(grid.shape, bool) if avoid is None else (avoid & self.domain & ~self.keep)
@@ -262,6 +267,21 @@ class TopologyProblem:
         """Material used, as a fraction of the design space."""
         return float(rho[self.domain].sum()) / self.n_domain
 
+    #: below this density a voxel's self-weight falls as rho^penal, like its
+    #: stiffness, so near-void voxels can't carry weight they can't hold up
+    #: (the "parasitic" self-weight of SIMP); at and above it, rho exactly
+    MASS_KNEE = 0.1
+
+    def mass(self, rho):
+        """(the self-weight scale per voxel, its derivative wrt rho): rho above
+        ``MASS_KNEE``, rho^p knee^(1 - p) below, continuous at the knee."""
+        r = np.clip(rho, 0.0, 1.0)
+        k, p = self.MASS_KNEE, self.penal
+        low = r < k
+        w = np.where(low, r ** p * k ** (1.0 - p), r)
+        dw = np.where(low, p * r ** (p - 1.0) * k ** (1.0 - p), 1.0)
+        return np.where(self.domain, w, 0.0), np.where(self.domain, dw, 0.0)
+
     def stiffness(self, rho):
         return np.where(self.domain, self.e_min + (1.0 - self.e_min) * np.clip(rho, 0.0, 1.0) ** self.penal, 0.0)
 
@@ -271,13 +291,19 @@ class TopologyProblem:
         """(compliance, d compliance / dx, volume, d volume / dx, physical density, FEAResult)."""
         rho = self.physical(x)
         scale = self.stiffness(rho)
+        w, dw = self.mass(rho)
+        self.loads = self.scaled.at(w)
         res = solve(self.grid, self.loads, self.material, stiffness=scale, tol=self.solve_tol,
                     x0=self._u if warm else None)
         self._u = res.displacement
-        # c = f.u, dc/dscale_e = -u_e^T (E K0) u_e = -2 energy_e / scale_e
+        # c = f.u, dc/dscale_e = -u_e^T (E K0) u_e = -2 energy_e / scale_e; with
+        # self-weight the load depends on the design too: + 2 u . df/dw_e
         dc_dscale = np.where(self.domain, -2.0 * res.energy / np.where(scale > 0, scale, 1.0), 0.0)
         dscale = (1.0 - self.e_min) * self.penal * np.clip(rho, 0.0, 1.0) ** (self.penal - 1.0)
-        dc = self._back(dc_dscale * dscale)
+        dc_drho = dc_dscale * dscale
+        if self.scaled.per_voxel is not None:
+            dc_drho = dc_drho + 2.0 * self.scaled.work_gradient(res.displacement) * dw
+        dc = self._back(dc_drho)
         rho_again = self.physical(x)          # re-runs the overhang filter's cache for the volume pass
         dv = self._back(np.where(self.domain, 1.0 / self.n_domain, 0.0))
         return res.compliance, dc, self.volume(rho_again), dv, rho, res
@@ -470,6 +496,8 @@ def optimise_topology(space, case: LoadCase, material: Optional[MechanicalMateri
 
     space           : the design space, any FluidForm object (or a list of them).
     case            : a ``LoadCase``; supports and loads act on the space's surface.
+                      ``Gravity`` weighs each voxel at the material's density
+                      times its design density (see ``TopologyProblem.mass``).
     material        : default ``space.mechanical``.
     volume_fraction : the share of the space to fill, 0 < f < 1.
     resolution, cell: voxels along the space's longest side, or the voxel size in mm.
@@ -507,7 +535,7 @@ def optimise_topology(space, case: LoadCase, material: Optional[MechanicalMateri
     h = float(grid.cell.min())
     radius = float(filter_radius) if filter_radius else 1.5 * h
     keep_mask = _region_mask(keep, grid)
-    loads = case.rasterise(grid)
+    loads = ScaledLoads(case, grid, material).base      # supports and surface loads (not self-weight)
     if keep_loaded:
         keep_mask |= _loaded_voxels(loads, grid)
     avoid_mask = _region_mask(avoid, grid)

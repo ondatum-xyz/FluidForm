@@ -40,7 +40,7 @@ case = LoadCase("bracket").add(
 | `FixedSupport(region, dofs="xyz")` | Holds the part's surface inside the region. `dofs="y"` makes it a roller. |
 | `Force(region, vector)` | A total force in N, spread evenly over the part's surface inside the region. |
 | `Pressure(region, magnitude)` | A pressure in MPa on the surface inside the region, positive pushing in. |
-| `Gravity(g=(0, -9810, 0))` | Self-weight, in mm/s², from each part's density. |
+| `Gravity(g=(0, -9810, 0))` | Self-weight, in mm/s², from each part's density. In `grade_lattice` each voxel weighs the material's density times its relative density (the skin and kept regions weigh it in full). In `optimise_topology` it weighs the material's density times its design density (below a density of 0.1 the weight falls off as the stiffness does, so near-empty voxels don't carry weight they can't hold up). |
 
 A support or load selects the surface faces whose centres lie in its region, within a quarter of a voxel. A region that touches no surface raises `ValueError`.
 
@@ -61,7 +61,8 @@ result.max_von_mises, result.safety_factor, result.max_displacement
 | `displacement` | Displacement at every voxel corner, mm. `displacement_at(points)` interpolates it. |
 | `stress`, `von_mises` | Stress at each voxel, MPa. `von_mises` is NaN outside the part. |
 | `max_von_mises`, `percentile_von_mises(99)` | The peak stress, and a percentile that ignores the few voxels at sharp steps and point loads, where a voxel model's stress is singular. |
-| `safety_factor` | Yield strength over the peak von Mises stress. |
+| `safety_factor` | The lowest safety factor of any voxel: each voxel's own material's yield strength over its von Mises stress. With one material, yield over the peak stress. |
+| `safety()`, `percentile_safety(1)` | The safety factor per voxel, and its 1st percentile (which, like `percentile_von_mises(99)`, ignores the few singular voxels). |
 | `compliance` | The work the loads do, N mm. Lower is stiffer. |
 | `owner` | Which part owns each voxel, when several parts with different materials are analysed together. |
 
@@ -90,7 +91,7 @@ A lattice is too fine to resolve wall by wall, so `grade_lattice` treats it as a
 | E\*/E = C ρⁿ | 0.60 ρ^1.35 | 0.79 ρ^1.79 | 0.59 ρ^1.21 |
 | peak wall stress / carried stress = A ρ⁻ᵇ | 2.35 ρ^-1.16 | 2.17 ρ^-1.32 | 2.62 ρ^-1.03 |
 
-The cell runs are periodic: the cell's opposite faces share nodes, so it behaves as one cell of an endless lattice. Other lattice types are fitted the first time they are graded, which takes about 20 seconds; `fit_lattice(lattice)` runs the fit directly. Only skeletal lattices can be graded. A sheet lattice reaches its thinnest walls at a negative thickness, which the field-driven thickness cannot represent.
+The table is for PLA's Poisson's ratio (0.36). The cell runs are periodic: the cell's opposite faces share nodes, so it behaves as one cell of an endless lattice. Other lattice types, and materials with another Poisson's ratio, are fitted the first time they are graded, which takes about 20 seconds; `fit_lattice(lattice)` runs the fit directly. `lattice_fit(lattice, material, densities=..., cells=...)` caches each fit by lattice type, Poisson's ratio and fitting settings. Only skeletal lattices can be graded. A sheet lattice reaches its thinnest walls at a negative thickness, which the field-driven thickness cannot represent.
 
 Grading is a fully stressed design. Each step analyses the part, sets each voxel's density so that its walls sit at yield / `safety`, then analyses again. It stops when the density stops changing. The density is smoothed over one lattice period, and is never reduced below what a region needs.
 
@@ -99,7 +100,7 @@ Grading is a fully stressed design. Each step analyses the part, sets each voxel
 | `safety` | The target ratio of yield to peak wall stress. |
 | `density_range` | The lightest and the densest lattice allowed. |
 | `skin` | mm of solid wall at the part's surface. The skin carries much of a bending load, so the core grades lighter. |
-| `keep` | Regions kept solid, such as bolt bosses or load pads. |
+| `keep` | Regions kept solid, such as bolt bosses or load pads. They are solid in the analysis and in `to_object()`: an object as its own shape, a callable as the voxels it selects. |
 | `smooth` | mm over which the density is averaged. Default: one lattice period. |
 
 The result is a `GradedLattice`:
@@ -110,7 +111,7 @@ The result is a `GradedLattice`:
 | `safety`, `safety_percentile(1)` | Yield over peak wall stress per voxel, and its 1st percentile. |
 | `feasible` | False when the part misses the target safety, for example because the lattice tops out at the density range or a skin is overstressed. |
 | `mass_fraction` | The graded mass over the solid part's mass. |
-| `to_object()` | The lattice clipped to the part, its thickness following the density, plus the skin. It renders and exports like any other object. |
+| `to_object()` | The lattice clipped to the part, its thickness following the density, plus the skin and the kept regions. It renders and exports like any other object. |
 
 ## Topology optimisation
 
@@ -151,7 +152,7 @@ The result is a `TopologyResult`:
 | `fea` | The last analysis. |
 | `to_object(iso=0.5, smooth=0.25)` | The design as a shape: a distance field of the density's 0.5 level, on a grid up to four times finer than the voxels. It renders, combines with CSG and exports. `smooth=0.75` takes out the voxel-scale ripples on the surface for a cleaner render, but it rounds corners and thins walls under about four voxels thick. |
 
-A design printable without supports is usually somewhat less stiff than an unconstrained one. On the test cantilever it is 28% more compliant.
+On the test cantilever (40% of a 2:1 plate), the design is about 17% less compliant than the same material spread evenly through the space. A design printable without supports is usually somewhat less stiff than an unconstrained one: on the same cantilever it is about 24% more compliant.
 
 !!! tip "Run time"
     A 60 × 15 × 10 voxel design takes about half a minute. Each step solves the whole space, so time grows with the voxel count. Start coarse, then refine the `cell` once the loads and regions are right.
@@ -177,7 +178,7 @@ part.mechanical = PLA
 part.load_case = case
 ```
 
-**Analyse** runs the analysis at the chosen resolution and shows the peak stress (the 99th percentile), the safety factor and the largest deflection. **Show Stress** colours the parts, red at the yield stress. Load cases are still written in the script.
+**Analyse** runs the analysis at the chosen resolution. The solve runs in the background, with its progress shown, so the viewer stays responsive. It then shows the peak stress (the 99th percentile), the safety factor (the 1st percentile, with the worst voxel beside it) and the largest deflection. **Show Stress** colours the parts, red at the yield stress. Editing a part, its material or its load case clears its results; press **Analyse** again. Load cases are still written in the script.
 
 ## Example
 

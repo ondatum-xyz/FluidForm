@@ -29,7 +29,7 @@ import logging
 import math
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 
@@ -109,6 +109,8 @@ class FEAResult:
     von_mises    : (nx, ny, nz) von Mises stress, MPa; NaN outside the part.
     energy       : (nx, ny, nz) strain energy per element, N mm (mJ).
     compliance   : f . u, N mm: twice the strain energy; lower is stiffer.
+    yield_strength : (nx, ny, nz) each voxel's yield stress, MPa, when the parts
+                   differ (from ``analyse``); None: ``material``'s throughout.
     """
     grid: VoxelGrid
     material: MechanicalMaterial
@@ -123,6 +125,7 @@ class FEAResult:
     seconds: float
     owner: Optional[np.ndarray] = None    # from ``analyse``: which part owns each voxel (-1 none)
     parts: Optional[list] = None          # from ``analyse``: the parts, in owner order
+    yield_strength: Optional[np.ndarray] = None
 
     @property
     def max_von_mises(self) -> float:
@@ -139,11 +142,30 @@ class FEAResult:
     def max_displacement(self) -> float:
         return float(np.linalg.norm(self.displacement, axis=-1).max())
 
+    def safety(self) -> np.ndarray:
+        """(nx, ny, nz) each voxel's own yield strength over its von Mises
+        stress: inf where unstressed, NaN outside the part."""
+        ys = self.material.yield_strength if self.yield_strength is None else self.yield_strength
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.asarray(ys, float) / self.von_mises
+
     @property
     def safety_factor(self) -> float:
-        """Yield strength over the peak von Mises stress (inf with no stress)."""
-        m = self.max_von_mises
-        return math.inf if m <= 0.0 else self.material.yield_strength / m
+        """The lowest safety factor of any voxel: its own material's yield
+        strength over its von Mises stress (inf with no stress). One material:
+        yield over the peak stress."""
+        s = self.safety()
+        s = s[~np.isnan(s)]
+        return float(s.min()) if s.size else math.inf
+
+    def percentile_safety(self, q: float = 1.0) -> float:
+        """A low percentile of the voxels' safety factors: like
+        ``percentile_von_mises``, it ignores the few voxels at sharp steps and
+        point loads (with one material, yield over the 99th-percentile stress
+        for q = 1)."""
+        s = self.safety()
+        s = s[~np.isnan(s)]
+        return float(np.percentile(s, q)) if s.size else math.inf
 
     def summary(self) -> str:
         return (f"{self.material.name}: peak von Mises {self.max_von_mises:.3g} MPa "
@@ -389,7 +411,8 @@ _QUIET = dict(divide="ignore", over="ignore", invalid="ignore")
 
 def solve(grid: VoxelGrid, loads: RasterisedLoads, material: MechanicalMaterial,
           stiffness: Optional[np.ndarray] = None, tol: float = 1e-6, max_iter: Optional[int] = None,
-          x0: Optional[np.ndarray] = None, precondition: str = "multigrid") -> FEAResult:
+          x0: Optional[np.ndarray] = None, precondition: str = "multigrid",
+          progress: Optional[Callable[[int, float], None]] = None) -> FEAResult:
     """Solve K u = f for the part on ``grid`` under ``loads`` (``LoadCase.rasterise``).
 
     material  : the part's ``MechanicalMaterial`` (E, nu, yield).
@@ -402,18 +425,20 @@ def solve(grid: VoxelGrid, loads: RasterisedLoads, material: MechanicalMaterial,
                 e.g. the previous solve's when a design changes a little.
     precondition : "multigrid" (default: a geometric multigrid V-cycle, so the
                 iterations hardly grow with resolution) or "jacobi".
+    progress  : called as progress(iteration, relative residual) after each
+                iteration (the Build tab's readout).
 
     A part that the supports don't hold (free to move or spin) has no
     solution: the solve then stops at ``max_iter`` with ``converged`` False.
     """
     with np.errstate(**_QUIET):
-        result = _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition)
+        result = _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, progress)
     if not np.isfinite(result.displacement).all():
         raise FloatingPointError("the FEA solve produced non-finite displacements")
     return result
 
 
-def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition):
+def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, progress=None):
     t0 = time.perf_counter()
     if stiffness is None:
         stiffness = grid.solid.astype(np.float64)
@@ -450,6 +475,8 @@ def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition):
             u += a * p
             r -= a * Ap
             res = float(np.linalg.norm(r)) / nf
+            if progress is not None:
+                progress(it, res)
             if res < tol:
                 converged = True
                 break
@@ -531,9 +558,34 @@ def analyse(parts, case, material: Optional[MechanicalMaterial] = None, resoluti
     """Voxelise ``parts`` (an object, a list, or a Scene), apply ``case`` (a
     ``LoadCase``) and solve. Each part's stiffness comes from its
     ``mechanical`` material (else ``material``): the solve uses the first
-    part's material (or ``material``) for Poisson's ratio and yield, and the
-    others' Young's moduli as stiffness ratios. ``solve_kw`` goes to ``solve``.
+    part's material (or ``material``) for Poisson's ratio, and the others'
+    Young's moduli as stiffness ratios; each voxel's safety factor uses its own
+    part's yield strength. ``solve_kw`` goes to ``solve``.
     The result's ``owner`` array says which part each voxel belongs to."""
+    return prepare_analysis(parts, case, material, resolution, cell).run(**solve_kw)
+
+
+class PreparedAnalysis:
+    """An analysis voxelised and loaded, not yet solved (``prepare_analysis``).
+    ``run`` is NumPy and SciPy only, so it can go on a worker thread while the
+    voxelising (which may use the GPU) stays on the caller's."""
+
+    def __init__(self, grid, loads, ref, stiffness, owner, objs, yield_strength):
+        self.grid, self.loads, self.material = grid, loads, ref
+        self.stiffness, self.owner, self.parts = stiffness, owner, objs
+        self.yield_strength = yield_strength
+
+    def run(self, **solve_kw) -> FEAResult:
+        result = solve(self.grid, self.loads, self.material, stiffness=self.stiffness, **solve_kw)
+        result.owner = self.owner
+        result.parts = self.parts
+        result.yield_strength = self.yield_strength
+        return result
+
+
+def prepare_analysis(parts, case, material: Optional[MechanicalMaterial] = None, resolution: int = 96,
+                     cell: Optional[float] = None) -> PreparedAnalysis:
+    """``analyse`` up to the solve: voxelise ``parts`` and rasterise ``case``."""
     grid, owner, objs = voxelise(parts, resolution, cell)
     mats = [getattr(o, "mechanical", None) or material for o in objs]
     if any(m is None for m in mats):
@@ -545,7 +597,9 @@ def analyse(parts, case, material: Optional[MechanicalMaterial] = None, resoluti
     grid.assign_density(ref)
     for i, m in enumerate(mats):
         grid.density[owner == i] = m.density
-    result = solve(grid, case.rasterise(grid), ref, stiffness=stiffness, **solve_kw)
-    result.owner = owner
-    result.parts = objs
-    return result
+    ys = None
+    if any(m.yield_strength != ref.yield_strength for m in mats):
+        ys = np.full(grid.shape, float(ref.yield_strength))
+        for i, m in enumerate(mats):
+            ys[owner == i] = m.yield_strength
+    return PreparedAnalysis(grid, case.rasterise(grid), ref, stiffness, owner, objs, ys)

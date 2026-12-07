@@ -110,18 +110,18 @@ jobs:
           cat min-constraints.txt
           pip install -c min-constraints.txt -e . "pytest<9.2"
           pip list
+          # NumPy 1.x wheels for macOS link OpenBLAS (2.x links Accelerate).
+          # The FEA suites (#114) apply thousands of (elements x 24) @ (24 x 24)
+          # products, and OpenBLAS's threads on a busy runner made them 7-45x
+          # slower than on Accelerate (issue114_s4_lattice past its 600 s
+          # timeout). One thread: this job checks the oldest versions work, not
+          # their speed. Set by the minimum-versions step itself, so it follows
+          # that step whichever Python the step runs on.
+          echo "OPENBLAS_NUM_THREADS=1" >> "$GITHUB_ENV"
       - name: Install with the latest dependencies
         if: matrix.python != '3.10'
         run: pip install -e . "pytest<9.2"
       - name: Run suites
-        # NumPy 1.x wheels for macOS link OpenBLAS (2.x links Accelerate). The
-        # FEA suites (#114) apply thousands of (elements x 24) @ (24 x 24)
-        # products, and OpenBLAS's threads on a busy runner made them 7-45x
-        # slower than on Accelerate (issue114_s4_lattice past its 600 s
-        # timeout). One thread: this job checks the oldest versions work, not
-        # their speed. An empty value leaves the newest job at its default.
-        env:
-          OPENBLAS_NUM_THREADS: ${{ matrix.python == '3.10' && '1' || '' }}
         run: python Tests/run_tests.py $SKIP_TAGS
 
   # Pull requests from forks: GitHub-hosted, so nothing from a fork runs on

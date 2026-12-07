@@ -6,16 +6,18 @@ test_issue114_s5_topology.py — Issue #114 S5: SIMP topology optimisation
 
 1  Sensitivities: the compliance and volume gradients through the density
    filter, the Heaviside projection and the overhang filter match central
-   finite differences
+   finite differences, also with self-weight (a design-dependent load)
 2  The classic cantilever (a 2:1 plate held on one side, loaded at the middle
    of the other): converges to the target volume, solid and void with almost
-   no grey, symmetric about the load's line, and the binary design is far
-   stiffer than the same material spread evenly
+   no grey, symmetric about the load's line, and the binary design is stiffer
+   than the same material spread evenly (about 17% less compliant)
 3  keep and avoid regions are respected; the loaded faces stay solid
 4  The overhang filter: with a build direction every solid voxel rests on one
    below it within 45°, where the unconstrained design has overhangs
 5  The result as a shape: ``to_object`` is solid where the density is and empty
    where it isn't, and analysing the shape gives the design's stiffness
+6  Gravity: self-weight follows the design's density; the run meets its volume
+   and doesn't keep the whole (weighted) space solid
 
 Run:
     python Tests/run_tests.py issue114_s5_topology
@@ -29,7 +31,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
 
-from fluidform.physics import PLA, LoadCase, FixedSupport, Force, analyse, solve, voxelise
+from fluidform.physics import PLA, LoadCase, FixedSupport, Force, Gravity, analyse, solve, voxelise
 from fluidform.physics.topology import TopologyProblem, optimise_topology
 from fluidform.primitives import Box, Sphere
 
@@ -69,8 +71,9 @@ def test_sensitivities():
     space, case = cantilever((6.0, 2.0, 2.0))
     grid, _, _ = voxelise(space, cell=1.0)
     rng = np.random.default_rng(0)
-    for bd in (None, "+y"):
-        prob = TopologyProblem(grid, case, PLA, 0.4, 1.6, build_direction=bd, solve_tol=1e-12)
+    heavy = LoadCase().add(*case.items, Gravity(g=(0.0, -9810.0 * 2e4, 0.0)))     # ~45 N of self-weight
+    for bd, cs in ((None, case), ("+y", case), (None, heavy)):
+        prob = TopologyProblem(grid, cs, PLA, 0.4, 1.6, build_direction=bd, solve_tol=1e-12)
         prob.projection.beta = 4.0
         x = np.where(prob.free, rng.uniform(0.2, 0.9, grid.shape), 0.0)
         c, dc, v, dv, *_ = prob.evaluate(x, warm=False)
@@ -85,7 +88,7 @@ def test_sensitivities():
             vp, vm = prob.volume(prob.physical(xp)), prob.volume(prob.physical(xm))
             worst_c = max(worst_c, abs(dc[i] - (cp - cm) / (2 * e)) / (abs(dc[i]) + 1e-12))
             worst_v = max(worst_v, abs(dv[i] - (vp - vm) / (2 * e)) / (abs(dv[i]) + 1e-12))
-        tag = "with the overhang filter" if bd else "filter and projection"
+        tag = "with the overhang filter" if bd else ("with self-weight" if cs is heavy else "filter and projection")
         check(f"compliance gradient, {tag}", worst_c < 1e-4, f"worst relative error {worst_c:.1e}")
         check(f"volume gradient, {tag}", worst_v < 1e-6, f"worst relative error {worst_v:.1e}")
 
@@ -115,7 +118,7 @@ def test_cantilever():
     full = solve(r.grid, loads, PLA, tol=1e-8).compliance
     binary = solve(r.grid, loads, PLA, stiffness=np.where(s, 1.0, 1e-6), tol=1e-8).compliance
     even = full / vf
-    check("the design is far stiffer than material spread evenly", binary < 0.9 * even,
+    check("the design is stiffer than material spread evenly (about 17% less compliant)", binary < 0.87 * even,
           f"{binary:.4g} vs {even:.4g} N mm")
 
 
@@ -152,7 +155,8 @@ def test_overhang():
     check("with it, every solid voxel rests on one below (45°)", n <= 0.005 * s.sum(), f"{n} of {int(s.sum())}")
     check("and still meets the volume target", abs(r.history[-1]["volume"] - 0.4) < 0.01,
           f"{r.history[-1]['volume']:.4f}")
-    check("the price of printability is a little stiffness", r.compliance < 1.6 * r0.compliance,
+    check("the price of printability is a little stiffness (about 24% more compliant)",
+          r.compliance < 1.35 * r0.compliance,
           f"{r.compliance:.4g} vs {r0.compliance:.4g}")
 
 
@@ -190,12 +194,31 @@ def test_object():
           f"{res.compliance:.4g} vs {binary:.4g} N mm")
 
 
+def test_gravity():
+    print("\n6  gravity")
+    space, case = cantilever((16.0, 8.0, 1.0))
+    heavy = LoadCase().add(*case.items, Gravity(g=(0.0, -9810.0 * 2e4, 0.0)))
+    r = optimise_topology(space, heavy, PLA, volume_fraction=0.4, cell=1.0, filter_radius=2.0, iterations=150)
+    print(f"     {r}")
+    check("it runs (no density needed on the grid), converges and meets the volume target",
+          r.converged and abs(r.history[-1]["volume"] - 0.4) < 0.01, f"{r.history[-1]['volume']:.4f}")
+    weight = PLA.density * 1e-9 * r.grid.voxel_volume * 9810.0 * 2e4
+    from fluidform.physics.loads import ScaledLoads
+    sl = ScaledLoads(heavy, r.grid, PLA)
+    solid_weight = -sl.at(r.grid.solid.astype(float)).total_force[1] - 100.0
+    check("the whole space weighs rho V g", abs(solid_weight / (weight * r.grid.solid.sum()) - 1) < 1e-9,
+          f"{solid_weight:.1f} N")
+    grey = float(((r.density > 0.1) & (r.density < 0.9))[r.grid.solid].mean())
+    check("solid and void, as without it", grey < 0.08, f"{grey:.3f} grey")
+
+
 if __name__ == "__main__":
     test_sensitivities()
     test_cantilever()
     test_keep_avoid()
     test_overhang()
     test_object()
+    test_gravity()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
