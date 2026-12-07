@@ -503,15 +503,26 @@ class GeometryObject:
                   scatters): 0.05 is a light haze in a 20 mm part, 1 milky.
         anisotropy : -1 to 1: where scattered light goes (Henyey-Greenstein):
                   0 every way, > 0 mostly on (smoke, milk), < 0 mostly back.
-        color   : the colour light takes on (the material's colour if None).
+        color   : the colour light takes on (the material's colour if None), each
+                  channel 0 to 1.
         """
+        import math
+        vals = [float(anisotropy), float(scatter)] + ([] if attenuation_distance is None
+                                                      else [float(attenuation_distance)])
+        if not all(math.isfinite(v) for v in vals):
+            raise ValueError("set_medium's arguments must be finite numbers")
         if not -0.99 <= float(anisotropy) <= 0.99:
             raise ValueError("anisotropy is between -0.99 and 0.99")
         if float(scatter) < 0 or (attenuation_distance is not None and float(attenuation_distance) < 0):
             raise ValueError("scatter and attenuation_distance can't be negative")
+        if color is not None:
+            c = [float(x) for x in color]
+            # absorption is -log(color) / distance: a channel above 1 would add light
+            if len(c) != 3 or not all(math.isfinite(x) and 0.0 <= x <= 1.0 for x in c):
+                raise ValueError("color is three numbers from 0 to 1")
         m = self.material
         if color is not None:
-            m.color = color
+            m.color = tuple(c)
         if float(m.alpha) >= 0.99:
             m.alpha = 0.5
         m.attenuation_distance = 0.0 if attenuation_distance is None else float(attenuation_distance)

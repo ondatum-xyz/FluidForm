@@ -560,7 +560,7 @@ class WgslScene:
         return img[:, :3].reshape(res[0], res[1], 3).copy()
 
     def path_trace(self, cam, target, materials, lights, env=None, res=(160, 100), samples=8,
-                   max_bounces=3, t_max=None, seed=0, first_sample=0, low=False):
+                   max_bounces=3, t_max=None, seed=0, first_sample=0, low=False, volume_bounces=64):
         """A path-traced image, as ``Scene.render_raytrace_sample`` accumulated
         over ``samples`` samples and tone mapped: an (w, h, 3) float image in
         [0, 1], indexed [i, j]. Each pixel averages ``samples`` jittered paths
@@ -570,9 +570,11 @@ class WgslScene:
         material's coat, textures and the HDRI are not mirrored. The editor
         state (:meth:`set_editor`) cuts the objects and draws its overlays on
         the camera ray (not in reflections). ``low`` renders the low-resolution look
-        (:attr:`PathSession.low`). For a live view use :class:`PathSession`."""
+        (:attr:`PathSession.low`). ``volume_bounces`` caps the scattering events inside a
+        glass medium per path, apart from ``max_bounces`` (which counts surface events), so a
+        cloudy object doesn't use up the surface bounces. For a live view use :class:`PathSession`."""
         sess = PathSession(self, res, materials, lights, env, max_bounces=max_bounces,
-                           t_max=t_max, seed=seed, low=low)
+                           t_max=t_max, seed=seed, low=low, volume_bounces=volume_bounces)
         sess.set_camera(cam, target)
         sess._build_tiles()
         for k in range(samples):
@@ -605,12 +607,14 @@ class PathSession:
     """
 
     def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=None,
-                 seed=0, threshold=1e-3, budget_ms=None, low=False):
+                 seed=0, threshold=1e-3, budget_ms=None, low=False, volume_bounces=64):
         from . import progressive
         self.scene = scene
         # low: the low-resolution look (C[158]): every surface opaque, non-metallic and
         # uncoated, and each path ends at its first opaque hit (direct light and ambient)
         self.low = bool(low)
+        # scattering events inside a glass medium allowed per path, apart from max_bounces
+        self.volume_bounces = int(volume_bounces)
         self._wgpu, self._ws = scene._wgpu, scene._ws
         self.device = scene.device
         self.max_bounces, self.t_max, self.seed, self.threshold = int(max_bounces), t_max, seed, threshold
@@ -755,6 +759,7 @@ class PathSession:
         cfg[36] = float(self._use_prev)
         cfg[157] = self._env.exposure
         cfg[158] = float(self.low)
+        cfg[159] = self.volume_bounces
         cfg[30], cfg[31], cfg[32], cfg[33], cfg[34] = sample, self.seed, stride, float(adaptive), self.threshold
         if bounces is not None:
             cfg[28] = bounces

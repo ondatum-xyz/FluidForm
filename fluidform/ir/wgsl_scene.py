@@ -1467,7 +1467,7 @@ fn paint_axes(row: u32, p: vec3<f32>) -> Mat {{
 const OOB_RED: vec3<f32> = vec3<f32>(1.0, 0.08, 0.08);
 
 fn material_full(obj: u32, p: vec3<f32>) -> Mat {{
-    let k = 5u * obj;     // MAT_ROWS
+    let k = MAT_ROWS * obj;     // MAT_ROWS
     if (PAINT) {{
         let pr = MAT[k + 3u];
         if (pr.x > 0.5 && pr.x < 1.5) {{ return paint_axes(u32(pr.y), p); }}
@@ -1486,7 +1486,7 @@ fn material_full(obj: u32, p: vec3<f32>) -> Mat {{
 // reference image (paint kind 2) keeps its see-through opacity.
 fn material(obj: u32, p: vec3<f32>) -> Mat {{
     var m = material_full(obj, p);
-    if (C[158] > 0.5 && !(PAINT && abs(MAT[5u * obj + 3u].x - 2.0) < 0.5)) {{
+    if (C[158] > 0.5 && !(PAINT && abs(MAT[MAT_ROWS * obj + 3u].x - 2.0) < 0.5)) {{
         m.a.w = 0.0;
         m.c = vec4<f32>(1.0, m.c.y, 0.0, 0.0);
     }}
@@ -1972,7 +1972,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
         var w_t = wgt * (vec3<f32>(1.0) - refl);
         var m_t = vec3<f32>(1.0);
         var a_t = vec3<f32>(0.0);
-        let vol = MAT[5u * obj + 4u];    // (scatter, attenuation distance, g, 0)
+        let vol = MAT[MAT_ROWS * obj + 4u];    // (scatter, attenuation distance, g, 0)
         if (vol.x > 0.0 || vol.y > 0.0) {{
             if (entering && vol.y > 0.0) {{ a_t = -log(max(m0.xyz, vec3<f32>(1e-4))) / vol.y; }}
         }} else {{
@@ -1981,7 +1981,8 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
         }}
         if (max(w_t.x, max(w_t.y, w_t.z)) <= 1e-4) {{ continue; }}
         if (last) {{
-            total = total + w_t * background(rd_refr);
+            // into an absorbing medium the backdrop would skip the glass still to cross
+            if (a_t.x + a_t.y + a_t.z <= 0.0) {{ total = total + w_t * background(rd_refr); }}
             continue;
         }}
         ro = p - nl * {bias};
@@ -2197,7 +2198,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var med_ior = 1.5;
     var terminated = false;
     var see_bg = true;    // still the camera's ray or only refracted: it sees the backdrop, not the lighting
-    for (var bounce = 0u; bounce < max_b; bounce = bounce + 1u) {{
+    // bounce counts surface events (up to C[28]); scattering inside a medium has its own
+    // budget, C[159] events, so a cloudy object doesn't use up the surface bounces
+    var bounce = 0u;
+    var n_scat = 0u;
+    let max_s = u32(C[159]);
+    for (var it = 0u; bounce < max_b && it <= max_b + max_s; it = it + 1u) {{
         // the camera ray reads its pixel's tile list (see the tile kernel); later rays walk the BVH
         var tile_base = -1;
         if (bounce == 0u) {{ tile_base = i32(u32(C[35]) + ((j / {ts}u) * u32(C[25]) + i / {ts}u) * (1u + {tile_cap}u)); }}
@@ -2210,6 +2216,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             var fly = 1e30;
             if (med_s > 0.0) {{ fly = -log(max(rand(), 1e-7)) / med_s; }}
             if (fly < seg) {{
+                // past the scattering budget the path ends where it would scatter (the
+                // light it would carry on is dropped, as a path past max_bounces is)
+                if (n_scat >= max_s) {{ terminated = true; break; }}
+                n_scat = n_scat + 1u;
                 thr = thr * exp(-med_a * fly);
                 ro = ro + rd * fly;
                 color = color + thr * medium_direct(med_obj, ro, rd, med_g, med_a + vec3<f32>(med_s), med_ior);
@@ -2242,8 +2252,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         if (m2.x >= 0.99) {{
             thr = thr * medium;
             medium = vec3<f32>(1.0);
-            med_a = vec3<f32>(0.0);
-            med_s = 0.0;
+            // an opaque object inside the medium (a core in cloudy glass): the path stays in
+            // it after the bounce; one outside it ends it (a ray that lost its exit)
+            if ((med_s > 0.0 || med_a.x + med_a.y + med_a.z > 0.0) && eval_obj(med_obj, p) >= 0.0) {{
+                med_a = vec3<f32>(0.0);
+                med_s = 0.0;
+            }}
             color = color + thr * shade_surface(obj, p, rd, n);
             // the low-resolution look (C[158]): direct light and ambient only, no bounce
             if (C[158] > 0.5) {{ terminated = true; break; }}
@@ -2284,7 +2298,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
                 thr = thr * (vec3<f32>(1.0) - refl) / max(1.0 - refl_p, 1e-6);
                 rd = rd_refr;
                 ro = p - nl * {bias};
-                let vol = MAT[5u * obj + 4u];    // (scatter, attenuation distance, g, 0)
+                let vol = MAT[MAT_ROWS * obj + 4u];    // (scatter, attenuation distance, g, 0)
                 if (vol.x > 0.0 || vol.y > 0.0) {{
                     // a medium: absorbed along the way (or not at all, with no
                     // attenuation distance) instead of tinted once on the way out
@@ -2330,8 +2344,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             ro = p + n * {bias};
         }}
         thr = thr * rr_scale;
+        bounce = bounce + 1u;
     }}
-    if (!terminated) {{ color = color + thr * select(light_background(rd), background(rd), see_bg); }}
+    // a path that ran out of bounces still inside a medium hasn't escaped: it adds nothing
+    // (adding the backdrop would skip the glass still to cross)
+    let in_medium = med_s > 0.0 || med_a.x + med_a.y + med_a.z > 0.0;
+    if (!terminated && !in_medium) {{ color = color + thr * select(light_background(rd), background(rd), see_bg); }}
     if (OVERLAYS && C[70] > 0.5) {{ color = overlay(cam, rd0, t0, color); }}
     if (color.x == color.x && color.y == color.y && color.z == color.z) {{
         // Welford: M2 = sum (x - mean_prev)(x - mean_new), so variance = M2 / (n - 1).
@@ -2509,7 +2527,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             f"const OVERLAYS: bool = {'true' if overlays else 'false'};\n"
             f"const SKY_MAP: bool = {'true' if hdri and kind in ('shade', 'path') else 'false'};\n"
             f"const PAINT: bool = {'true' if paint and kind in ('shade', 'path') else 'false'};\n"
-            f"const PRINT: bool = {'true' if printing else 'false'};\n")
+            f"const PRINT: bool = {'true' if printing else 'false'};\n"
+            f"const MAT_ROWS: u32 = {MAT_ROWS}u;\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
     if kind in ("shade", "path"):
         # The shading kernel only needs the raw per-object fields, not the BVH.
