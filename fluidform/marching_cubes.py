@@ -1,5 +1,6 @@
 import logging
 import contextlib
+import os
 
 import numpy as np
 import trimesh
@@ -214,7 +215,7 @@ class MarchingCubes:
         log.info(f"[MarchingCubes] Done — {len(written)} file(s) written.")
         if record:
             from .build_record import record_export
-            record_export(scene, written, {"kind": "stl-multi", "base": str(base_filename),
+            record_export(scene, written, {"kind": "stl-multi", "base": os.path.basename(str(base_filename)),
                                            "resolution": int(resolution), "printed_only": bool(printed_only)},
                           record)
         return written

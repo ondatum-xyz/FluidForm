@@ -214,6 +214,9 @@ def _record(obj, n_calls=None) -> Dict[str, Any]:
         record["name"] = obj.name
     if not getattr(obj, "enabled", True):
         record["enabled"] = False
+    if not getattr(obj, "printed", True):
+        # Left out of printed_only exports; absent (older files) means printed.
+        record["printed"] = False
     ops = []
     last_csg = None
     for call in _calls(obj, n_calls):
@@ -607,6 +610,8 @@ def _deserialise_obj(rec: Dict[str, Any]):
         obj.name = rec["name"]
     if rec.get("enabled") is False:
         obj.enabled = False
+    if rec.get("printed") is False:
+        obj.printed = False
 
     if "ops" in rec:
         for op in rec["ops"]:
