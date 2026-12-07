@@ -6,7 +6,7 @@ FluidForm installs with pip: from PyPI once 0.5.0, the first release there, is p
 
 | Requirement | Detail |
 |---|---|
-| Python | 3.10 or newer (`python_requires = >=3.10`; 3.10 to 3.14 are the declared versions) |
+| Python | 3.11 or newer (`python_requires = >=3.11`; 3.11 to 3.14 are the declared versions). 0.4.x was the last series for 3.10. |
 | GPU, for rendering only | Any adapter that [wgpu](https://github.com/pygfx/wgpu-py) can open: Metal (macOS), Vulkan (Linux, Windows) or Direct3D 12 (Windows) |
 | GPU, for everything else | None. Building geometry, `obj.evaluate(points)`, voxel bakes and mesh export run on NumPy |
 
@@ -20,9 +20,9 @@ The renderer has been tested on Metal. Vulkan and Direct3D 12 are supported by w
 | `scipy` | 1.12 | Fast voxelisation in mesh import |
 | `scikit-image` | 0.21 | Marching cubes (STL export) |
 | `trimesh` | 4.0 | Mesh import |
-| `lxml` | 4.9 | 3MF import through trimesh |
-| `rtree` | 1.0 | Signed distance to an imported mesh |
-| `Pillow` | 10.0 | Panel text, loading screen, `Scene.save_image` |
+| `lxml` | 4.9.3 | 3MF import through trimesh |
+| `rtree` | 1.0.1 | Signed distance to an imported mesh |
+| `Pillow` | 13.0 | Panel text, loading screen, `Scene.save_image` |
 | `imageio` | 2.30 | `Scene.load_hdri` |
 | `wgpu` | 0.31 | The renderer |
 | `rendercanvas` | 2.7 | The window |
@@ -120,7 +120,7 @@ A window shows a gallery of the built-in shapes. Drag with the left mouse button
 
 | Symptom | Cause and fix |
 |---|---|
-| `pip install` refuses to install | The Python version is below 3.10. Create the virtual environment with a newer interpreter. |
+| `pip install` refuses to install | The Python version is below 3.11. Create the virtual environment with a newer interpreter. |
 | `RuntimeError: the window needs wgpu (with a GPU adapter), rendercanvas and glfw` | Raised when a windowed `Scene` is created and wgpu cannot find an adapter, or `rendercanvas` or `glfw` is missing. Run verification step 2. Update the GPU driver, or on Linux install a Vulkan driver. |
 | `RuntimeError: the WGSL renderer can't render this scene (no wgpu adapter)` | The same cause on a headless scene. The error appears at the first render, not at construction. |
 | Geometry works but nothing renders on a machine with no GPU | Expected. `evaluate`, voxelisation and export do not need a GPU. Rendering does. |

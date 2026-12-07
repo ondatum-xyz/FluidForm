@@ -103,6 +103,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   (`license_expression = Apache-2.0`, built with setuptools 77 or newer) in place of the deprecated classifier. The README
   and the manual's Installation page now say `pip install fluidform`, from 0.5.0, and how to install a tag until then. New suite `release`. Publishing needs the
   owner's one-off PyPI setup (`Docs/RELEASE_ROADMAP.md`, Phase 5).
+- **Python 3.11 or newer; Python 3.10 is no longer supported.** 3.10 reached end of life in October 2026, and
+  Pillow 13, which carries the fixes for Pillow's 2026 security advisories, needs 3.11. `python_requires` is
+  `>=3.11`; CI tests 3.11 (at the minimum dependency versions) and 3.14, and the Metal runner and
+  `Tests/ci_local.sh` use the 3.14 framework build (its `--min` job finds a Python 3.11, the `python_requires`
+  floor, as CI's does). Two minimum versions rise to the first releases with Python 3.11
+  wheels: `lxml>=4.9.3`, `rtree>=1.0.1`. The Pillow floor rises from 10.0 to `Pillow>=13.0`, the first release
+  not covered by any of the 2026 advisories, so the minimum-versions job tests it. The development pins in
+  `requirements.txt` move to Pillow 13.0.0 and Pygments 2.20.0, which clears all 61 Dependabot alerts on main. 0.4.x is the last series for 3.10.
 
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with

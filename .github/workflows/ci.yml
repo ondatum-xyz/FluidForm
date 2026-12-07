@@ -67,7 +67,7 @@ jobs:
       fail-fast: false
       matrix:
         # Oldest and newest Python; the tests job covers the rest.
-        python: ["3.10", "3.14"]
+        python: ["3.11", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mac-venv
@@ -83,12 +83,12 @@ jobs:
 
   # The full suite takes 35-45 min and the runner takes one job at a time, so
   # it runs at most twice per PR push:
-  #   py3.10 with every dependency pinned to its lower bound (oldest + oldest),
+  #   py3.11 with every dependency pinned to its lower bound (oldest + oldest),
   #   py3.14 with the latest dependencies (newest + newest).
   # A push to main runs py3.14 only (the PR already ran both; weekly.yml runs
   # everything). Draft PRs skip it; package and smoke still run.
   tests:
-    name: Tests (py${{ matrix.python }}${{ matrix.python == '3.10' && ', minimum dependency versions' || '' }})
+    name: Tests (py${{ matrix.python }}${{ matrix.python == '3.11' && ', minimum dependency versions' || '' }})
     if: >-
       github.event_name == 'push' ||
       (!github.event.pull_request.draft &&
@@ -97,14 +97,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ${{ github.event_name == 'push' && fromJSON('["3.14"]') || fromJSON('["3.10", "3.14"]') }}
+        python: ${{ github.event_name == 'push' && fromJSON('["3.14"]') || fromJSON('["3.11", "3.14"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mac-venv
         with:
           python-version: ${{ matrix.python }}
       - name: Pin every dependency to its lower bound
-        if: matrix.python == '3.10'
+        if: matrix.python == '3.11'
         run: |
           python Tests/ci_min_constraints.py > min-constraints.txt
           cat min-constraints.txt
@@ -119,7 +119,7 @@ jobs:
           # that step whichever Python the step runs on.
           echo "OPENBLAS_NUM_THREADS=1" >> "$GITHUB_ENV"
       - name: Install with the latest dependencies
-        if: matrix.python != '3.10'
+        if: matrix.python != '3.11'
         run: pip install -e . "pytest<9.2"
       - name: Run suites
         run: python Tests/run_tests.py $SKIP_TAGS
