@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Denoised path-traced renders with Intel Open Image Denoise.** `render_image(denoise=True)` / `save_image` (or
+  "balanced" / "fast") and, in the window, `scene.rt_denoise` (the Render tab's Denoise toggle) clean up a
+  path-traced picture from a few samples. The path kernel can also sum each pixel's first-surface albedo and normal
+  (`PathSession(aov=True)`, binding 15, compiled in only when asked for, so other renders' kernels are unchanged);
+  `PathSession.denoise` hands OIDN the linear radiance with those guides and shows the result through the usual tone
+  map and overlays. A live session denoises at 16, 32, 64 ... samples and when it settles, and holds the last
+  denoised picture in between. New module `fluidform.denoise`, on OIDN's GPU device where it has one (Metal on Apple
+  silicon: about 0.15 s for 1600 x 900, against 1 s on the CPU). Optional extra `denoise` (`pyoidn>=2.5`); without
+  it `denoise=True` raises `ImportError` with the install line. The Metal CI job installs the extra. New example
+  `Examples/Features/example_denoise.py` (render `Renders/denoise.jpg`) and suite `denoise`.
+
 - **Emissive objects light the scene directly in the path tracer.** An opaque object with `emissivity` above 0 is now
   a light the path tracer samples: at each diffuse hit one ray is aimed at a uniform point in a picked emitter's
   bounding box (picked by brightness times box area), and that light sample and the surface's own cosine-weighted

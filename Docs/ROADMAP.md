@@ -931,8 +931,9 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 - **[x] Volumetric scattering** (L) — glass interiors (`set_medium`), free-flight sampling in a
   homogeneous medium per object; see "RT mode: volumetric scattering".
 
-- **[ ] OIDN wrapper** (L) — deferred
-  Optional offline quality pass using OpenImageDenoise.
+- **[x] OIDN wrapper** (L) — done December 2026
+  `fluidform.denoise` (the `denoise` extra, `pyoidn`): `render_image(denoise=...)` and the viewer's
+  `rt_denoise`, guided by first-hit albedo and normal from the path kernel (`PathSession(aov=True)`).
 
 ### Phase 16 — Full NEE / MIS Integration (M) ✅
 

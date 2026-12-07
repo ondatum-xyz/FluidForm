@@ -58,6 +58,26 @@ Settings:
 
 The image is tone mapped (ACES) and gamma corrected (2.2) for display. With the controls panel open, its header shows the frame rate and the samples per pixel so far.
 
+## Denoising
+
+A path-traced picture needs hundreds of samples before its noise is gone. Intel Open Image Denoise (OIDN) gets a clean picture from 8 to 32 of them. It is optional: install it with `pip install "fluidform[denoise]"`.
+
+```python
+scene.save_image("room.png", samples=16, denoise=True)   # or render_image(..., denoise=True)
+scene.rt_denoise = True                                  # the window: the Render tab's Denoise toggle
+```
+
+The path tracer hands OIDN the linear colour, before exposure and tone mapping, with two guides: the colour (albedo) and the facing (normal) of the first surface each pixel sees. The guides keep edges, textures and thin lattice struts sharp. Glass and other clear surfaces count as white in the albedo guide, as OIDN expects.
+
+| Setting | Values | Meaning |
+|---|---|---|
+| `render_image(denoise=...)` | `False` (default), `True` or `"high"`, `"balanced"`, `"fast"` | Denoise the finished image, at that quality. |
+| `scene.rt_denoise` | the same | The window denoises at 16, 32, 64 ... samples and once more when the picture settles. It shows the last denoised picture in between, and the noisy preview while the camera moves. |
+
+OIDN runs on the GPU where its library supports it (Metal on Apple silicon; CUDA, HIP or SYCL elsewhere), otherwise on the CPU. On an M-series Mac a 1600 x 900 frame takes about 0.15 s on Metal and about 1 s on the CPU. `fluidform.denoise.device_name()` says which one is in use. Without the package, `denoise=True` raises `ImportError` before rendering, and the Render tab shows how to install it in place of the toggle.
+
+A denoised picture is a good estimate, not the converged image: in the lamp-lit room of `Examples/Features/example_denoise.py`, 8 samples come out about 6 times closer to a 1024-sample reference than without denoising. Very fine detail that the samples have not reached yet can be smoothed away. Use more samples for final images of thin features.
+
 ## Low-resolution mode
 
 `scene.render_mode = "low"`, the default, gives a lightweight, flat look for previewing a design quickly. Set `"full"` for glass, reflections and bounced light:
@@ -220,7 +240,7 @@ print(frame.shape, float(frame.max()))
 
 | Call | Returns |
 |---|---|
-| `scene.render_image(samples=64, res=None, camera=None, bounces=None, seed=0)` | `float32` array `(H, W, 3)` in 0 to 1, top row first. `res` is `(W, H)` and defaults to the scene's. `camera` is a `Camera` or a `(pos, target)` pair and defaults to the scene's. `bounces` defaults to `rt_max_bounces`. The same `seed` gives the same image. |
+| `scene.render_image(samples=64, res=None, camera=None, bounces=None, seed=0, denoise=False)` | `float32` array `(H, W, 3)` in 0 to 1, top row first. `res` is `(W, H)` and defaults to the scene's. `camera` is a `Camera` or a `(pos, target)` pair and defaults to the scene's. `bounces` defaults to `rt_max_bounces`. The same `seed` gives the same image. `denoise` is described under [Denoising](#denoising). |
 | `scene.save_image(path, **kwargs)` | Calls `render_image(**kwargs)`, saves it with Pillow, and returns the array. |
 | `scene.precompile()` | Builds the renderer now, so the first `render()` does not pay for it. |
 | `scene.render()` | Adds one frame to the accumulation, following the schedule above. |

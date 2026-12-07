@@ -48,7 +48,10 @@ To use a tagged version from another project without keeping a clone:
 pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.1"
 ```
 
-One optional extra exists: `pip install -e ".[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing in this manual needs it.
+Two optional extras exist:
+
+- `pip install -e ".[denoise]"` adds `pyoidn` (Intel Open Image Denoise, about 50 MB) for [denoised renders](Rendering-Modes.md#denoising).
+- `pip install -e ".[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing in this manual needs it.
 
 ## Verify the install
 

@@ -590,7 +590,7 @@ class WgslScene:
         return img[:, :3].reshape(res[0], res[1], 3).copy()
 
     def path_trace(self, cam, target, materials, lights, env=None, res=(160, 100), samples=8,
-                   max_bounces=3, t_max=None, seed=0, first_sample=0, low=False):
+                   max_bounces=3, t_max=None, seed=0, first_sample=0, low=False, denoise=None):
         """A path-traced image, as ``Scene.render_raytrace_sample`` accumulated
         over ``samples`` samples and tone mapped: an (w, h, 3) float image in
         [0, 1], indexed [i, j]. Each pixel averages ``samples`` jittered paths
@@ -600,18 +600,25 @@ class WgslScene:
         material's coat, textures and the HDRI are not mirrored. The editor
         state (:meth:`set_editor`) cuts the objects and draws its overlays on
         the camera ray (not in reflections). ``low`` renders the low-resolution look
-        (:attr:`PathSession.low`). For a live view use :class:`PathSession`."""
+        (:attr:`PathSession.low`). ``denoise`` (None, or a quality: "high", "balanced",
+        "fast") runs Open Image Denoise over the result (:meth:`PathSession.denoise`).
+        For a live view use :class:`PathSession`."""
         sess = PathSession(self, res, materials, lights, env, max_bounces=max_bounces,
-                           t_max=t_max, seed=seed, low=low)
+                           t_max=t_max, seed=seed, low=low, aov=denoise is not None)
         sess.set_camera(cam, target)
         sess._build_tiles()
         for k in range(samples):
             sess.sample(first_sample + k)
+        if denoise is not None:
+            sess.denoise(denoise)
         return sess.image()
 
     def session(self, res, materials, lights, env=None, **kw):
         """A progressive path tracer on this scene: see :class:`PathSession`."""
         return PathSession(self, res, materials, lights, env, **kw)
+
+
+DENOISE_FIRST = 16     # the first sample count a live session denoises at (then 32, 64, ...)
 
 
 class PathSession:
@@ -632,15 +639,23 @@ class PathSession:
     from the measured cost of the last moving frames to fit the budget (1 to 4; the display
     repeats each sample over its block). Still frames are unchanged. Every 4th moving frame is timed
     (that waits for the GPU).
+
+    ``aov`` also sums, per pixel, the albedo and normal of each sample's first surface (the
+    guides of :meth:`denoise`); without it the path kernel compiles without them.
+    :meth:`set_denoising` makes :meth:`frame` denoise as the picture refines (at 16, 32,
+    64, ... samples and once it settles) and hold the last denoised picture in between.
     """
 
     def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=None,
-                 seed=0, threshold=1e-3, budget_ms=None, low=False):
+                 seed=0, threshold=1e-3, budget_ms=None, low=False, aov=False):
         from . import progressive
         self.scene = scene
         # low: the low-resolution look (C[158]): every surface opaque, non-metallic and
         # uncoated, and each path ends at its first opaque hit (direct light and ambient)
         self.low = bool(low)
+        self.aov = bool(aov)
+        self.denoising = None               # a quality: frame() denoises as it refines
+        self._denoised_at = -1
         self._wgpu, self._ws = scene._wgpu, scene._ws
         self.device = scene.device
         self.max_bounces, self.t_max, self.seed, self.threshold = int(max_bounces), t_max, seed, threshold
@@ -672,6 +687,8 @@ class PathSession:
         self.b_acc, self.b_m2, self.display = mk(16 * n), mk(16 * n), mk(16 * n)
         self.b_prev = mk(16 * n)            # the last moving frame, faded out after the camera stops
         self.b_ovl = mk(16 * n)             # the printability tint of each pixel's camera ray
+        self.b_aux = mk(32 * n) if self.aov else None   # the denoiser's guides: albedo, normal sums
+        self._denoised = None               # the denoised picture, laid out like b_acc
         self._use_prev = False
         # one i32 buffer: the convergence flags (one per tile), then the primary-ray tile lists
         self.b_conv = mk(4 * nt * (2 + self._ws.TILE_CAP))
@@ -753,20 +770,23 @@ class PathSession:
 
     def _clear(self) -> None:
         enc = self.device.create_command_encoder()
-        for b in (self.b_acc, self.b_m2, self.b_conv):
+        for b in (self.b_acc, self.b_m2, self.b_conv) + ((self.b_aux,) if self.aov else ()):
             enc.clear_buffer(b)
+        self._denoised = None
         self.device.queue.submit([enc.finish()])
 
     # -- kernels -------------------------------------------------------------------------
 
     def _pipe(self, kind):
-        flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint, self._printing)
+        flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint, self._printing,
+                  self.aov)
                  if kind == "path" else (self._printing,) if kind == "tonemap" else ())
         key = (kind, *flags)
         if key not in self._pipes:
             if kind == "path":
                 src = self._ws.emit_scene(self.scene.layout, "path", cuts=flags[0], overlays=flags[1],
-                                          hdri=flags[2], paint=flags[3], paint_tex=flags[4], printing=flags[5])
+                                          hdri=flags[2], paint=flags[3], paint_tex=flags[4], printing=flags[5],
+                                          aov=flags[6])
             elif kind == "tiles":
                 src = self._ws.emit_scene(self.scene.layout, "tiles")
             elif kind == "tonemap":
@@ -828,9 +848,12 @@ class PathSession:
                                 (8, self.b_m2), (9, self.b_conv)] + sc._grid_entries()
                        + ([(11, self._hdri)] if self._hdri is not None else [])
                        + ([(12, self._tex)] if self._tex is not None else [])
-                       + ([(13, self.b_ovl), (14, self._feat)] if self._printing else []),
+                       + ([(13, self.b_ovl), (14, self._feat)] if self._printing else [])
+                       + ([(15, self.b_aux)] if self.aov else []),
                        self.res[0] * self.res[1])
         self.samples_taken += 1
+        if not self.denoising:
+            self._denoised = None
 
     def _build_tiles(self) -> None:
         """The primary-ray leaf list of every 8x8 tile for this camera and BVH (the sample
@@ -845,7 +868,8 @@ class PathSession:
     def _show(self, stride) -> None:
         self._shown_stride = stride
         self._write_cfg(0, stride, False)
-        self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display), (7, self.b_prev),
+        acc = self._denoised if self._denoised is not None and stride == 1 else self.b_acc
+        self._dispatch("tonemap", [(4, self.b_cfg), (5, acc), (6, self.display), (7, self.b_prev),
                                    (8, self.b_m2)] + ([(10, self.b_ovl)] if self._printing else []),
                        self.res[0] * self.res[1])
 
@@ -876,6 +900,10 @@ class PathSession:
             self._tiles_ok = False
             self._upload_shading()
         if step.samples == 0:
+            # settled: one last denoise of the final accumulation
+            if self.denoising and self.state.settled and self._denoised_at != self.state.frame_count:
+                self.denoise(self.denoising)
+                return True
             return False
         # timing waits for the GPU (a stall the CPU would otherwise overlap with the next frame's
         # work), so only every 4th moving frame is timed
@@ -892,8 +920,78 @@ class PathSession:
             self.governor.record(self.last_ms)
         if step.mark:
             self.state.scanned(self._scan())
+        fc = self.state.frame_count
+        if (self.denoising and step.display == "full" and step.stride == 1 and not moving
+                and step.bounces is None and fc >= DENOISE_FIRST and fc & (fc - 1) == 0):
+            self.denoise(self.denoising)
         self._displayed = True
         return True
+
+    def set_denoising(self, quality) -> None:
+        """Denoise as :meth:`frame` refines (``quality``: "high", "balanced" or "fast"), or
+        stop (None: the display goes back to the noisy accumulation)."""
+        if quality == self.denoising:
+            return
+        self.denoising = quality
+        if quality is None and self._denoised is not None:
+            self._denoised = None
+            if self._displayed:
+                self._show(1)
+        elif quality is not None:
+            self._denoised_at = -1
+            if self.state.stride == 1 and self.state.frame_count >= DENOISE_FIRST:
+                self.denoise(quality)
+
+    def _acc(self) -> np.ndarray:
+        return np.frombuffer(self.device.queue.read_buffer(self.b_acc), dtype=np.float32).reshape(-1, 4)
+
+    def radiance(self) -> np.ndarray:
+        """The accumulated radiance: each pixel's mean, linear and before exposure, as an
+        (w, h, 3) float32 array (0 where a pixel has no sample)."""
+        a = self._acc()
+        return (a[:, :3] / np.maximum(a[:, 3:], 1.0)).reshape(self.res[0], self.res[1], 3)
+
+    def guides(self):
+        """The denoiser's guides, each an (w, h, 3) float32 array: the mean albedo (in
+        [0, 1]) and the mean normal (in [-1, 1], not renormalised) of each pixel's first
+        surface. Needs ``aov``."""
+        if not self.aov:
+            raise RuntimeError("guides need a session made with aov=True")
+        a = np.frombuffer(self.device.queue.read_buffer(self.b_aux), dtype=np.float32).reshape(-1, 2, 4)
+        k = np.maximum(a[:, 0, 3:], 1.0)
+        shape = (self.res[0], self.res[1], 3)
+        return (a[:, 0, :3] / k).reshape(shape), (a[:, 1, :3] / k).reshape(shape)
+
+    def denoise(self, quality="high") -> None:
+        """Denoise what has accumulated with Open Image Denoise (:func:`fluidform.denoise.denoise`,
+        the ``denoise`` extra), guided by the albedo and normal when the session has ``aov``,
+        and show it: :meth:`image` and ``display`` read the denoised picture, tone mapped and
+        overlaid as usual, until the next sample. The accumulation is unchanged, so sampling
+        carries on from the noisy sum."""
+        from .. import denoise as dn
+        a = self._acc()
+        count = a[:, 3:]
+        color = (a[:, :3] / np.maximum(count, 1.0)).reshape(self.res[0], self.res[1], 3)
+        # OIDN wants the picture upright, (h, w) with the top row first; the buffers are
+        # [i, j] with j up
+        upright = lambda x: np.ascontiguousarray(x.transpose(1, 0, 2)[::-1])
+        guides = [upright(g) for g in self.guides()] if self.aov else [None, None]
+        out = dn.denoise(upright(color), *guides, quality=quality)[::-1].transpose(1, 0, 2)
+        # laid out like the accumulation (sum, count), so the display's fade and picks still work
+        rows = np.concatenate([out.reshape(-1, 3) * count, count], axis=1).astype(np.float32)
+        B = self._wgpu.BufferUsage
+        if self._denoised is None or self._denoised.size != rows.nbytes:
+            self._denoised = self.device.create_buffer(size=rows.nbytes, usage=B.STORAGE | B.COPY_DST | B.COPY_SRC)
+        self.device.queue.write_buffer(self._denoised, 0, rows.tobytes())
+        self._denoised_at = self.state.frame_count
+        self._show(1)
+        self._displayed = True
+
+    @property
+    def denoised(self) -> bool:
+        """True while the display shows a denoised picture (:meth:`denoise`; the next sample or
+        restart ends it, or with :meth:`set_denoising` on, the next restart)."""
+        return self._denoised is not None
 
     def image(self) -> np.ndarray:
         """The display as an (w, h, 3) float32 array in [0, 1] (tone mapped now if no frame ran)."""

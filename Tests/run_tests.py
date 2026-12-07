@@ -178,6 +178,13 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "denoise",
+        "file":    "test_denoise.py",
+        "desc":    "Open Image Denoise for path-traced renders: argument checks and the missing-package message; the first-surface albedo and normal guides (diffuse, glass, backdrop); guides leave the accumulation unchanged; error under half at 8 samples with the brightness kept; the live session denoises at 16, 32, ... samples; the Render tab toggle (needs wgpu and pyoidn)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_march",
         "file":    "test_wgsl_march.py",
         "desc":    "WGSL sphere tracer on a roughened sphere and a close-up Box-Gyroid against a brute-force march: no ray steps through the surface, hits lie on it, no radial falloff (needs wgpu)",

@@ -2018,6 +2018,16 @@ _PRINT_BINDINGS = """\
 @group(0) @binding(14) var<storage, read> FEAT: array<f32>;
 """
 
+# The denoiser's guides (``PathSession(aov=True)``): per pixel two vec4, summed over its
+# samples like ACC: the albedo of the camera ray's first surface (rgb, count), then its
+# normal (xyz, 0). Glass and other specular surfaces count as albedo 1 (Open Image
+# Denoise's convention); a miss reads the backdrop's colour, clamped to 1, and no normal.
+_AOV_STORE = ("AUX[2u * idx] = AUX[2u * idx] + vec4<f32>(alb0, 1.0);\n"
+              "        AUX[2u * idx + 1u] = AUX[2u * idx + 1u] + vec4<f32>(nrm0, 0.0);")
+_AOV_BINDINGS = """\
+@group(0) @binding(15) var<storage, read_write> AUX: array<vec4<f32>>;
+"""
+
 _PRINT_FN = """
 fn print_tint(obj: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     if (FEAT[obj] > 0.5) { return vec4<f32>(0.0); }
@@ -2247,6 +2257,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var t0 = 1e30;
     var owner0 = -1.0;
     var tint0 = vec4<f32>(0.0);
+    var alb0 = vec3<f32>(0.0);
+    var nrm0 = vec3<f32>(0.0);
     var ro = cam;
     let max_b = u32(C[28]);
     let sky_on = env(1u).w > 0.5;
@@ -2295,6 +2307,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             if (r.y >= 0.0) {{ thr = thr * exp(-med_a * seg); }}
         }}
         if (r.y < 0.0) {{
+            if (AOV && bounce == 0u) {{ alb0 = min(background(rd), vec3<f32>(1.0)); }}
             if (see_bg && (bounce == 0u || sky_on)) {{ color = color + thr * background(rd); }}
             else if (!see_bg && sky_on) {{ color = color + thr * light_background(rd); }}
             terminated = true;
@@ -2309,6 +2322,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         let m0 = mt.a;
         let m1 = mt.b;
         let m2 = mt.c;
+        if (AOV && bounce == 0u) {{
+            nrm0 = n;
+            alb0 = select(vec3<f32>(1.0), clamp(m0.xyz, vec3<f32>(0.0), vec3<f32>(1.0)), m2.x >= 0.99);
+        }}
         if (m2.x >= 0.99) {{
             thr = thr * medium;
             medium = vec3<f32>(1.0);
@@ -2425,6 +2442,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         let old = OUT[idx];
         let sum = old.xyz + color;
         OUT[idx] = vec4<f32>(sum, old.w + 1.0);
+        {aov_store}
         if (old.w > 0.0) {{
             let mean_old = old.xyz / old.w;
             let mean_new = sum / (old.w + 1.0);
@@ -2544,7 +2562,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                lists: bool = False, shadows: bool = False, glass: bool = False,
                glass_lists: bool = True, relaxed: bool = False, cuts: bool = False,
                overlays: bool = False, hdri: bool = False, paint: bool = False,
-               paint_tex: bool = False, printing: bool = False) -> str:
+               paint_tex: bool = False, printing: bool = False, aov: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
     every group's functions, the field, and the kernel. ``cuts`` and
@@ -2552,7 +2570,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     without them a kernel ignores C[40 ...] but the pick. ``hdri`` binds an
     HDRI (binding 11) for the shading kernels' sky and ambient. ``paint``
     compiles in the materials' paints, ``paint_tex`` their textures (binding 12).
-    ``printing`` (path only) compiles in the printability tints (bindings 13, 14)."""
+    ``printing`` (path only) compiles in the printability tints (bindings 13, 14); ``aov``
+    (path only) the denoiser's albedo and normal guides (binding 15)."""
     parts = [wgsl_emit.PRELUDE]
     cases = raw_cases = ""
     for g in layout.groups:
@@ -2575,7 +2594,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     tiles = _TILES_WRITE if kind == "tiles" else (_TILES_READ if kind == "trace" else "")
     printing = printing and pathing
     if pathing:
-        tiles = _PATH_BINDINGS + (_PRINT_BINDINGS if printing else "")
+        tiles = _PATH_BINDINGS + (_PRINT_BINDINGS if printing else "") + (_AOV_BINDINGS if aov else "")
     head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
                             shade_bindings=_SHADE_BINDINGS if kind in ("shade", "path") else "")
     shadowing = (shadows and kind == "shade") or pathing
@@ -2595,7 +2614,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             f"const OVERLAYS: bool = {'true' if overlays else 'false'};\n"
             f"const SKY_MAP: bool = {'true' if hdri and kind in ('shade', 'path') else 'false'};\n"
             f"const PAINT: bool = {'true' if paint and kind in ('shade', 'path') else 'false'};\n"
-            f"const PRINT: bool = {'true' if printing else 'false'};\n")
+            f"const PRINT: bool = {'true' if printing else 'false'};\n"
+            f"const AOV: bool = {'true' if aov and pathing else 'false'};\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
     if kind in ("shade", "path"):
         # The shading kernel only needs the raw per-object fields, not the BVH.
@@ -2624,7 +2644,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
         if pathing:
             main += _PRINT_FN if printing else _PRINT_STUB
         main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP,
-                                   print_store="OVL[idx] = tint0;" if printing else "") if pathing
+                                   print_store="OVL[idx] = tint0;" if printing else "",
+                                   aov_store=_AOV_STORE if aov else "") if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
         field = ""

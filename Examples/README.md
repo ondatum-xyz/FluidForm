@@ -408,6 +408,13 @@ so refraction is visible. Startup: about 4 s.
 thicker), an opal sphere that scatters light, and smoky quartz that scatters
 mostly onward. `--render PATH [--quick]` path-traces it. Startup: about 4 s.
 
+### `Features/example_denoise.py`
+**Denoise** — the lamp-lit room of `example_lamps.py` at 16 samples per pixel,
+as traced and cleaned up by Intel Open Image Denoise (guided by the albedo and
+normal), side by side. Needs `pip install 'fluidform[denoise]'`. `--render PATH
+[--quick]` writes the comparison; the window opens with the Render tab's Denoise
+toggle on. Startup: about 4 s.
+
 ### `Features/example_lamps.py`
 **Lamps** — a gyroid lattice block, a glazed ball and a floor in a dark room, lit
 only by two emissive objects: a small warm lamp and a cool strip light. The path
