@@ -10,7 +10,16 @@ FluidForm installs with pip: from PyPI once 0.5.0, the first release there, is p
 | GPU, for rendering only | Any adapter that [wgpu](https://github.com/pygfx/wgpu-py) can open: Metal (macOS), Vulkan (Linux, Windows) or Direct3D 12 (Windows) |
 | GPU, for everything else | None. Building geometry, `obj.evaluate(points)`, voxel bakes and mesh export run on NumPy |
 
-The renderer has been tested on Metal. Vulkan and Direct3D 12 are supported by wgpu but have not been tested with FluidForm.
+The renderer is tested on Metal (Apple Silicon) by CI on a self-hosted Mac: on pull requests labelled `gpu`, on
+every push to main and weekly. Vulkan and Direct3D 12 are tested
+by CI on the software adapters of GitHub's hosted runners, Mesa's lavapipe on Linux and Microsoft's WARP on
+Windows: the GPU suites and the golden images pass on both. That checks the shader translation and the backends'
+limits, not vendor drivers or speed; reports from real Vulkan and Direct3D 12 GPUs are welcome.
+
+On Windows, Direct3D 12 shaders compile with DXC (`dxcompiler.dll`), which FluidForm finds in the Windows SDK, in
+wgpu's own resources or at `FLUIDFORM_DXC_PATH`. wgpu's fallback compiler, FXC, builds shaders that lose the device
+on some scenes, so FluidForm warns when DXC is missing; install the Windows SDK or use Vulkan
+(`WGPU_BACKEND_TYPE=Vulkan`). A machine with no GPU renders on a software adapter, if one is installed.
 
 `pip` installs these dependencies (from `setup.cfg`):
 
@@ -123,7 +132,8 @@ A window shows a gallery of the built-in shapes. Drag with the left mouse button
 | `pip install` refuses to install | The Python version is below 3.11. Create the virtual environment with a newer interpreter. |
 | `RuntimeError: the window needs wgpu (with a GPU adapter), rendercanvas and glfw` | Raised when a windowed `Scene` is created and wgpu cannot find an adapter, or `rendercanvas` or `glfw` is missing. Run verification step 2. Update the GPU driver, or on Linux install a Vulkan driver. |
 | `RuntimeError: the WGSL renderer can't render this scene (no wgpu adapter)` | The same cause on a headless scene. The error appears at the first render, not at construction. |
-| Geometry works but nothing renders on a machine with no GPU | Expected. `evaluate`, voxelisation and export do not need a GPU. Rendering does. |
+| Rendering is very slow on a machine with no GPU | Expected: wgpu has fallen back to a software adapter (Mesa's lavapipe on Linux, WARP on Windows; `adapter.info` in verification step 2 shows `adapter_type` `CPU`). The images are the same, many times slower. `evaluate`, voxelisation and export do not need a GPU at all. |
+| Nothing renders on a machine with no GPU (a no-adapter `RuntimeError`) | No software adapter is installed either. On Linux install Mesa's Vulkan drivers (`mesa-vulkan-drivers`, which include lavapipe); Windows ships WARP. macOS has no software adapter. Geometry, `evaluate`, voxelisation and export still work without one. |
 | `ValueError` mentioning `backend='taichi'` | The script passes `backend="taichi"` to `Scene`. Remove the argument. The WGSL path tracer is the only renderer. |
 | `DirectSDFError` (a `TypeError`) when an object enters a scene | The class defines its own Taichi `SDF` method, which FluidForm can no longer evaluate. Rewrite it as described in [Custom SDFs](Custom-SDFs.md). |
 | `DeprecationWarning: 'fluidform.SceneRenderer' is deprecated` | The script imports a pre-0.2 module name. Import from the top-level package: `from fluidform import Scene`. |

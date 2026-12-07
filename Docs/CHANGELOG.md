@@ -111,6 +111,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
   wheels: `lxml>=4.9.3`, `rtree>=1.0.1`. The Pillow floor rises from 10.0 to `Pillow>=13.0`, the first release
   not covered by any of the 2026 advisories, so the minimum-versions job tests it. The development pins in
   `requirements.txt` move to Pillow 13.0.0 and Pygments 2.20.0, which clears all 61 Dependabot alerts on main. 0.4.x is the last series for 3.10.
+- **Vulkan and Direct3D 12 are tested.** `.github/workflows/gpu-software.yml` runs the GPU suites and the golden
+  images on GitHub's hosted runners with software adapters: Mesa's lavapipe (Vulkan, Linux) and Microsoft's WARP
+  (Direct3D 12, Windows), weekly, on pushes to main and on pull requests. `Tests/gpu_adapter_check.py` checks the
+  adapter, a traced sphere and a render, then the scene grid stage by stage. Found on the way: wgpu's default
+  Direct3D 12 compiler, FXC, builds shaders that lose the device, so `wgsl_run` now compiles with DXC when
+  `dxcompiler.dll` is installed (Windows SDK, wgpu's resources or `FLUIDFORM_DXC_PATH`) and, when it isn't, warns
+  if the adapter is Direct3D 12 (never when Vulkan is forced or chosen); a machine with no GPU falls back to a
+  software adapter; the goldens allow 0.1% of pixels past the per-pixel limit on those backends
+  (`FLUIDFORM_GOLDEN_PIXEL_SLACK`), each by at most 0.25 (`FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX`); `wgsl_hdri`'s sky
+  check is looser on software adapters only; and `run_tests` shows a failing suite's stderr. New suite `gpu_backends`.
 
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
