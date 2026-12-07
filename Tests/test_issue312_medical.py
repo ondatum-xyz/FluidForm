@@ -7,11 +7,16 @@ M1  NIfTI: write then read back (plain and gzipped), the qform when no sform
 M2  DICOM (built-in reader): explicit and implicit VR, a nested sequence of
     undefined length skipped, slices shuffled and in reverse, a flipped
     column axis, rescale to HU, the largest series picked, uneven spacing
-    resampled, duplicates and compressed files refused with a reason
+    resampled, duplicates and compressed files refused with a reason;
+    anisotropic pixels (PixelSpacing is [row, column]); a gantry-tilted and
+    a sheared stack resampled with the surface where the scanner put it;
+    slices with mixed orientations refused
+M2b A missing pydicom or nibabel: an ImportError naming the 'medical' extra
 M3  The volume: crop, resample and smooth keep positions in mm
 M4  volume_sdf / ScanObject on a CT phantom (a sphere with partial-volume
     edges and a scanner's blur): within half a voxel of the exact distance
-    near the surface, never far above it beyond, the mesh's volume within
+    near the surface, never far above it beyond, a lower bound on the
+    distance to its own surface (exact, every voxel within six), the mesh's volume within
     1%; keep_largest drops a fragment, fill_holes fills a sealed cavity,
     an upper limit gives a band; up_axis turns superior to +Y and anterior
     to +Z; place_on_floor; copy shares the grid
@@ -66,22 +71,23 @@ def _raises(fn, exc, text=""):
     return False
 
 
-def phantom(blur=0.7, centre=C, radius=R, hollow=0.0):
+def phantom(blur=0.7, centre=C, radius=R, hollow=0.0, sp=SP, n=N, o=O):
     """CT of a sphere (bone 1000 HU in air -1000), partial volume by 4^3
     supersampling, blurred like a scanner; ``hollow`` > 0 seals a cavity."""
     from scipy import ndimage
-    idx = np.stack(np.meshgrid(*[np.arange(k) for k in N], indexing="ij"), -1)
-    acc = np.zeros(N)
+    sp, n, o = np.asarray(sp, float), tuple(int(k) for k in n), np.asarray(o, float)
+    idx = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1)
+    acc = np.zeros(n)
     offs = (-0.375, -0.125, 0.125, 0.375)
     for dx in offs:
         for dy in offs:
             for dz in offs:
-                r = np.linalg.norm(O + (idx + [dx, dy, dz]) * SP - centre, axis=-1)
+                r = np.linalg.norm(o + (idx + [dx, dy, dz]) * sp - centre, axis=-1)
                 acc += (r < radius) & (r >= hollow)
     hu = -1000.0 + 2000.0 * acc / 64.0
     if blur:
-        hu = ndimage.gaussian_filter(hu, blur / SP)
-    return md.ImageVolume(hu, SP, O, modality="CT", units="HU")
+        hu = ndimage.gaussian_filter(hu, blur / sp)
+    return md.ImageVolume(hu, sp, o, modality="CT", units="HU")
 
 
 # ── M1 ──────────────────────────────────────────────────────────────────────
@@ -183,6 +189,105 @@ def test_dicom():
             "a compressed file is refused, naming pydicom")
     _assert(_raises(lambda: md.read_dicom(TMP / "empty_dir_x", backend="builtin"), FileNotFoundError)
             or not (TMP / "empty_dir_x").exists(), "no images is an error")
+    # Anisotropic pixels: PixelSpacing is [row spacing, column spacing], so a
+    # reader that swaps them puts every voxel in the wrong place.
+    sp_a = np.array([0.7, 0.9, 1.25])
+    n_a = np.ceil(np.array([48.0, 48.0, 50.0]) / sp_a).astype(int)
+    aniso = phantom(sp=sp_a, n=n_a, o=C - (n_a - 1) * sp_a / 2)
+    _write_series(TMP / "dcm_aniso", aniso)
+    got = md.read_dicom(TMP / "dcm_aniso", backend="builtin")
+    _assert(got.shape == aniso.shape and np.allclose(got.spacing, sp_a, atol=1e-5)
+            and np.allclose(got.origin, aniso.origin, atol=1e-4) and np.abs(got.data - aniso.data).max() <= 0.25 + 1e-4,
+            "anisotropic pixels (0.7 x 0.9 mm): PixelSpacing read as [row, column]",
+            f"spacing {np.round(got.spacing, 4).tolist()}")
+    _write_series(TMP / "dcm_aniso_rev", aniso, reverse=True)
+    got = md.read_dicom(TMP / "dcm_aniso_rev", backend="builtin")
+    _assert(np.allclose(got.spacing, sp_a, atol=1e-5) and np.abs(got.data - aniso.data).max() <= 0.25 + 1e-4
+            and np.allclose(got.origin, aniso.origin, atol=1e-4), "and with the row axis reversed")
+    # Gantry tilt: the image plane tilted about x, the table moving along z, so
+    # each slice sits further along the column direction than the last.
+    for name, iop, step in (("tilted gantry (12 degrees)", (1, 0, 0, 0, np.cos(np.radians(12)), np.sin(np.radians(12))),
+                             (0.0, 0.0, 1.25)),
+                            ("sheared axial stack (10 degrees)", (1, 0, 0, 0, 1, 0),
+                             (0.0, 1.25 * np.tan(np.radians(10)), 1.25))):
+        folder = TMP / f"dcm_shear_{name.split()[0]}"
+        _write_sheared(folder, np.array(iop, float), np.array(step))
+        logging.disable(logging.WARNING)
+        try:
+            got = md.read_dicom(folder, backend="builtin")
+        finally:
+            logging.disable(logging.NOTSET)
+        err = _surface_hu(got) / _RAMP
+        _assert(np.abs(err).max() < 0.1 and got.meta.get("sheared_deg", 0) > 5,
+                f"a {name}: resampled, the surface where the scanner put it",
+                f"worst {np.abs(err).max():.3f} mm off, sheared {got.meta.get('sheared_deg')} deg")
+    mixed = TMP / "dcm_mixed"
+    _write_series(mixed, md.ImageVolume(vol.data[:, :, :6], SP, O))
+    write_slice(mixed / "LOCALISER", np.zeros((N[1], N[0]), np.int16), (O[0], 30.0, O[2] + 2.5),
+                orientation=(1, 0, 0, 0, 0, -1), spacing=(SP[1], SP[0]), series="1.2.3.4", instance=99)
+    _assert(_raises(lambda: md.read_dicom(mixed, backend="builtin"), ValueError, "different orientations"),
+            "slices with different orientations are refused")
+
+
+_RAMP = 500.0     # HU per mm across the sheared phantom's surface
+_SC, _SR = np.array([4.0, -2.0, 6.0]), 12.0
+
+
+def _sheared_hu(p):
+    """A sphere whose intensity ramps linearly through 0 HU at its surface."""
+    r = np.linalg.norm(p - _SC, axis=-1)
+    return np.clip((_SR - r) * _RAMP, -1000.0, 1000.0)
+
+
+def _write_sheared(folder, iop, step, rows=56, cols=64, ps=(0.9, 0.7), n=34):
+    """Slices of the ramped sphere: IPP_k = start + k * step, image plane from iop."""
+    folder.mkdir(parents=True, exist_ok=True)
+    row_dir, col_dir = iop[:3], iop[3:]
+    start = _SC - (cols - 1) / 2 * ps[1] * row_dir - (rows - 1) / 2 * ps[0] * col_dir - (n - 1) / 2 * step
+    r, c = np.meshgrid(np.arange(rows), np.arange(cols), indexing="ij")
+    for k in range(n):
+        pos = start + k * step
+        p = pos + c[..., None] * ps[1] * row_dir + r[..., None] * ps[0] * col_dir
+        stored = np.round((_sheared_hu(p) + 1024.0) / 0.5).astype(np.int16)
+        write_slice(folder / f"IM{k:04d}", stored, pos, orientation=tuple(iop), spacing=ps,
+                    slope=0.5, intercept=-1024.0, series="1.2.3.5", instance=k + 1)
+
+
+def _surface_hu(vol):
+    """The volume's intensity, trilinear, at points on the sheared phantom's true surface."""
+    from scipy import ndimage
+    g = np.arange(400) + 0.5
+    z = 1 - 2 * g / 400
+    phi = g * np.pi * (3 - np.sqrt(5))
+    d = np.stack([np.sqrt(1 - z * z) * np.cos(phi), np.sqrt(1 - z * z) * np.sin(phi), z], 1)
+    idx = (_SC + _SR * d - np.array(vol.origin)) / np.array(vol.spacing)
+    return ndimage.map_coordinates(vol.data, idx.T, order=1)
+
+
+def test_optional_readers():
+    print("\nM2b  Optional readers")
+    import configparser
+    cfg = configparser.ConfigParser()
+    cfg.read(os.path.join(ROOT, "setup.cfg"))
+    extra = cfg["options.extras_require"]["medical"]
+    _assert("pydicom" in extra and "nibabel" in extra, "setup.cfg's 'medical' extra has pydicom and nibabel")
+    saved = {k: sys.modules.get(k) for k in ("pydicom", "nibabel")}
+    sys.modules["pydicom"] = sys.modules["nibabel"] = None        # as if not installed
+    try:
+        for name, call in (("pydicom", lambda: md.read_dicom(TMP / "dcm_1", backend="pydicom")),
+                           ("nibabel", lambda: md.read_nifti(TMP / "p.nii", backend="nibabel"))):
+            try:
+                call()
+                msg, ok = "no error", False
+            except ImportError as e:
+                msg, ok = str(e), 'pip install "fluidform[medical]"' in str(e) and name in str(e)
+            _assert(ok, f"without {name}: an ImportError naming the 'medical' extra", msg[:90])
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
 
 
 # ── M3 ──────────────────────────────────────────────────────────────────────
@@ -227,6 +332,24 @@ def test_sdf():
     _assert(abs(float(np.mean((sdf - ex)[near]))) < 0.1, "no bias", f"{float(np.mean((sdf - ex)[near])):+.3f} mm")
     over = (np.abs(sdf) - np.abs(ex))[np.abs(ex) >= 2.0]
     _assert(over.max() < 0.5 * SP.max(), "never far above the distance beyond", f"max {over.max():+.3f} mm")
+    # A lower bound on the distance to its own surface (the grid's zero set:
+    # its marching-cubes mesh), everywhere: sphere tracing steps that far.
+    # Measured exactly with trimesh, at every voxel within six voxels of the
+    # surface, on anisotropic voxels and a small (curved) sphere too.
+    import trimesh
+    from skimage import measure
+    sp_a = np.array([0.7, 0.9, 1.25])
+    n_a = np.ceil(np.array([24.0, 24.0, 24.0]) / sp_a).astype(int)
+    for label, v_, s_ in (("0.8 x 0.8 x 1.25 mm, r 20 mm", vol, SP),
+                          ("0.7 x 0.9 x 1.25 mm, r 6 mm",
+                           phantom(sp=sp_a, n=n_a, o=C - (n_a - 1) * sp_a / 2, radius=6.0), sp_a)):
+        g, _ = md.volume_sdf(v_, 0.0)
+        verts, faces, _, _ = measure.marching_cubes(g, 0.0, spacing=tuple(s_))
+        ii = np.argwhere(np.abs(g) < 6 * s_.max())
+        _, dist, _ = trimesh.proximity.closest_point(trimesh.Trimesh(verts, faces, process=False), ii * s_)
+        excess = np.abs(g[tuple(ii.T)]) - dist
+        _assert(excess.max() <= 1e-4, f"a lower bound on the distance to its own surface ({label})",
+                f"worst {excess.max():+.4f} mm over {len(ii)} voxels, mean {excess.mean():+.3f} mm")
     obj = md.ScanObject(vol, 0.0, up_axis="y", grid_res=96)
     m = obj.mesh
     v_exact = 4.0 / 3.0 * np.pi * R ** 3
@@ -239,7 +362,11 @@ def test_sdf():
     _assert(np.abs(d - e)[sel].max() < 0.5 * SP.max() + float(np.max(obj.spacing)) * 0.5,
             "evaluated through the IR, within half a voxel plus the grid's interpolation",
             f"max {np.abs(d - e)[sel].max():.3f} mm")
-    _assert((d - e).max() < 0.5 * SP.max() + float(np.max(obj.spacing)), "never far above the exact distance anywhere")
+    far = np.abs(e) > 1.0
+    _assert((np.abs(d) - np.abs(e)).max() < 0.5 * SP.max() + float(np.max(obj.spacing))
+            and np.all(np.sign(d[far]) == np.sign(e[far])),
+            "never far above the exact distance anywhere (in size; deep inside it is a lower bound)",
+            f"max {(np.abs(d) - np.abs(e)).max():+.3f} mm")
     # keep_largest, fill_holes, upper
     two = md.ImageVolume(np.maximum(phantom(blur=0.7).data, phantom(blur=0.7, centre=C + [0, 0, -26], radius=3).data),
                          SP, O, modality="CT", units="HU")
@@ -252,13 +379,15 @@ def test_sdf():
     filled = md.ScanObject(hollow, 0.0, up_axis="y", grid_res=80, fill_holes=True).evaluate(C[None])[0]
     _assert(cav > 0 and filled < 0, "a sealed cavity stays open, or is filled with fill_holes", f"{cav:.2f}, {filled:.2f}")
     band = md.ScanObject(vol, -500.0, upper=500.0, up_axis="y", grid_res=96)
-    _assert(band.evaluate(C[None])[0] > 0 and band.evaluate((C + [R, 0, 0])[None])[0] < 0,
-            "an upper limit gives a band (the partial-volume rim)")
+    across = band.evaluate(C + np.outer(np.linspace(R - 1.5, R + 1.5, 61), [1, 0, 0]))
+    _assert(band.evaluate(C[None])[0] > 0 and across.min() < 0 and across[0] > 0 and across[-1] > 0,
+            "an upper limit gives a band (the partial-volume rim, under a voxel thick)",
+            f"min {across.min():+.3f} mm across it")
     _assert(_raises(lambda: md.volume_sdf(vol, 5000.0), ValueError, "no voxel"), "an empty threshold is an error")
     # orientation and placement
     zup = md.ScanObject(vol, 0.0, grid_res=96)
     w = np.array([C[0], C[2], -C[1]])                          # LPS (x, y, z) -> world (x, z, -y)
-    _assert(zup.evaluate(w[None])[0] < -R + 1.0 and zup.evaluate((w + [0, R + 2, 0])[None])[0] > 0
+    _assert(zup.evaluate(w[None])[0] < -R / 2 and zup.evaluate((w + [0, R + 2, 0])[None])[0] > 0
             and zup.evaluate((w + [0, R - 2, 0])[None])[0] < 0, "up_axis 'z': superior is +Y, anterior is +Z")
     floor = md.ScanObject(vol, 0.0, grid_res=96, place_on_floor=True)
     mesh = floor.mesh
@@ -316,7 +445,7 @@ def test_example():
 
 
 if __name__ == "__main__":
-    for t in (test_nifti, test_dicom, test_volume, test_sdf, test_library, test_example):
+    for t in (test_nifti, test_dicom, test_optional_readers, test_volume, test_sdf, test_library, test_example):
         t()
     print()
     if _failures:

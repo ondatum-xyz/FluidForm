@@ -13,7 +13,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
   a voxel of a CT phantom's exact distance), with `keep_largest`, `fill_holes`, a band (`upper`) and `copy`
   sharing the grid; it renders, takes lattices and CSG, and exports. `pip install fluidform[medical]` adds the
   optional readers. `Examples/Advanced/example_ct_vertebra.py`: a lumbar vertebra from an open CC0 CT as a
-  print model with a 1 mm skin and a gyroid core. Manual page Medical Imaging; suite `issue312_medical`.
+  print model with a 1 mm skin and a gyroid core. A gantry-tilted (sheared) DICOM stack is resampled onto an
+  axis-aligned grid from its slices' positions; mixed orientations are refused; `PixelSpacing` is [row, column].
+  Out to four voxels the distance is to the grid's own zero set (its marching-cubes mesh), and the voxels next to
+  it are checked exactly, so every value is a lower bound on the distance to the surface the grid holds. A missing optional reader raises an `ImportError` naming the
+  `medical` extra. Manual page Medical Imaging; suite `issue312_medical`.
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,

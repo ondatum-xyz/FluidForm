@@ -45,6 +45,17 @@ from .vec import Vec
 
 log = logging.getLogger("fluidform")
 
+
+def _optional(module, what):
+    """Import an optional reader (pydicom, nibabel), or raise an ImportError
+    that names the extra which installs it."""
+    import importlib
+    try:
+        return importlib.import_module(module)
+    except ImportError as e:
+        raise ImportError(f"{what} needs {module}, which isn't installed: "
+                          f'pip install "fluidform[medical]" (or pip install {module})') from e
+
 #: Starting points for CT thresholds, in Hounsfield units. Scans and
 #: scanners differ: check the result against the images.
 THRESHOLDS = {"bone": 250.0, "skin": -500.0}
@@ -138,7 +149,9 @@ def _aligned(data, affine, **kw):
     (voxel index to LPS mm): voxel axes permuted and flipped onto the nearest
     patient axes. An oblique scan (more than 1 degree off) is aligned to the
     nearest axes all the same, with a warning: positions then drift by up to
-    sin(angle) x the extent."""
+    sin(angle) x the extent. A sheared grid (axes not at right angles: a
+    gantry-tilted stack) has no such permutation: it is resampled onto an
+    axis-aligned grid instead (`_resampled`), so its voxels keep their places."""
     a = np.asarray(affine, np.float64)[:3]
     cols = a[:, :3]
     spacing = np.linalg.norm(cols, axis=0)
@@ -148,6 +161,9 @@ def _aligned(data, affine, **kw):
     axis = np.argmax(np.abs(unit), axis=0)           # world axis of each voxel axis
     if len(set(axis.tolist())) != 3:
         raise ValueError("the image's axes don't map onto three distinct patient axes")
+    gram = np.abs(unit.T @ unit - np.eye(3))
+    if gram.max() > 1e-6:                             # sheared: no permutation and flip fits
+        return _resampled(data, a, axis, kw)
     worst = math.degrees(math.acos(float(np.clip(np.min(np.abs(unit[axis, [0, 1, 2]])), -1, 1))))
     meta = dict(kw.pop("meta", {}))
     if worst > 1.0:
@@ -163,6 +179,42 @@ def _aligned(data, affine, **kw):
     data = np.transpose(data, order)
     return ImageVolume(np.ascontiguousarray(data, np.float32), tuple(spacing[order]),
                        tuple(origin), meta=meta, **kw)
+
+
+def _resampled(data, a, axis, kw):
+    """An ImageVolume on an axis-aligned LPS grid from ``data`` on a sheared
+    grid (a gantry-tilted DICOM stack, a sheared NIfTI affine ``a``, 3x4):
+    trilinear, over the box holding every voxel centre, each world axis at
+    the spacing its voxel axis has along it. Outside the data: the lowest
+    intensity (air)."""
+    from scipy import ndimage
+    data = np.asarray(data, np.float32)
+    m, t = a[:, :3], a[:, 3]
+    shear = max(math.degrees(math.asin(min(1.0, abs(float(np.dot(m[:, i], m[:, j]))
+                                                    / (np.linalg.norm(m[:, i]) * np.linalg.norm(m[:, j]))))))
+                for i in range(3) for j in range(i + 1, 3))
+    corners = np.array([[i, j, k] for i in (0, data.shape[0] - 1) for j in (0, data.shape[1] - 1)
+                        for k in (0, data.shape[2] - 1)], np.float64) @ m.T + t
+    lo, hi = corners.min(0), corners.max(0)
+    sp = np.empty(3)
+    for j in range(3):
+        sp[axis[j]] = abs(m[axis[j], j])
+    n = np.floor((hi - lo) / sp + 1e-6).astype(int) + 1
+    inv = np.linalg.inv(m)
+    out = np.empty(tuple(n), np.float32)
+    fill = float(data.min())
+    gx, gy = np.meshgrid(lo[0] + np.arange(n[0]) * sp[0], lo[1] + np.arange(n[1]) * sp[1], indexing="ij")
+    for k in range(n[2]):                             # a slice at a time: the index grid stays small
+        w = np.stack([gx, gy, np.full_like(gx, lo[2] + k * sp[2])], 0).reshape(3, -1) - t[:, None]
+        idx = (inv[:, :, None] * w[None]).sum(1)      # inv @ w, without BLAS's spurious FP flags
+        out[:, :, k] = ndimage.map_coordinates(data, idx, order=1, mode="constant",
+                                               cval=fill).reshape(n[0], n[1])
+    meta = dict(kw.pop("meta", {}))
+    meta["sheared_deg"] = round(shear, 3)            # the axes' largest departure from square
+    meta["oblique_deg"] = 0.0
+    log.warning(f"[FluidForm] the image grid is sheared by {shear:.2f} degrees (a gantry tilt?): resampled onto "
+                f"{tuple(int(v) for v in n)} voxels of {tuple(round(float(v), 4) for v in sp)} mm, axis-aligned")
+    return ImageVolume(out, tuple(sp), tuple(lo), meta=meta, **kw)
 
 
 # ── NIfTI ───────────────────────────────────────────────────────────────────
@@ -194,6 +246,10 @@ def read_nifti(path, backend="auto"):
 
     The orientation comes from the sform when it is set, else the qform,
     else the voxel sizes alone. A 4-D file gives its first volume.
+
+    Raises:
+        ImportError: ``backend="nibabel"`` without nibabel (``pip install
+            "fluidform[medical]"``).
     """
     path = Path(path)
     if backend not in ("auto", "builtin", "nibabel"):
@@ -209,7 +265,7 @@ def read_nifti(path, backend="auto"):
             backend = "nibabel"
     if backend == "builtin":
         return _read_nifti_builtin(path)
-    import nibabel
+    nibabel = _optional("nibabel", "read_nifti(backend='nibabel')")
     img = nibabel.load(str(path))
     data = np.asanyarray(img.dataobj, dtype=np.float32)
     if data.ndim > 3:
@@ -422,7 +478,7 @@ def _read_one(path, use_pydicom):
     """``(header dict, pixels as a (rows, cols) array or None)`` for one file;
     None for a file that isn't an image."""
     if use_pydicom:
-        import pydicom
+        pydicom = _optional("pydicom", "read_dicom(backend='pydicom')")
         try:
             ds = pydicom.dcmread(str(path))
         except Exception:
@@ -465,9 +521,18 @@ def read_dicom(path, series=None, backend="auto"):
             ``"pydicom"``.
 
     Slices are ordered by their position along the slice normal. Uneven
-    spacing (a gap, a tilted gantry stack) is resampled to the median
-    spacing, with a warning. Multi-frame files are not supported: convert
-    them with dcm2niix and use `read_nifti`.
+    spacing (a gap) is resampled to the median spacing, with a warning. A
+    gantry-tilted stack, whose slices step off their normal (each one shifted
+    along the column direction), has a sheared grid: it is resampled onto an
+    axis-aligned grid from the slices' true positions, with a warning, so
+    every voxel stays where the scanner put it. Slices with different
+    orientations (``ImageOrientationPatient``), or positions off one line, are
+    refused. Multi-frame files are not supported: convert them with dcm2niix
+    and use `read_nifti`.
+
+    Raises:
+        ImportError: ``backend="pydicom"`` without pydicom (``pip install
+            "fluidform[medical]"``).
     """
     if backend not in ("auto", "builtin", "pydicom"):
         raise ValueError(f"backend must be 'auto', 'builtin' or 'pydicom', got {backend!r}")
@@ -511,6 +576,13 @@ def read_dicom(path, series=None, backend="auto"):
         raise ValueError("a volume needs at least two slices")
     h0 = slices[0][1]
     iop = np.array(h0.get("ImageOrientationPatient") or [1, 0, 0, 0, 1, 0], np.float64)
+    for f, h, _ in slices[1:]:
+        other = np.array(h.get("ImageOrientationPatient") or [1, 0, 0, 0, 1, 0], np.float64)
+        if np.abs(other - iop).max() > 1e-4:
+            raise ValueError(f"the slices of series {series!r} have different orientations "
+                             f"(ImageOrientationPatient {np.round(iop, 4).tolist()} in {slices[0][0].name}, "
+                             f"{np.round(other, 4).tolist()} in {f.name}): a localiser or a reformat mixed in? "
+                             "Pass the files of one stack")
     row_dir, col_dir = iop[:3], iop[3:]
     normal = np.cross(row_dir, col_dir)
     def where(h):
@@ -521,6 +593,8 @@ def read_dicom(path, series=None, backend="auto"):
     gaps = np.diff(z)
     if np.any(gaps <= 1e-6):
         raise ValueError("two slices share a position (duplicates, or more than one acquisition in the series)")
+    # PixelSpacing is [row spacing, column spacing]: between rows (along the
+    # column direction), then between columns (along the row direction).
     ps = slices[0][1].get("PixelSpacing") or [1.0, 1.0]
     rows, cols = h0["Rows"], h0["Columns"]
     stack = np.empty((cols, rows, len(slices)), np.float32)
@@ -542,10 +616,28 @@ def read_dicom(path, series=None, backend="auto"):
         k = np.clip(np.searchsorted(z, zz, side="right") - 1, 0, len(z) - 2)
         t = ((zz - z[k]) / (z[k + 1] - z[k])).astype(np.float32)
         stack = stack[:, :, k] * (1 - t) + stack[:, :, k + 1] * t
+    # The stacking direction: the slices' positions against their distance
+    # along the normal. A gantry-tilted stack steps off the normal (the table
+    # moves along the patient's axis, the image plane is tilted), so each
+    # slice sits further along the column direction than the last: carry that
+    # step in the affine and _aligned resamples the sheared grid.
+    step = normal * dz
+    pos = [s[1].get("ImagePositionPatient") for s in slices]
+    if all(p is not None for p in pos):
+        pos = np.array(pos, np.float64)
+        dzs = z - z[0]
+        v = (pos - pos[0]).T @ dzs / float(dzs @ dzs)   # mm of position per mm along the normal
+        off_line = np.linalg.norm(pos - pos[0] - np.outer(dzs, v), axis=1).max()
+        if off_line > 0.05 * min(min(ps), dz) + 1e-3:
+            raise ValueError(f"the slice positions of series {series!r} don't lie on one line "
+                             f"(up to {off_line:.2f} mm off it): not a single stack")
+        drift = np.linalg.norm(v - normal * float(v @ normal)) * (z[-1] - z[0])
+        if drift > 0.05 * min(ps):                    # more than a twentieth of a pixel over the stack
+            step = v / float(v @ normal) * dz
     aff = np.eye(4)
     aff[:3, 0] = row_dir * ps[1]
     aff[:3, 1] = col_dir * ps[0]
-    aff[:3, 2] = normal * dz
+    aff[:3, 2] = step
     aff[:3, 3] = slices[0][1].get("ImagePositionPatient") or [0.0, 0.0, 0.0]
     modality = str(h0.get("Modality", ""))
     units = "HU" if modality == "CT" and h0.get("RescaleIntercept") is not None else ""
@@ -566,6 +658,131 @@ def _threshold_value(threshold, volume):
     return float(threshold)
 
 
+def _surface_samples(f, inside, sp, h, d_in, d_out):
+    """Points on the surface of ``inside`` (mm, in the padded grid's frame),
+    the voxels the intensity's linear estimate holds for, and that estimate.
+
+    The surface, sub-voxel: one Newton step to f = 0 from each voxel where
+    the intensity ramps through the threshold, and the midpoint of every
+    inside/outside face pair the mask changed (keep_largest, fill_holes) or
+    where the intensity has no usable slope."""
+    grad = np.gradient(f, *sp)
+    gn2 = grad[0] ** 2 + grad[1] ** 2 + grad[2] ** 2
+    with np.errstate(divide="ignore", invalid="ignore"):
+        step = -f / gn2
+        lin = -f / np.sqrt(gn2)
+    # Only next to the final mask's boundary: a ramp deep inside a filled
+    # cavity, or round a dropped piece, is not this shape's surface.
+    valid = ((gn2 > 1e-12) & (np.abs(lin) < 0.75 * h) & ((f >= 0) == inside)
+             & (np.where(inside, d_in, d_out) <= 2.0 * h))
+    vi = np.nonzero(valid)
+    pts = [np.stack([vi[a] * sp[a] + step[vi] * grad[a][vi] for a in range(3)], 1)]
+    for a in range(3):
+        lo_sl = [slice(None)] * 3
+        hi_sl = [slice(None)] * 3
+        lo_sl[a], hi_sl[a] = slice(0, -1), slice(1, None)
+        edge = (inside[tuple(lo_sl)] != inside[tuple(hi_sl)]) & ~(valid[tuple(lo_sl)] | valid[tuple(hi_sl)])
+        ei = np.nonzero(edge)
+        pts.append(np.stack([(ei[k] + (0.5 if k == a else 0.0)) * sp[k] for k in range(3)], 1))
+    return np.concatenate(pts), vi, lin
+
+
+def _point_triangle_distance(p, a, b, c):
+    """Distance from points ``p`` to triangles ``abc`` (broadcasting arrays,
+    last axis 3): the closest point by Voronoi region (Ericson, Real-Time
+    Collision Detection, 5.1.5), vectorised. NaN for a degenerate triangle."""
+    dot = lambda u, v: np.einsum("...i,...i->...", u, v)
+    ab, ac, ap, bp, cp = b - a, c - a, p - a, p - b, p - c
+    d1, d2, d3, d4, d5, d6 = dot(ab, ap), dot(ac, ap), dot(ab, bp), dot(ac, bp), dot(ab, cp), dot(ac, cp)
+    va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+    with np.errstate(divide="ignore", invalid="ignore"):
+        denom = va + vb + vc
+        q = a + ab * (vb / denom)[..., None] + ac * (vc / denom)[..., None]          # inside the face
+        q = np.where(((vc <= 0) & (d1 >= 0) & (d3 <= 0))[..., None], a + ab * (d1 / (d1 - d3))[..., None], q)
+        q = np.where(((vb <= 0) & (d2 >= 0) & (d6 <= 0))[..., None], a + ac * (d2 / (d2 - d6))[..., None], q)
+        q = np.where(((va <= 0) & (d4 - d3 >= 0) & (d5 - d6 >= 0))[..., None],
+                     b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)))[..., None], q)
+    q = np.where(((d1 <= 0) & (d2 <= 0))[..., None], a, q)
+    q = np.where(((d3 >= 0) & (d4 <= d3))[..., None], b, q)
+    q = np.where(((d6 >= 0) & (d5 <= d6))[..., None], c, q)
+    return np.linalg.norm(p - q, axis=-1)
+
+
+def _mesh_distance(v, faces, q):
+    """Exact distance from points ``q`` to the triangle mesh ``(v, faces)``:
+    each point checks the triangles whose centres are nearest, more of them
+    until the next centre, less the largest triangle's reach, is no closer
+    than the best found (then no unchecked triangle can be closer)."""
+    from scipy.spatial import cKDTree
+    tri = v[faces]
+    centre = tri.mean(1)
+    reach = float(np.linalg.norm(tri - centre[:, None], axis=-1).max())
+    tree = cKDTree(centre)
+    best = np.full(len(q), np.inf)
+    todo = np.arange(len(q))
+    k = 16
+    while len(todo):
+        k = min(k, len(centre))
+        dk, ik = tree.query(q[todo], k=k, workers=-1)
+        dk, ik = dk.reshape(len(todo), k), ik.reshape(len(todo), k)
+        step = max(1, 2 ** 20 // k)                    # bounded memory
+        for lo in range(0, len(todo), step):
+            sl = slice(lo, lo + step)
+            t = tri[ik[sl]]
+            d = _point_triangle_distance(q[todo[sl], None, :], t[:, :, 0], t[:, :, 1], t[:, :, 2])
+            best[todo[sl]] = np.where(np.isnan(d), np.inf, d).min(1)   # degenerate: its neighbours cover it
+        todo = todo[(dk[:, -1] - reach < best[todo]) & (k < len(centre))]
+        k *= 4
+    return best
+
+
+def _surface_corners(sdf):
+    """Voxels at a corner of a grid cell the sign changes in: the only cells
+    the zero set runs through (elsewhere the trilinear value is a convex
+    combination of corners of one sign)."""
+    neg = sdf < 0
+    m = tuple(n - 1 for n in sdf.shape)
+    any_neg, all_neg = np.zeros(m, bool), np.ones(m, bool)
+    for c in np.ndindex(2, 2, 2):
+        sl = tuple(slice(c[a], c[a] + m[a]) for a in range(3))
+        any_neg |= neg[sl]
+        all_neg &= neg[sl]
+    mixed = any_neg & ~all_neg
+    out = np.zeros(sdf.shape, bool)
+    for c in np.ndindex(2, 2, 2):
+        out[tuple(slice(c[a], c[a] + m[a]) for a in range(3))] |= mixed
+    return out
+
+
+def _distance_to_zero_set(sdf, sp, where):
+    """``sdf`` with the voxels ``where`` set to their distance to the grid's
+    zero set (its marching-cubes mesh, which crosses every cell edge where the
+    grid's linear interpolation does), keeping their signs, so the cells the
+    zero set runs through: exact within about two voxels of it
+    (`_mesh_distance`), further out a lower bound, the distance to the mesh's
+    nearest vertex less the most any point of a triangle can be from one
+    (cheaper; the precision matters less there)."""
+    from scipy.spatial import cKDTree
+    from skimage import measure
+    idx = np.nonzero(where)
+    if not len(idx[0]):
+        return sdf
+    v, faces, _, _ = measure.marching_cubes(sdf, 0.0, spacing=tuple(float(s) for s in sp))
+    tri = v[faces]
+    # No point of a triangle is further from its nearest corner than its
+    # longest edge / sqrt(3) (the circumradius, or half that edge if obtuse).
+    reach = float(np.linalg.norm(tri - np.roll(tri, 1, axis=1), axis=-1).max()) / math.sqrt(3.0)
+    q = np.stack([idx[a] * sp[a] for a in range(3)], 1)
+    dv, _ = cKDTree(v).query(q, workers=-1)
+    dist = np.maximum(dv - reach, 0.0)
+    close = dv < 2.0 * float(sp.max()) + reach
+    dist[close] = _mesh_distance(v, faces, q[close])
+    # Never 0: a voxel keeps its side (inside, outside), which places the zero set.
+    out = sdf.copy()
+    out[idx] = np.where(sdf[idx] < 0, -1.0, 1.0) * np.maximum(dist, 1e-6 * float(sp.min()))
+    return out
+
+
 def volume_sdf(volume: ImageVolume, threshold, upper=None, *, keep_largest=True, fill_holes=False):
     """The signed distance (mm, negative inside) on the volume's own grid, of
     the solid ``threshold <= intensity (<= upper)``, closed where the volume
@@ -574,9 +791,14 @@ def volume_sdf(volume: ImageVolume, threshold, upper=None, *, keep_largest=True,
 
     The surface is found to sub-voxel accuracy from the intensity (one Newton
     step to the threshold from each voxel it ramps through). Within the ramp
-    the distance is the linear estimate ``(threshold - I) / |grad I|``; out to
-    four voxels it is the distance to those surface points; beyond, the solid
-    mask's Euclidean distance transform less a voxel, a lower bound. ``keep_largest`` keeps the largest connected piece (6-connected)
+    the distance is the linear estimate ``(threshold - I) / |grad I|``, and
+    those values place the surface. Out to four voxels every value is then
+    replaced by the distance to the grid's own zero set (its marching-cubes
+    surface); beyond, it is the solid mask's Euclidean distance transform less
+    a voxel diagonal. Every value is a lower bound on the distance to the
+    surface the grid holds, as sphere tracing needs (checked exactly at the
+    voxels next to the surface; the grid is scaled down if one isn't).
+    ``keep_largest`` keeps the largest connected piece (6-connected)
     and ``fill_holes`` fills cavities closed off from outside.
     """
     from scipy import ndimage
@@ -600,43 +822,57 @@ def volume_sdf(volume: ImageVolume, threshold, upper=None, *, keep_largest=True,
                          + (f" to {hi:g}" if hi is not None else " and up") + ")")
     sp = np.array(volume.spacing)
     h = float(sp.max())
+    diag = float(np.linalg.norm(sp))
     d_out = ndimage.distance_transform_edt(~inside, sampling=sp)
     d_in = ndimage.distance_transform_edt(inside, sampling=sp)
     sign = np.where(inside, -1.0, 1.0).astype(np.float32)
     # Far from the surface: the mask's distance transform, measured to voxel
-    # centres, lowered by a voxel so it never over-estimates.
-    sdf = (sign * np.maximum(np.where(inside, d_in, d_out) - h, 0.0)).astype(np.float32)
-    # The surface, sub-voxel: one Newton step to f = 0 from each voxel where
-    # the intensity ramps through the threshold, and the midpoint of every
-    # inside/outside face pair the mask changed (keep_largest, fill_holes) or
-    # where the intensity has no usable slope.
-    grad = np.gradient(f, *sp)
-    gn2 = grad[0] ** 2 + grad[1] ** 2 + grad[2] ** 2
-    with np.errstate(divide="ignore", invalid="ignore"):
-        step = -f / gn2
-        lin = -f / np.sqrt(gn2)
-    # Only next to the final mask's boundary: a ramp deep inside a filled
-    # cavity, or round a dropped piece, is not this shape's surface.
-    valid = ((gn2 > 1e-12) & (np.abs(lin) < 0.75 * h) & ((f >= 0) == inside)
-             & (np.minimum(d_in, d_out) <= 2.0 * h))
-    vi = np.nonzero(valid)
-    pts = [np.stack([vi[a] * sp[a] + step[vi] * grad[a][vi] for a in range(3)], 1)]
-    for a in range(3):
-        lo_sl = [slice(None)] * 3
-        hi_sl = [slice(None)] * 3
-        lo_sl[a], hi_sl[a] = slice(0, -1), slice(1, None)
-        edge = (inside[tuple(lo_sl)] != inside[tuple(hi_sl)]) & ~(valid[tuple(lo_sl)] | valid[tuple(hi_sl)])
-        ei = np.nonzero(edge)
-        pts.append(np.stack([(ei[k] + (0.5 if k == a else 0.0)) * sp[k] for k in range(3)], 1))
-    pts = np.concatenate(pts)
+    # centres, lowered by a voxel diagonal. The surface runs through cells
+    # with an inside corner, so it is never more than a diagonal from an
+    # inside voxel's centre (and likewise outside): a lower bound.
+    sdf = (sign * np.maximum(np.where(inside, d_in, d_out) - diag, 0.0)).astype(np.float32)
+    pts, vi, lin = _surface_samples(f, inside, sp, h, d_in, d_out)
     # Near the surface (four voxels): the distance to those points, and the
-    # intensity's own linear estimate where it is valid.
-    shell = np.nonzero(np.minimum(d_in, d_out) < 4.0 * h)
+    # intensity's own linear estimate where it is valid. This fixes the
+    # surface: the cells the sign changes in, so the grid's zero set.
+    near = np.where(inside, d_in, d_out) < 4.0 * h
+    shell = np.nonzero(near)
     from scipy.spatial import cKDTree
     q = np.stack([shell[a] * sp[a] for a in range(3)], 1)
     dist, _ = cKDTree(pts).query(q, workers=-1)
     sdf[shell] = sign[shell] * dist
     sdf[vi] = np.clip(lin[vi], -0.75 * h, 0.75 * h)
+    # Those values fix the surface: the grid's zero set. But the distance to
+    # the sample points over-estimates the distance to the surface between
+    # them (by up to +0.5 mm at 1.25 mm voxels), and an SDF must be a lower
+    # bound on the distance to its surface (sphere tracing steps that far).
+    # So, out to four voxels:
+    # 1. every value becomes the distance to that zero set (its marching-cubes
+    #    mesh: exact within about two voxels, a lower bound beyond), keeping
+    #    its sign.
+    #    That moves the zero set a little (hundredths of a mm);
+    sdf = _distance_to_zero_set(sdf, sp, near)
+    # 2. so the voxels away from it (not a corner of a cell it runs through,
+    #    whose values don't shape it) are lowered to the distance to where it
+    #    is now;
+    corners = _surface_corners(sdf)
+    away = near & ~corners
+    sdf = np.where(away, np.sign(sdf) * np.minimum(np.abs(sdf), np.abs(_distance_to_zero_set(sdf, sp, away))),
+                   sdf).astype(np.float32)
+    # 3. and the corners, which do shape it, are measured exactly against it;
+    #    if any is above its distance, the whole grid is scaled down until
+    #    none is, which leaves the zero set where it is (on the test
+    #    phantoms it was needed for one in six, by under 1%).
+    from skimage import measure
+    v, faces, _, _ = measure.marching_cubes(sdf, 0.0, spacing=tuple(float(s) for s in sp))
+    # (A voxel within 1e-4 of the finest spacing of it is left out: its value
+    # is at most that.)
+    ci = np.nonzero(corners & (np.abs(sdf) > 1e-4 * float(sp.min())))
+    if len(ci[0]):
+        d = _mesh_distance(v, faces, np.stack([ci[a] * sp[a] for a in range(3)], 1))
+        scale = min(1.0, float(np.min(d / np.abs(sdf[ci]))))
+        if scale < 1.0:
+            sdf = sdf * np.float32(scale)
     origin = np.array(volume.origin) - pad * sp
     return sdf, origin
 

@@ -17,7 +17,7 @@ Both readers are built in and need only NumPy:
 - **DICOM:** uncompressed files (explicit or implicit VR little endian, and deflated), one slice per file, which is how most CT series are stored. A compressed series (JPEG, JPEG 2000, RLE) is handed to [pydicom](https://pydicom.github.io/) if it is installed, with pylibjpeg or gdcm for the codecs. Otherwise the error says what to install. Multi-frame files are not supported: convert them with `dcm2niix` and read the NIfTI file.
 - **NIfTI:** single-file NIfTI-1, with the orientation from the sform, else the qform. Anything else (NIfTI-2, `.hdr`/`.img` pairs) is handed to [nibabel](https://nipy.org/nibabel/) if it is installed.
 
-`pip install fluidform[medical]` installs both optional readers.
+`pip install fluidform[medical]` installs both optional readers. Asking for one that isn't installed (`backend="pydicom"` or `backend="nibabel"`) raises an `ImportError` that names this extra.
 
 For DICOM, the series with the most slices is read unless `series=` names a SeriesInstanceUID. Slices are ordered by their position along the slice normal, not by file name or instance number. CT values are rescaled to Hounsfield units. If the slice spacing is uneven (a missing slice), the stack is interpolated onto the median spacing, with a warning.
 
@@ -33,7 +33,7 @@ Both readers return an `ImageVolume`:
 | `modality`, `units` | `"CT"`, `"MR"` ... and `"HU"` when the values are Hounsfield units. |
 | `meta` | The series UID and description, the number of slices, which reader was used, and how far off-axis the scan was. |
 
-The volume is axis-aligned in the patient frame DICOM uses (LPS): +x towards the patient's left, +y posterior and +z superior, in millimetres from the scanner's origin. A scan stored in another order or direction is permuted and flipped into this frame. An oblique scan is aligned to the nearest axes with a warning (`meta["oblique_deg"]` says how far off it was).
+The volume is axis-aligned in the patient frame DICOM uses (LPS): +x towards the patient's left, +y posterior and +z superior, in millimetres from the scanner's origin. A scan stored in another order or direction is permuted and flipped into this frame. An oblique scan is aligned to the nearest axes with a warning (`meta["oblique_deg"]` says how far off it was). A gantry-tilted DICOM stack, whose slices step off their normal (each shifted along the column direction from the last), has a sheared grid: it is resampled onto an axis-aligned grid from the slices' own positions, with a warning, so every voxel stays where the scanner put it (`meta["sheared_deg"]` gives the tilt). A series whose slices have different orientations (a localiser mixed in), or whose positions don't lie on one line, is refused. `PixelSpacing` is read as DICOM defines it: the spacing between rows, then between columns.
 
 | Method | Returns |
 |---|---|
@@ -66,7 +66,7 @@ How the distance is built (`volume_sdf`):
 
 1. The solid is every voxel at or above the threshold (and at or below `upper`), then the largest piece and filled holes as asked. The volume is closed where it ends, so a crop through anatomy gives flat, closed faces.
 2. The surface is found to sub-voxel accuracy from the intensities. A voxel whose intensity ramps through the threshold gives a surface point one Newton step away, which is where the partial-volume value puts the surface between voxels.
-3. Within that ramp, the distance is the linear estimate (threshold − I) / |∇I|. Out to four voxels, it is the distance to the nearest surface point. Beyond that, it is the mask's Euclidean distance transform less a voxel, a lower bound.
+3. Within that ramp, the distance is the linear estimate (threshold − I) / |∇I|. Those values place the surface. Out to four voxels, every value is then replaced by the distance to the grid's own surface (its marching-cubes mesh: exact within about two voxels, a lower bound further out). Beyond that, it is the mask's Euclidean distance transform less a voxel diagonal. Every value is a lower bound on the distance to the surface the grid holds, which sphere tracing relies on: the voxels next to the surface are checked exactly, and if one is above its distance the whole grid is scaled down, which leaves the surface where it is.
 4. The distance is resampled to `grid_res` nodes per axis over the solid's box plus a margin, the same representation `MeshObject` uses.
 
 On a CT phantom (a 20 mm sphere scanned at 0.8 × 0.8 × 1.25 mm with partial volume and a scanner-like blur), the distance is within 0.38 mm of exact near the surface, with a bias of 0.04 mm, and the closed mesh's volume is within 0.6%. The suite `issue312_medical` checks this.
