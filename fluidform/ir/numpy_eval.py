@@ -528,23 +528,88 @@ def finish_frame(axis):
 
 
 _TETRA = np.array([[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]])
+FINISH_FLOOR = 0.5   # a finish's normal is g / max(|g|, FINISH_FLOOR)
 
 
-def _finish_normal(child, p, eps=1e-3):
-    g = sum(k * evaluate(child, p + eps * k)[:, None] for k in _TETRA)
-    return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
+def finish_scale(node):
+    """The factor ``Finish`` puts on its child: 1 / its Lipschitz bound, so the
+    child it works with is 1-Lipschitz."""
+    return 1.0 / max(float(node.child_lip), 1.0)
+
+
+def finish_tap(node):
+    """The tetrahedron's size for a ``Finish`` normal: wide, so the normal (and the
+    weights it sets) turns slowly at edges: |grad n| <= 2 sqrt(3) / tap."""
+    if node.method == "cnc":
+        return abs(node.width)
+    return 2.0 * max(node.layer, 1.0 / max(abs(node.rough_scale), 1e-6))
+
+
+def _finish_normal(child, p, tap):
+    """sum k child(p + tap k) / (4 tap), over max(|g|, FINISH_FLOOR): a unit normal
+    where the child is a distance, shorter where it is not, and Lipschitz."""
+    g = sum(k * child(p + tap * k)[:, None] for k in _TETRA) / (4.0 * tap)
+    return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), FINISH_FLOOR)
+
+
+def _ramp(x):
+    return np.clip(x, 0.0, 1.0)
+
+
+def _finish_ridges(node, child, q, hq, cq, fd, f0, fu, a, e1, e2):
+    """The FDM skin ridges near the layer plane closest to each point: the top skin
+    of the layer below it (where the section above is empty) and the bottom skin of
+    the layer above (where the section below is empty). Every switch is a ramp to
+    zero, so the term is continuous: across the planes halfway between layer
+    lines, at the band's edge, at the skin's edge and from loops to raster."""
+    L, Wd, R = node.layer, node.width, node.ridge
+    m = np.floor(hq / L + 0.5)
+    dh = hq - m * L
+    below = dh < 0.0                     # then the point's layer is m - 1
+    above_f = np.where(below, fu, f0)    # the section of layer m (above the plane)
+    below_f = np.where(below, f0, fd)    # the section of layer m - 1
+    w = _ramp(2.0 - 4.0 * np.abs(dh) / L) * _ramp((1.5 * L - np.abs(cq)) / (0.75 * L))
+    band = node.perimeters * Wd
+
+    def skin(layer, hs):
+        fp = child(q - a * (hq - hs)[:, None])
+        ang = node.angle + np.where(np.mod(layer, 2.0) == 0.0, 0.0, 0.5 * np.pi)
+        sr = (q * (np.cos(ang)[:, None] * e1 + np.sin(ang)[:, None] * e2)).sum(axis=1)
+        prof = lambda x: R * 0.5 * (1.0 - np.cos(2.0 * np.pi * x / Wd))
+        rp, rr = prof(np.maximum(-fp, 0.0)), prof(sr)
+        return rp + (rr - rp) * _ramp((-fp - band) / Wd)
+
+    # The loops follow the outline of a section deeper in the part (below a top
+    # skin, above a bottom one), at least band + width + L from the skin's face:
+    # at the skin's own mid-plane the distance is capped by that face, half a
+    # layer away, and the raster would never fully take over from the loops.
+    top = _ramp(above_f / (0.5 * L)) * skin(m - 1.0, (m - 1.5) * L - band - Wd)
+    bot = _ramp(below_f / (0.5 * L)) * skin(m, (m + 1.5) * L + band + Wd)
+    return w * np.maximum(top, bot)
 
 
 def _finish(node, p):
     """``nodes.Finish``: the layered extrusion, layer-line groove, skin ridges,
-    powder grain or scallops (the WGSL emitter's ``Finish`` branch for branch)."""
+    powder grain or scallops (the WGSL emitter's ``Finish`` branch for branch).
+
+    With the child ``c`` scaled to be 1-Lipschitz, the layered field is the
+    distance to the union of the layers (each the child's section at its
+    mid-plane, extruded through the layer) outside, capped at L, and inside the
+    distance to the own layer's outline and to the uncovered parts of its top and
+    bottom faces, capped at -L; past ``|c| = 1.5 L`` it is ``c -+ L/2``. The caps
+    make it continuous where the three layers it looks at change (at layer planes
+    the layer dropped and the layer added are both a layer away) and where the
+    band ends, so it is 1-Lipschitz."""
     a, e1, e2 = finish_frame(node.axis)
-    c = evaluate(node.child, p)
+    sc = finish_scale(node)
+    child = lambda q: sc * evaluate(node.child, q)
+    c = child(p)
     h = (p * a).sum(axis=1) - node.origin
     m, L = node.method, node.layer
     if m == "cnc":
         base = c.copy()
-        near = np.abs(c) < 4.0 * node.width
+        B = 4.0 * node.width
+        near = np.abs(c) < B
         if near.any():
             q = p[near]
             ang = node.angle
@@ -552,51 +617,41 @@ def _finish(node, p):
             s, r = node.width, node.ridge
             u = (u / s - np.floor(u / s + 0.5)) * s
             o = r - np.sqrt(np.maximum(r * r - u * u, 0.0))
-            up = (_finish_normal(node.child, q) * a).sum(axis=1)
-            w = np.clip((up - 0.6) / 0.3, 0.0, 1.0)
-            base[near] = c[near] - o * (w * w * (3.0 - 2.0 * w))
+            up = (_finish_normal(child, q, finish_tap(node)) * a).sum(axis=1)
+            w = _ramp((up - 0.6) / 0.3)
+            fade = _ramp((B - np.abs(c[near])) / (0.5 * B))
+            base[near] = c[near] - o * (w * w * (3.0 - 2.0 * w)) * fade
         return base
     if L <= 0.0:
         base = c.copy()
     else:
-        base = c - np.sign(c) * 0.5 * L
-        near = np.abs(c) <= L
+        base = np.where(c > 0.0, c - 0.5 * L, c + 0.5 * L)
+        near = np.abs(c) < 1.5 * L
         if near.any():
-            q, hq = p[near], h[near]
+            q, hq, cq = p[near], h[near], c[near]
             k = np.floor(hq / L)
-            # Outside: the nearest of five layers (a layer further off is 2L away,
-            # past the true distance when |c| <= L). Inside the own layer: its
-            # outline, and its top / bottom only where the next layer is empty.
             ext = np.full(len(q), np.inf)
             fs = {}
-            for j in (-2, -1, 0, 1, 2):
+            for j in (-1, 0, 1):
                 hc = (k + j + 0.5) * L
-                f = evaluate(node.child, q - a * (hq - hc)[:, None])
+                f = child(q - a * (hq - hc)[:, None])
                 g = np.abs(hq - hc) - 0.5 * L
                 ext = np.minimum(ext, np.where((f > 0.0) & (g > 0.0), np.sqrt(f * f + g * g), np.maximum(f, g)))
                 fs[j] = f
-            hc0 = (k + 0.5) * L
-            top = np.where(fs[1] >= 0.0, hq - (hc0 + 0.5 * L), -L)
-            bot = np.where(fs[-1] >= 0.0, (hc0 - 0.5 * L) - hq, -L)
-            inner = np.maximum(np.maximum(fs[0], top), bot)
-            best = np.where(ext > 0.0, ext, inner)
-            if m == "fdm" and node.ridge > 0.0:
-                skin = (fs[1] > 0.0) | (fs[-1] > 0.0)
-                ang = node.angle + np.where(np.mod(k, 2.0) == 0.0, 0.0, 0.5 * np.pi)
-                raster = (np.cos(ang)[:, None] * e1 + np.sin(ang)[:, None] * e2)
-                # The outline distance from a section deeper in the part (below a
-                # top skin, above a bottom one): at the skin's own mid-plane the
-                # 3D distance is capped by the skin's face, half a layer away.
-                band = node.perimeters * node.width
-                hs = np.where(fs[1] > 0.0, hc0 - band - L, hc0 + band + L)
-                fp = evaluate(node.child, q - a * (hq - hs)[:, None])
-                sp = np.where(fp > -band, np.maximum(-fp, 0.0), (q * raster).sum(axis=1))
-                best = best + np.where(skin, node.ridge * 0.5 * (1.0 - np.cos(2.0 * np.pi * sp / node.width)), 0.0)
+            dt, db = (k + 1.0) * L - hq, hq - k * L
+            top = -np.sqrt(dt * dt + np.maximum(-fs[1], 0.0) ** 2)
+            bot = -np.sqrt(db * db + np.maximum(-fs[-1], 0.0) ** 2)
+            inner = np.maximum(np.maximum(np.maximum(fs[0], top), bot), -L)
+            best = np.where(ext > 0.0, np.maximum(cq - 0.5 * L, np.minimum(ext, L)),
+                            np.minimum(cq + 0.5 * L, inner))
+            if m == "fdm" and node.ridge > 0.0 and node.width > 0.0:
+                best = best + _finish_ridges(node, child, q, hq, cq, fs[-1], fs[0], fs[1], a, e1, e2)
             base[near] = best
         t = h / L - np.floor(h / L) - 0.5
         base = base + node.seam * 4.0 * t * t
     if m == "powder" and node.rough > 0.0:
-        near = np.abs(c) < L + 4.0 * node.rough * (1.0 + node.downskin)
+        B = L + 4.0 * node.rough * (1.0 + node.downskin)
+        near = np.abs(c) < B
         if near.any():
             q = p[near]
             val, amp, freq = np.zeros(len(q)), 1.0, 1.0
@@ -604,8 +659,9 @@ def _finish(node, p):
                 val = val + amp * noise_points(q * (node.rough_scale * freq))
                 freq *= 2.0
                 amp *= 0.5
-            down = np.maximum(-(_finish_normal(node.child, q) * a).sum(axis=1), 0.0)
-            base[near] = base[near] + node.rough * val * (1.0 + node.downskin * down)
+            down = np.maximum(-(_finish_normal(child, q, finish_tap(node)) * a).sum(axis=1), 0.0)
+            fade = _ramp((B - np.abs(c[near])) / (0.5 * B))
+            base[near] = base[near] + node.rough * val * (1.0 + node.downskin * down) * fade
     return base
 
 

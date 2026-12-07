@@ -13,9 +13,15 @@ models drawn as an ``ir.nodes.Finish`` around an object's tree.
       finished solid lies inside ``analysis.bounds``; the FDM top skin has its
       ridges and the walls their layer steps
   P4  the WGSL tracer on finished parts against a brute-force march of the
-      NumPy field: no ray steps through the surface
+      NumPy field: no ray steps through the surface by more than 5 um (finer
+      than every feature), on a sphere and at grazing angles over a box's
+      ridged top skin and a sphere's stepped crown
   P5  in a Scene: a finish changes the render, ``set_finish(None)`` restores it
       exactly, the finish survives save / load and undo, bad values are refused
+  P6  the tracer's lower bound: on parts with edges (boxes, a sphere, a twisted
+      box) the field's slope over 2 um steps never exceeds
+      ``analysis.lipschitz``, and the ball of radius F / L round a point holds
+      no inside point (no jumps at layer planes, band edges or skins)
 
 P1, P4 and P5's renders need wgpu (skipped without it). Run standalone:
     python Tests/test_wgsl_finishes.py
@@ -182,27 +188,106 @@ def test_surface():
           f"spread {spread:.4f} within a layer, largest step {steps.max():.3f}")
 
 
+def _first_below(tree, cam, rd, t_min, t_max, step, level):
+    """The first t on a march of ``step`` from ``t_min`` where the NumPy field is <= ``level`` (inf if none)."""
+    truth = np.full(len(rd), np.inf)
+    for t in np.arange(t_min, t_max, step):
+        live = np.isinf(truth)
+        if not live.any():
+            break
+        d = numpy_eval.evaluate(tree, cam + t * rd[live])
+        idx = np.flatnonzero(live)[d <= level]
+        truth[idx] = t
+    return truth
+
+
+def _trace_vs_march(name, tree, cam, tgt, res, t_min, t_max, tol=0.005, step=0.002, slack=1e-4):
+    """WGSL trace against a brute-force march (``step`` finer than the features):
+    a ray that hits must stop no further than ``tol`` past the march's first
+    sample below ``-slack`` (``slack``: float32 against float64), and every stop
+    must be on the surface: the field there within the tracer's hit tolerance
+    eps * L, plus ``slack``. A grazing ray stops where it comes within eps * L of
+    the surface, which can be well short of the crossing, or on a ridge or grain
+    it only touches. A ray that runs out of steps skimming a rough surface (a
+    degree above the powder bed's grain) has not stepped through: those are
+    counted apart, and may be up to 5% of the hits."""
+    from fluidform.ir import wgsl_run
+    from test_sdf_ir_wgsl_scene import _rays
+    rd = _rays(res, cam, tgt)
+    truth = _first_below(tree, cam, rd, t_min, t_max, step, -slack).reshape(res)
+    eps = 1e-3
+    max_steps = 512
+    d, _, steps = wgsl_run.WgslScene([tree]).trace(cam, tgt, res, t_max, eps=eps, max_steps=max_steps)
+    hit, got = np.isfinite(truth), d >= 0
+    spent = hit & ~got & (steps >= max_steps)
+    through = int((hit & got & (d > truth + tol)).sum()) + int((hit & ~got & ~spent).sum())
+    f = numpy_eval.evaluate(tree, cam + d[got][:, None] * rd.reshape(res + (3,))[got])
+    K = analysis.lipschitz(tree, native=1.0)
+    off = int((np.abs(f) > 2.0 * eps * K + slack).sum())
+    check(f"{name}: no ray steps through the surface (tolerance {tol * 1e3:.0f} um, {int(hit.sum())} hits)",
+          through == 0 and off == 0 and spent.sum() <= 0.05 * hit.sum(),
+          f"{through} through, {off} of {int(got.sum())} stops off the surface (largest |F| {np.abs(f).max():.4f}), "
+          f"{int(spent.sum())} out of steps")
+
+
 def test_trace():
     print("P4 tracing against a brute-force march")
     if not _wgpu():
         print("  [SKIP] wgpu unavailable")
         return
-    from fluidform.ir import wgsl_run
-    from test_sdf_ir_wgsl_scene import _first_hits, _rays
     res, cam, tgt = (64, 40), np.array([2.0, 5.0, -12.0]), np.zeros(3)
-    rd = _rays(res, cam, tgt)
     for fname, fin in FINISHES.items():
-        tree = fin.node(n.Sphere(4.0))
-        truth = _first_hits([tree], cam, rd, t_max=20.0, step=0.004).reshape(res)
-        d, _, _ = wgsl_run.WgslScene([tree]).trace(cam, tgt, res, 20.0)
-        hit = np.isfinite(truth)
-        got = d >= 0
-        through = int((hit & got & (d > truth + 0.05)).sum()) + int((hit & ~got).sum())
-        # grazing rays touch grain or a ridge (|d| < eps) without crossing it, which
-        # the march (a sign change) does not count: a few silhouette pixels stop short
-        stray = int((~hit & got).sum()) + int((hit & got & (d < truth - 0.05)).sum())
-        check(f"{fname}: no ray steps through the surface (<= 0.2% of {int(hit.sum())} hits)",
-              through <= 0.002 * hit.sum() and stray <= 0.03 * hit.sum(), f"{through} through, {stray} stray")
+        _trace_vs_march(f"sphere, {fname}", fin.node(n.Sphere(4.0)), cam, tgt, res, 7.0, 16.0,
+                        slack=0.01 if fname == "powder" else 1e-4)
+    # Grazing: the eye 0.15 and 0.6 above a box's top skin, 10-13 away (1-4
+    # degrees), and skimming over a sphere's stepped crown. A tracer stepping on
+    # a field with jumps passes 10-40 um through the 30 um ridges here, or stops
+    # well off the surface on a jump.
+    box = n.Box((4.0, 2.0, 4.0)).at((0.0, 2.0, 0.0), (0.0, 0.0866, 0.0, 0.996243))
+    for fname, fin in FINISHES.items():
+        if fname == "cnc":
+            fin = MachinedFinish(tool_radius=3.0, stepover=0.6)
+        slack = 0.01 if fname == "powder" else 1e-4   # (powder's grain: float32 value noise, as P1)
+        tree = fin.node(box)
+        _trace_vs_march(f"grazing low over a box's top, {fname}", tree, np.array([0.3, 4.15, -13.0]),
+                        np.array([0.0, 3.98, 0.0]), (48, 32), 9.0, 17.0, slack=slack)
+        _trace_vs_march(f"grazing over a box's top, {fname}", tree, np.array([0.3, 4.6, -10.0]),
+                        np.array([0.0, 3.9, 0.0]), (48, 32), 6.0, 14.0, slack=slack)
+        _trace_vs_march(f"grazing over a sphere's crown, {fname}", fin.node(n.Sphere(4.0)),
+                        np.array([0.0, 4.5, -12.0]), np.array([0.0, 3.6, 0.0]), (48, 32), 6.0, 16.0, slack=slack)
+
+
+def test_lower_bound():
+    print("P6 the tracer's lower bound")
+    shapes = {
+        "box": n.Box((3.0, 2.0, 2.5)),
+        "rotated box": n.Box((3.0, 2.0, 2.5)).at((0.1, 0.37, -0.2), (0.2, 0.1, 0.0, 0.974679)),
+        "sphere": n.Sphere(4.0),
+        "twisted box": n.Box((1.5, 3.0, 1.0)).twist(0.4),
+    }
+    fins = dict(FINISHES)
+    fins["fdm, default"] = FDMFinish()
+    fins["powder, default"] = PowderBedFinish()
+    h = 0.002
+    for sname, child in shapes.items():
+        p = RNG.uniform(-5.0, 5.0, (300000, 3))
+        p = p[np.abs(numpy_eval.evaluate(child, p)) < 0.6][:30000]
+        for fname, fin in fins.items():
+            tree = fin.node(child)
+            K = analysis.lipschitz(tree, native=1.0)
+            dirs = RNG.normal(size=p.shape)
+            dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
+            F = numpy_eval.evaluate(tree, p)
+            slope = float((np.abs(numpy_eval.evaluate(tree, p + h * dirs) - F) / h).max())
+            pos, fp = p[F > 1e-4][:3000], F[F > 1e-4][:3000]
+            inside = 0
+            for _ in range(6):
+                dd = RNG.normal(size=pos.shape)
+                dd /= np.linalg.norm(dd, axis=1, keepdims=True)
+                q = pos + dd * (fp / K * RNG.uniform(0.5, 1.0, len(pos)))[:, None]
+                inside += int((numpy_eval.evaluate(tree, q) < 0.0).sum())
+            check(f"{sname}, {fname}: slope {slope:.2f} <= Lipschitz bound {K:.2f}, no inside point within F / L",
+                  slope <= K and inside == 0, f"{inside} of {6 * len(pos)} ball samples inside")
 
 
 def test_scene():
@@ -253,6 +338,7 @@ if __name__ == "__main__":
     test_surface()
     test_trace()
     test_scene()
+    test_lower_bound()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

@@ -48,20 +48,35 @@ renderer builds its scene (`ir.from_scene.trees`). The node is an analytic
 change to the distance field, written for NumPy and WGSL alike, so it renders
 at any zoom without meshing:
 
-- **Layers.** The field is the part's distance at the mid-height plane of the
-  layer a point is in, and of the two layers either side, each extruded
-  through its layer. Further from the surface than a layer, it is the part's
-  distance less half a layer. The finished surface is never more than half a
-  layer outside the designed one.
+- **Layers.** Near the surface the field is the distance to the stack of
+  layers, each the part's section at its mid-height plane extruded through the
+  layer: the layer a point is in and the one either side. Inside, it is the
+  distance to the own layer's outline and to the parts of its top and bottom
+  faces that the next layer leaves uncovered. Further from the surface than
+  one and a half layers, it is the part's distance less half a layer. The
+  finished surface is never more than half a layer outside the designed one.
 - **Grooves, ridges, grain.** These only add to the field, so they cut into
   the part and never grow it.
 - **Scallops.** The cusps stand at most `cusp_height` outside the designed
   surface.
 
-Each finish raises the field's Lipschitz bound (`ir.analysis.lipschitz`), and
-the tracer shortens its steps near a finished part to match. Renders of a
-finished part are slower, by about the bound: 1.7 times for the FDM defaults,
-up to 3.4 times for powder.
+The tracer steps by the field divided by its Lipschitz bound
+(`ir.analysis.lipschitz`), so the field must have no jumps: a jump would let a
+step pass through a ridge or a layer step at a grazing angle. Each piece is
+built to be continuous: the layer stack is capped at one layer, so the layer
+it drops and the one it adds at a layer line agree; the ridges fade out
+halfway between layer lines, at the band's edge, at the edge of a skin and
+between loops and raster; grain and scallops fade out at the edge of their
+band, and the normals that weight them (downskin, faces toward the tool) are
+taken over a wide tetrahedron, so they turn smoothly at edges. The part's own
+field is first divided by its Lipschitz bound, for a twisted or sheared part.
+`Tests/test_wgsl_finishes.py` checks the bound by brute force on boxes, a
+sphere and a twisted box, and traces grazing rays over ridged skins and stepped
+crowns against a march to 5 um.
+
+The tracer shortens its steps near a finished part by the bound, so renders of
+a finished part are slower, by up to about the bound: 1.4 times for resin, 1.5
+for machined, 2.9 for the FDM defaults and 4.3 for the powder bed defaults.
 
 ## Production limits
 

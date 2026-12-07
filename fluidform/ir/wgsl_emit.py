@@ -944,14 +944,22 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"}}\n")
         return name, end
     if t is n.Finish:
-        child, end = _emit(node.child, o + 13, counter, out, prefix)
+        # numpy_eval._finish, branch for branch: see it for why each term is
+        # continuous (the field must stay Lipschitz for the tracer).
+        child, end = _emit(node.child, o + 14, counter, out, prefix)
         P = lambda i: _p(o + i)
-        nrm = (f"fn {name}_nrm(q: vec3<f32>, b: u32) -> vec3<f32> {{\n"
+        from .numpy_eval import FINISH_FLOOR
+        floor = repr(float(FINISH_FLOOR))
+        cf = f"{name}_c"
+        out.append(f"fn {cf}(q: vec3<f32>, b: u32) -> f32 {{\n"
+                   f"    return {child}(q, b) / max({P(13)}, 1.0);\n"
+                   f"}}\n")
+        nrm = (f"fn {name}_nrm(q: vec3<f32>, b: u32, tap: f32) -> vec3<f32> {{\n"
                f"    let k1 = vec3<f32>(1.0, -1.0, -1.0); let k2 = vec3<f32>(-1.0, -1.0, 1.0);\n"
                f"    let k3 = vec3<f32>(-1.0, 1.0, -1.0); let k4 = vec3<f32>(1.0, 1.0, 1.0);\n"
-               f"    let g = k1 * {child}(q + 1e-3 * k1, b) + k2 * {child}(q + 1e-3 * k2, b)\n"
-               f"          + k3 * {child}(q + 1e-3 * k3, b) + k4 * {child}(q + 1e-3 * k4, b);\n"
-               f"    return g / max(length(g), 1e-12);\n"
+               f"    let g = (k1 * {cf}(q + tap * k1, b) + k2 * {cf}(q + tap * k2, b)\n"
+               f"          + k3 * {cf}(q + tap * k3, b) + k4 * {cf}(q + tap * k4, b)) / (4.0 * tap);\n"
+               f"    return g / max(length(g), {floor});\n"
                f"}}\n")
         head = (f"    var a = vec3<f32>({P(0)}, {P(1)}, {P(2)});\n"
                 f"    a = a / max(length(a), 1e-12);\n"
@@ -959,45 +967,70 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                 f"    if (abs(a.x) >= 0.9) {{ rf = vec3<f32>(0.0, 0.0, 1.0); }}\n"
                 f"    let e1 = normalize(cross(a, rf));\n"
                 f"    let e2 = cross(a, e1);\n"
-                f"    let c = {child}(p, b);\n"
+                f"    let c = {cf}(p, b);\n"
                 f"    let h = dot(p, a) - {P(3)};\n"
                 f"    let L = {P(4)};\n"
                 f"    let W = {P(7)};\n"
                 f"    var base = c;\n")
         if node.method == "cnc":
-            body = (f"    if (abs(c) < 4.0 * W) {{\n"
+            body = (f"    let B = 4.0 * W;\n"
+                    f"    if (abs(c) < B) {{\n"
                     f"        let ang = {P(9)};\n"
                     f"        let r = {P(6)};\n"
                     f"        var u = dot(p, cos(ang) * e1 + sin(ang) * e2);\n"
                     f"        u = (u / W - floor(u / W + 0.5)) * W;\n"
                     f"        let off = r - sqrt(max(r * r - u * u, 0.0));\n"
-                    f"        let w = clamp((dot({name}_nrm(p, b), a) - 0.6) / 0.3, 0.0, 1.0);\n"
-                    f"        base = c - off * (w * w * (3.0 - 2.0 * w));\n"
+                    f"        let w = clamp((dot({name}_nrm(p, b, abs(W)), a) - 0.6) / 0.3, 0.0, 1.0);\n"
+                    f"        let fade = clamp((B - abs(c)) / (0.5 * B), 0.0, 1.0);\n"
+                    f"        base = c - off * (w * w * (3.0 - 2.0 * w)) * fade;\n"
                     f"    }}\n")
         else:
             ridge = ""
             if node.method == "fdm":
-                ridge = (f"            if ({P(6)} > 0.0 && (fu > 0.0 || fd > 0.0)) {{\n"
-                         f"                var ang = {P(9)};\n"
-                         f"                if (k - 2.0 * floor(k * 0.5) != 0.0) {{ ang = ang + 1.5707963267948966; }}\n"
-                         f"                var sp = dot(p, cos(ang) * e1 + sin(ang) * e2);\n"
-                         f"                let band = {P(8)} * W;\n"
-                         f"                let hs = select(hc0 + band + L, hc0 - band - L, fu > 0.0);\n"
-                         f"                let fp = {child}(p - a * (h - hs), b);\n"
-                         f"                if (fp > -band) {{ sp = max(-fp, 0.0); }}\n"
-                         f"                best = best + {P(6)} * 0.5 * (1.0 - cos(6.283185307179586 * sp / W));\n"
+                # _finish_ridges
+                skin = (f"fn {name}_skin(q: vec3<f32>, b: u32, h: f32, layer: f32, hs: f32, a: vec3<f32>,\n"
+                        f"                 e1: vec3<f32>, e2: vec3<f32>) -> f32 {{\n"
+                        f"    let W = {P(7)};\n"
+                        f"    let R = {P(6)};\n"
+                        f"    let band = {P(8)} * W;\n"
+                        f"    let fp = {cf}(q - a * (h - hs), b);\n"
+                        f"    var ang = {P(9)};\n"
+                        f"    if (layer - 2.0 * floor(layer * 0.5) != 0.0) {{ ang = ang + 1.5707963267948966; }}\n"
+                        f"    let sr = dot(q, cos(ang) * e1 + sin(ang) * e2);\n"
+                        f"    let rp = R * 0.5 * (1.0 - cos(6.283185307179586 * max(-fp, 0.0) / W));\n"
+                        f"    let rr = R * 0.5 * (1.0 - cos(6.283185307179586 * sr / W));\n"
+                        f"    return rp + (rr - rp) * clamp((-fp - band) / W, 0.0, 1.0);\n"
+                        f"}}\n")
+                out.append(skin)
+                ridge = (f"            if ({P(6)} > 0.0 && W > 0.0) {{\n"
+                         f"                let m = floor(h / L + 0.5);\n"
+                         f"                let dh = h - m * L;\n"
+                         f"                let above = select(f0, fu, dh < 0.0);\n"
+                         f"                let below = select(fd, f0, dh < 0.0);\n"
+                         f"                let w = clamp(2.0 - 4.0 * abs(dh) / L, 0.0, 1.0)\n"
+                         f"                      * clamp((1.5 * L - abs(c)) / (0.75 * L), 0.0, 1.0);\n"
+                         f"                if (w > 0.0) {{\n"
+                         f"                    let band = {P(8)} * W;\n"
+                         f"                    let wt = clamp(above / (0.5 * L), 0.0, 1.0);\n"
+                         f"                    let wb = clamp(below / (0.5 * L), 0.0, 1.0);\n"
+                         f"                    var top = 0.0;\n"
+                         f"                    var bot = 0.0;\n"
+                         f"                    if (wt > 0.0) {{ top = wt * {name}_skin(p, b, h, m - 1.0, (m - 1.5) * L - band - W, a, e1, e2); }}\n"
+                         f"                    if (wb > 0.0) {{ bot = wb * {name}_skin(p, b, h, m, (m + 1.5) * L + band + W, a, e1, e2); }}\n"
+                         f"                    best = best + w * max(top, bot);\n"
+                         f"                }}\n"
                          f"            }}\n")
             body = (f"    if (L > 0.0) {{\n"
-                    f"        base = c - sign(c) * 0.5 * L;\n"
-                    f"        if (abs(c) <= L) {{\n"
+                    f"        base = select(c + 0.5 * L, c - 0.5 * L, c > 0.0);\n"
+                    f"        if (abs(c) < 1.5 * L) {{\n"
                     f"            let k = floor(h / L);\n"
                     f"            var ext = 1e30;\n"
                     f"            var f0 = 0.0;\n"
                     f"            var fu = 0.0;\n"
                     f"            var fd = 0.0;\n"
-                    f"            for (var j = -2; j <= 2; j = j + 1) {{\n"
+                    f"            for (var j = -1; j <= 1; j = j + 1) {{\n"
                     f"                let hc = (k + f32(j) + 0.5) * L;\n"
-                    f"                let f = {child}(p - a * (h - hc), b);\n"
+                    f"                let f = {cf}(p - a * (h - hc), b);\n"
                     f"                let g = abs(h - hc) - 0.5 * L;\n"
                     f"                var e = max(f, g);\n"
                     f"                if (f > 0.0 && g > 0.0) {{ e = sqrt(f * f + g * g); }}\n"
@@ -1006,11 +1039,14 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                     f"                if (j == 1) {{ fu = f; }}\n"
                     f"                if (j == -1) {{ fd = f; }}\n"
                     f"            }}\n"
-                    f"            let hc0 = (k + 0.5) * L;\n"
-                    f"            let top = select(-L, h - (hc0 + 0.5 * L), fu >= 0.0);\n"
-                    f"            let bot = select(-L, (hc0 - 0.5 * L) - h, fd >= 0.0);\n"
-                    f"            let inner = max(max(f0, top), bot);\n"
-                    f"            var best = select(inner, ext, ext > 0.0);\n"
+                    f"            let dt = (k + 1.0) * L - h;\n"
+                    f"            let db = h - k * L;\n"
+                    f"            let mu = max(-fu, 0.0);\n"
+                    f"            let md = max(-fd, 0.0);\n"
+                    f"            let top = -sqrt(dt * dt + mu * mu);\n"
+                    f"            let bot = -sqrt(db * db + md * md);\n"
+                    f"            let inner = max(max(max(f0, top), bot), -L);\n"
+                    f"            var best = select(min(c + 0.5 * L, inner), max(c - 0.5 * L, min(ext, L)), ext > 0.0);\n"
                     + ridge +
                     f"            base = best;\n"
                     f"        }}\n"
@@ -1019,7 +1055,8 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                     f"    }}\n")
             if node.method == "powder":
                 body += (f"    let ds = {P(12)};\n"
-                         f"    if ({P(10)} > 0.0 && abs(c) < L + 4.0 * {P(10)} * (1.0 + ds)) {{\n"
+                         f"    let B = L + 4.0 * {P(10)} * (1.0 + ds);\n"
+                         f"    if ({P(10)} > 0.0 && abs(c) < B) {{\n"
                          f"        var val = 0.0;\n"
                          f"        var amp = 1.0;\n"
                          f"        var freq = 1.0;\n"
@@ -1028,8 +1065,10 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                          f"            freq = freq * 2.0;\n"
                          f"            amp = amp * 0.5;\n"
                          f"        }}\n"
-                         f"        let down = max(-dot({name}_nrm(p, b), a), 0.0);\n"
-                         f"        base = base + {P(10)} * val * (1.0 + ds * down);\n"
+                         f"        let tap = 2.0 * max(L, 1.0 / max(abs({P(11)}), 1e-6));\n"
+                         f"        let down = max(-dot({name}_nrm(p, b, tap), a), 0.0);\n"
+                         f"        let fade = clamp((B - abs(c)) / (0.5 * B), 0.0, 1.0);\n"
+                         f"        base = base + {P(10)} * val * (1.0 + ds * down) * fade;\n"
                          f"    }}\n")
         if node.method in ("cnc", "powder"):
             out.append(nrm)

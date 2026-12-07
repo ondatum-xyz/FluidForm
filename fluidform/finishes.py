@@ -26,9 +26,9 @@ is the height of the build plate along it, where the first layer starts.
 
 The finish is drawn from the analytic objects: with the SDF cache on
 (``Scene(sdf_cache=True)``) the renderer draws the baked grid instead, and
-finishes are not shown. Each finish raises the field's Lipschitz bound a
-little (``ir.analysis.lipschitz``), so the tracer takes shorter steps near a
-finished part.
+finishes are not shown. The finished field is continuous, with a Lipschitz
+bound (``ir.analysis.lipschitz``) a little above the part's own, so the tracer
+takes shorter steps near a finished part and never steps through it.
 """
 from __future__ import annotations
 
@@ -61,6 +61,16 @@ def _non_negative(name, v):
     if v < 0.0:
         raise ValueError(f"{name} must not be negative, got {v}")
     return v
+
+
+def _child_lip(tree) -> float:
+    """``tree``'s Lipschitz bound (at least 1), which ``Finish`` divides by; 1 when unknown."""
+    from .ir import analysis
+    try:
+        v = float(analysis.lipschitz(tree, native=1.0))
+    except Exception:
+        return 1.0
+    return v if 1.0 < v < math.inf else 1.0
 
 
 def _limit(name, v):
@@ -148,7 +158,8 @@ class FDMFinish(ProductionFinish):
 
     def node(self, tree):
         return _n.Finish(tree, "fdm", self.build_direction, self.origin, self.layer_height, self.seam_depth,
-                         self.ridge_height, self.line_width, float(self.perimeters), math.radians(self.infill_angle))
+                         self.ridge_height, self.line_width, float(self.perimeters), math.radians(self.infill_angle),
+                         child_lip=_child_lip(tree))
 
 
 @dataclass
@@ -197,7 +208,8 @@ class PowderBedFinish(ProductionFinish):
 
     def node(self, tree):
         return _n.Finish(tree, "powder", self.build_direction, self.origin, self.layer_height, self.seam_depth,
-                         rough=self.roughness, rough_scale=1.0 / self.grain_size, downskin=self.downskin)
+                         rough=self.roughness, rough_scale=1.0 / self.grain_size, downskin=self.downskin,
+                         child_lip=_child_lip(tree))
 
 
 @dataclass
@@ -233,7 +245,8 @@ class ResinFinish(ProductionFinish):
         self.check_trapped = bool(self.check_trapped)
 
     def node(self, tree):
-        return _n.Finish(tree, "resin", self.build_direction, self.origin, self.layer_height, self.seam_depth)
+        return _n.Finish(tree, "resin", self.build_direction, self.origin, self.layer_height, self.seam_depth,
+                         child_lip=_child_lip(tree))
 
 
 @dataclass
@@ -286,7 +299,7 @@ class MachinedFinish(ProductionFinish):
 
     def node(self, tree):
         return _n.Finish(tree, "cnc", self.build_direction, self.origin, 0.0, 0.0, self.tool_radius, self.stepover,
-                         0.0, math.radians(self.path_angle))
+                         0.0, math.radians(self.path_angle), child_lip=_child_lip(tree))
 
 
 _TYPES = {c.__name__: c for c in (FDMFinish, PowderBedFinish, ResinFinish, MachinedFinish)}

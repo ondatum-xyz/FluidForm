@@ -690,7 +690,15 @@ class Finish(Node):
     3-octave value noise of frequency ``rough_scale`` and height ``rough``, times
     ``1 + downskin`` on faces turned down. "cnc" is not layered: ball-end
     scallops of stepover ``width`` from a tool of radius ``ridge``, cut along
-    ``angle`` on faces turned toward ``axis``."""
+    ``angle`` on faces turned toward ``axis``.
+
+    The field is continuous and Lipschitz (``analysis.lipschitz``), so the
+    tracer can step on it: the child is divided by ``child_lip`` (its own
+    Lipschitz bound, at least 1; ``finishes`` fills it in), the layers are
+    joined so the field has no jump at layer planes or band edges, the ridges
+    and grain fade out at the edges of the regions they belong to, and the
+    normals that weight them are taken over a wide tetrahedron with a floored
+    length (``numpy_eval.finish_tap``)."""
     child: Node
     method: str = "fdm"
     axis: tuple = (0.0, 1.0, 0.0)
@@ -704,10 +712,12 @@ class Finish(Node):
     rough: float = 0.0
     rough_scale: float = 10.0
     downskin: float = 0.0
+    child_lip: float = 1.0
     CHILDREN = ("child",)
     STATIC = ("method",)
     PARAMS = (("axis", 3), ("origin", 1), ("layer", 1), ("seam", 1), ("ridge", 1), ("width", 1),
-              ("perimeters", 1), ("angle", 1), ("rough", 1), ("rough_scale", 1), ("downskin", 1))
+              ("perimeters", 1), ("angle", 1), ("rough", 1), ("rough_scale", 1), ("downskin", 1),
+              ("child_lip", 1))
 
     METHODS: ClassVar[tuple[str, ...]] = ("fdm", "powder", "resin", "cnc")
 

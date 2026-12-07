@@ -12,7 +12,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `ResinFinish` (very fine layers) and `MachinedFinish` (ball-end scallops on faces turned toward the tool). Render
   only: the renderer wraps the object's tree in a new `ir.nodes.Finish` node (NumPy and WGSL), while `to_ir()`,
   `evaluate`, the bakes and every export keep the designed surface. Scene files save the finish. The node's
-  bounds and Lipschitz bound are in `ir.analysis`, so the tracer's step guard covers it. New page
+  bounds and Lipschitz bound are in `ir.analysis`; the field is continuous (no jumps at layer planes, band edges
+  or skin edges, normals over a wide floored tetrahedron), so dividing by the bound gives the tracer a true lower
+  bound, checked by brute force on parts with edges and by grazing-ray traces to 5 um. New page
   `wiki/Production-Finishes.md`, new example `Examples/Features/example_production_finishes.py`, new suite `wgsl_finishes`.
 
 - **Production limits (#221).** Each finish carries its method's limits: `max_overhang`, `min_wall`, `min_gap`,
