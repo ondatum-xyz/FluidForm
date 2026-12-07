@@ -31,6 +31,7 @@ log = logging.getLogger("fluidform")
 # from that grid's grid_min/grid_max (or bounds_min/bounds_max).
 _GRID_BACKED_TYPE_NAMES = {
     'Polyhedron', 'Spline', 'Sweep', 'LineSegments', 'RevolutionSolid', 'MeshObject',
+    'ScanObject',
 }
 
 

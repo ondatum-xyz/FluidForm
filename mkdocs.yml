@@ -78,6 +78,7 @@ nav:
       - Materials.md
   - Data in and out:
       - Mesh-Import-and-Export.md
+      - Medical-Imaging.md
       - Grid-Edits.md
       - Printability.md
       - Structural-Optimisation.md
