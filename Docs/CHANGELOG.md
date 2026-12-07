@@ -40,6 +40,24 @@ Most recent work at the top. Dates are approximate (derived from git log).
   base, the lid unheated; at the same 1 L/min the lattice has about 9% lower thermal resistance at about 2.2 times
   the pressure drop, but at the same pressure drop the skived plate is lower), printability checks, and `--stl`
   with a build record. Suite `cold_plate`; in the advanced gallery.
+- **Structural optimisation: analysis, stress-graded lattices and topology optimisation (#114).**
+  `fluidform.physics` now analyses parts under load and puts material where the loads need it, on the CPU
+  (NumPy and SciPy). `analyse(parts, case)` is a voxel finite-element solve (8-node bricks, matrix-free, conjugate
+  gradients with a geometric multigrid preconditioner) giving displacement, von Mises stress, safety factor (each
+  voxel against its own part's yield strength) and compliance; it is checked against beam theory, Kirsch and Lamé. `grade_lattice(part, lattice, case, safety=2)`
+  sizes a TPMS infill from place to place with Gibson-Ashby laws fitted by periodic homogenisation of one unit cell,
+  so its walls stay `safety` below yield, with an optional solid skin and `keep` regions that are solid in both the
+  analysis and the exported part. `optimise_topology(space, case,
+  volume_fraction=0.3)` is SIMP with a density filter, Heaviside projection and optimality criteria, and with
+  `build_direction=` Langelaar's overhang filter keeps the design printable without supports. Both take `Gravity`,
+  each voxel's self-weight following its graded or design density. Both results are
+  ordinary objects (`to_object()`) that render, combine and export. `show_stress(part, result)` colours a part by
+  its stress, and the Build tab's new Structure section analyses parts that have a `load_case` (solving in the
+  background with a progress readout, and clearing a part's results when it is edited), shows peak stress, safety
+  factor and deflection, and toggles that overlay. New manual page: Structural Optimisation; new
+  example `Examples/Features/example_structural_optimisation.py`; suites `issue114_s2_fea`, `issue114_s4_lattice`,
+  `issue114_s5_topology` and `issue114_s6_overlay`.
+
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,

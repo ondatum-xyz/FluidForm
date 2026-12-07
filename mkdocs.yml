@@ -79,6 +79,7 @@ nav:
       - Mesh-Import-and-Export.md
       - Grid-Edits.md
       - Printability.md
+      - Structural-Optimisation.md
       - Fields-and-Point-Clouds.md
       - Fluid-Simulation.md
       - Scene-Files.md

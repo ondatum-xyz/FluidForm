@@ -57,7 +57,7 @@ Command line arguments:
 
 ## Features
 
-These take no arguments.
+These take no arguments unless noted.
 
 | Script | Shows |
 |---|---|
@@ -69,6 +69,7 @@ These take no arguments.
 | `example_voxelizer.py` | A scene turned into a voxel grid, with statistics and a CSV file. |
 | `example_polyhex_meshing.py` | An SDF turned into a hex and polyhedral volume mesh. |
 | `example_procedural_tree.py` | A ten-level branching tree made of `LineSegments`. |
+| `example_structural_optimisation.py` | A topology-optimised bridge beside a stress-graded gyroid beam ([Structural Optimisation](Structural-Optimisation.md)). It runs the optimisation first, which takes a minute or two; `--report`, `--render PATH` and `--printable` are optional. |
 
 ## Advanced
 

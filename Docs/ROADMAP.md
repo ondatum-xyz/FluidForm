@@ -60,8 +60,7 @@ pieces it builds on already exist:
 Done: `fluidform/physics/materials.py` (`MechanicalMaterial`, six-material
 library, `obj.mechanical`) and `fluidform/physics/loads.py` (`LoadCase`,
 `FixedSupport`, `Force`, `Pressure`, `Gravity`, rasterised onto voxel-grid
-nodes by `LoadCase.rasterise(VoxelGrid)`, handed to the solver as
-`ti.ndarray` via `to_taichi()`). Units mm, N, MPa. Regions select the
+nodes by `LoadCase.rasterise(VoxelGrid)`, which the solver reads). Units mm, N, MPa. Regions select the
 boundary faces whose centres lie in them. Tests:
 `Tests/test_issue114_s1_materials_loads.py`.
 
@@ -71,49 +70,67 @@ boundary faces whose centres lie in them. Tests:
 - Load cases defined with SDF regions, the same way geometry is: fixed
   supports, point and distributed forces, pressure on a surface, gravity.
 
-### S2 — Voxel linear-elastic FEA on the GPU (L)
+### S2 — Voxel linear-elastic FEA (L) [x]
 
-- 8-node hexahedral elements on the voxel grid, one per solid voxel, all
-  sharing one element stiffness matrix (the grid is regular), solved
-  matrix-free with preconditioned conjugate gradients in Taichi: the global
-  stiffness matrix is never assembled.
-- Outputs: displacement, von Mises stress, strain energy (compliance),
-  safety factor against yield.
-- Grids are `ti.ndarray`, not fields (each field is a new SNode tree, 512 per
-  process; see the MarchingCubes exporters).
-- Resolution has to resolve the thinnest wall in a cell or two, which
-  TPMS lattices make demanding: plan on homogenised lattice properties (S4)
-  rather than resolving every strut.
+Done: `fluidform/physics/fea.py`. Every solid voxel is an 8-node brick
+sharing one element matrix; the operator is matrix-free (gather, one batched
+product, scatter) and the solve is conjugate gradients preconditioned by a
+geometric multigrid V-cycle: Galerkin coarse operators built element by
+element (each fine element lies in one coarse cell), damped Jacobi smoothing
+at omega 0.5, semi-coarsening of thin axes, a direct solve on the coarsest
+level (and on the whole grid when it is small). 17 iterations at 64k
+elements and about as many at 500k; high-contrast designs (solid next to
+near-void) stay at tens of iterations. It runs on the CPU in NumPy/SciPy,
+not Taichi as first planned (Taichi has left the project): about 15 s for
+half a million elements. Outputs: displacement, element stresses, von Mises,
+strain energy, compliance, safety factor; `analyse(parts, case)` voxelises
+parts with per-part materials.
 
-### S3 — Validation (M)
+### S3 — Validation (M) [x]
 
-Run on the CPU backend so CI can cover small cases: a cantilever against
-Euler-Bernoulli tip deflection, a plate with a hole against the stress
-concentration factor (about 3), a pressurised thick cylinder against Lamé,
-and convergence with grid resolution.
+Done: `Tests/test_issue114_s2_fea.py` (24 checks): the element's rigid-body
+modes, a patch test, a cantilever within 3% of Timoshenko at 8 elements
+through the depth (converging), a plate with a hole against Kirsch, a thick
+cylinder within 1% of Lamé, multigrid against Jacobi, and analyse() with two
+materials and gravity.
 
-### S4 — Stress-graded lattices (M)
+### S4 — Stress-graded lattices (M) [x]
 
-- Effective lattice stiffness from relative density (Gibson-Ashby scaling,
-  E* ≈ C·Es·ρⁿ, with C and n fitted per TPMS type from S2 runs on unit
-  cells), so a lattice region solves as a continuum.
-- Iterate: analyse → set each region's infill thickness from its stress →
-  re-analyse, until the target safety factor holds with the least material.
-  The result is the graded infill field, rendered and exported like any
-  other.
+Done: `fluidform/physics/lattice.py`. Periodic homogenisation of one unit
+cell (opposite faces share nodes; a solid cell returns E and nu exactly)
+gives E*/E = C rho^n and the peak wall stress per carried stress, A rho^-b,
+fitted per lattice type (stored for the gyroid, Schwarz P and D; others
+fitted on first use). `grade_lattice(part, lattice, case, safety=...)` is a
+fully stressed design on the homogenised continuum, smoothed over a lattice
+period without going below what a region needs, with an optional solid skin
+and kept regions; `to_object()` is the lattice with a `FieldThickness`
+volume of its thickness, clipped to the part. Skeletal lattices only (a
+sheet lattice's thin end is a negative thickness). Tests:
+`Tests/test_issue114_s4_lattice.py`.
 
-### S5 — Topology optimisation (L)
+### S5 — Topology optimisation (L) [x]
 
-SIMP density optimisation on the voxel grid (minimise compliance for a
-mass budget), with an overhang constraint from `Printability`; the density
-field becomes an SDF (level set, baked like the existing SDF cache) so the
-optimised part renders, combines with CSG and exports to STL.
+Done: `fluidform/physics/topology.py`. SIMP (p = 3) with a cone density
+filter, Heaviside projection with beta continuation, optimality criteria
+(move limit halved when the compliance two-cycles) and an optional overhang
+constraint: Langelaar's additive-manufacturing filter, layer by layer up a
+grid-axis build direction (45°), rather than `Printability`, so it has exact
+sensitivities. `keep`/`avoid` regions; loaded faces kept solid. The result
+becomes a shape through a 1-Lipschitz distance field of the filtered
+density's 0.5 level (cubic refinement, EDT, Gaussian), a `GridSDF`, so it
+renders, combines and exports. Tests: `Tests/test_issue114_s5_topology.py`
+(gradients against finite differences, the classic cantilever, overhangs).
 
-### S6 — In the panel (M)
+### S6 — In the panel (M) [x]
 
-A stress overlay in the viewport (like the overhang overlay), and a Build
-tab section to run an analysis and show peak stress, safety factor and
-deflection. Load-case editing stays in code at first.
+`show_stress(part, result)` (`fluidform.physics.view`) colours a part by von
+Mises stress or displacement, blue to red at the 99th percentile, the yield
+stress or a given value. It is a `VolumePaint` over the part, drawn the same
+way as a `get_material` override, so the renderer needs nothing new. The
+Build tab's Structure section lists the parts that have a `load_case`, runs
+the analysis at a chosen resolution, shows peak stress, safety factor and
+deflection, and toggles the overlay (red at yield). Load cases are still set
+in code. Suite `issue114_s6_overlay`.
 
 ---
 
