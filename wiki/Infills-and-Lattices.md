@@ -229,7 +229,7 @@ from fluidform import Gyroid, analyse_lattice
 report = analyse_lattice(Gyroid(period=4.0, thickness=0.6),
                          region=((0, 0, 0), (8, 8, 8)), resolution=96)
 report.print_summary()
-# Solid fraction  0.390, surface density 1.397 /mm,
+# Solid fraction  0.390, surface density 1.439 /mm,
 # pore size median 1.26 mm, strut thickness median 0.601 mm, 100% of the void open
 ```
 
@@ -252,7 +252,8 @@ Things to know:
 - Put the region inside the lattice. Around a whole part, the air outside counts as pore and the skin as strut.
 - `margin` samples past the region (a fraction of its longest axis), so struts and pores cut by its faces are sized whole. Everything else is counted inside the region only.
 - Sizes are accurate to one or two voxels. A curved pore whose centre falls between voxel centres reads up to about two voxels small. Aim for ten voxels across the features that matter.
-- The solid is 26-connected and the void 6-connected, so pores that touch only at an edge or a corner count as separate.
+- Pores are found by labelling the void with 6-connectivity (face neighbours only), so pores that touch only at an edge or a corner count as separate. The solid is not labelled.
+- The surface is meshed by marching cubes one voxel past the region and clipped at its faces, so no shell of area is lost at the boundary: the gyroid minimal surface measures within 0.2% of Schoen's constant at 32 voxels a period.
 - The cost grows with the resolution cubed and with the size of the largest pore in voxels: about ten seconds at 96 for the example above.
 
 ## Fine lattices and the baked grid

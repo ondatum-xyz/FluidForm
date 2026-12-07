@@ -14,7 +14,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `scene_io` gains `scene_to_dict` / `scene_from_dict`. Suite `issue310_build_record`.
 - **Lattice metrology (#311).** `analyse_lattice(target, region, resolution)` returns a `LatticeReport`:
   solid fraction and porosity, surface area per total and per solid volume, pore-size and strut-thickness
-  distributions (local thickness, `SizeStats`), interconnectivity and closed pores. Checked against a slab,
+  distributions (local thickness, `SizeStats`), interconnectivity and closed pores. The surface is meshed
+  one voxel past the region and clipped at its faces, so no boundary shell of area is lost (the slab's area
+  is exact, the gyroid minimal surface within 0.2% of Schoen's constant). Checked against a slab,
   a sealed sphere, Schoen's gyroid area constant, the manual's gyroid fractions and a grid lattice
   (suite `issue311_lattice_metrics`); documented under "Measuring a lattice" in Infills and Lattices.
 - **Porous implant design studies (#314).** `Examples/Advanced/example_porous_implant.py`: a graded

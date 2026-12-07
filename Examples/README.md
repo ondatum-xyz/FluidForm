@@ -374,7 +374,7 @@ cable bundle as unprinted references.
 **Porous Implant Design Studies**: two Ti-6Al-4V lattice parts of the kind
 printed for bone ingrowth. A 10 x 12 mm **graded scaffold** of skeletal
 gyroid, three radial zones stepping from 50% porosity at the rim to 66% in
-the core; and a 26 x 11 x 10 mm **interbody cage**, a solid frame with a
+the core; and a 26 x 10 x 11 mm (10 mm tall) **interbody cage**, a solid frame with a
 tool hole round a lattice core open top and bottom. Each zone's thickness is
 solved for its target porosity, then `analyse_lattice` measures it: pores
 0.74-0.91 mm and struts 0.34-0.46 mm (median), every pore open, no closed
