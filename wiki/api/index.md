@@ -16,5 +16,5 @@ Generated from the docstrings. The [manual](../index.md) explains how the pieces
 | [Lattice infills](infills.md) | Triply periodic minimal surfaces and other lattices. |
 | [Meshes, fluids and fields](meshes-fields.md) | Imported meshes, particle fluids, point clouds and fields. |
 | [Generative geometry](generative.md) | Pipe networks, fractal manifolds and evolving sections. |
-| [Export and analysis](export.md) | Meshing, voxelising and printability checks. |
+| [Export and analysis](export.md) | Meshing, voxelising, printability checks and lattice metrology. |
 | [Runtime](runtime.md) | Initialisation and logging. |

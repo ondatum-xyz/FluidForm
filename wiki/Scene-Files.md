@@ -70,7 +70,7 @@ The panel has no Load button. Load a file with `load_scene`. See [Controls Panel
 | Camera | Position and target. |
 | Theme | Name and `use_gradient`. `background_color` only when the script set one. |
 | Lights | All three: position, colour, intensity, type. |
-| Objects | Class, constructor attributes, `name`, `enabled`, material (clear coat included) and the operator chain. |
+| Objects | Class, constructor attributes, `name`, `enabled`, `printed`, material (clear coat included) and the operator chain. |
 
 ### Object types
 

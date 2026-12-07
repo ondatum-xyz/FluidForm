@@ -85,6 +85,8 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
 | `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
 | `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
+| `example_porous_implant.py` | A graded gyroid bone scaffold and a lattice interbody cage, checked with lattice metrology. Design studies, not medical devices. |
+| `example_cold_plate.py` | A copper liquid cold plate with a gyroid graded towards the hot spot, compared with a skived-fin plate: lower thermal resistance at the same flow, higher at the same pressure drop. |
 
 Command line arguments:
 
@@ -116,6 +118,14 @@ Command line arguments:
 | `example_am_showcase.py` | `--printed` | Show the part as built, with the overhang overlay. |
 | | `--report` | Print the report. |
 | | `--render PATH`, `--quick` | Write an image of the cut-away link. |
+| `example_porous_implant.py` | `--cut` | Cut the scaffold's front half away to show the grading. |
+| | `--report` | Print each zone's porosity, pore size, strut thickness and surface density against the targets. |
+| | `--render PATH`, `--quick` | Write an image of the cut scaffold and the cage. |
+| `example_cold_plate.py` | `--cut` | Show the plate with the lid off. |
+| | `--report` | Print the thermal and hydraulic comparison with a skived-fin plate, and the printability checks. |
+| | `--render PATH`, `--quick` | Write an image of the plate with the lid off. |
+| | `--stl PATH` | Write an STL with a build record beside it. |
+| | `--3mf PATH` | Write a print-resolution 3MF (0.1 mm grid, simplified to 0.01 mm) with a build record. |
 
 Each script's docstring gives the exact usage.
 
@@ -123,9 +133,9 @@ Each script's docstring gives the exact usage.
 
 Four renders are kept in the repository under `Renders/`.
 
-![The nine advanced examples, each path traced with one cutaway](https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/advanced_examples.jpg)
+![The advanced examples, each path traced with one cutaway](https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/advanced_examples.jpg)
 
-The nine advanced examples above are one contact sheet, `Renders/advanced_examples.jpg`. Every advanced script's `--render PATH` stages its part the same way: 1600 x 1000, the path tracer in full mode, a dark backdrop with no floor or build-volume box, the part's own material colours and one cutaway. `--quick` gives an 800 x 500 preview. `python Renders/generate_advanced_gallery.py` renders all nine, one after another (about an hour), and tiles the sheet; `--quick` does the same in minutes, and `--sheet-only` re-tiles renders already made.
+The advanced examples above are one contact sheet, `Renders/advanced_examples.jpg`. Every advanced script's `--render PATH` stages its part the same way: 1600 x 1000, the path tracer in full mode, a dark backdrop with no floor or build-volume box, the part's own material colours and one cutaway. `--quick` gives an 800 x 500 preview. `python Renders/generate_advanced_gallery.py` renders them all, one after another (about an hour), and tiles the sheet; `--quick` does the same in minutes, and `--sheet-only` re-tiles renders already made.
 
 
 | Image | Scene |

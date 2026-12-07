@@ -5,7 +5,7 @@ FluidForm models are distance functions, not triangles. This page covers the fou
 | Direction | Tool | Output |
 |---|---|---|
 | Mesh in | `MeshObject` | A `GeometryObject` built from an STL, OBJ or other mesh file. |
-| Mesh out | `MarchingCubes` | STL (or any format trimesh writes). |
+| Mesh out | `MarchingCubes` | STL or 3MF (or any format trimesh writes). |
 | CAD out | `Scene.export_step` | STEP AP214. |
 | Voxels out | `SceneVoxelizer` | NumPy arrays, CSV, PNG slices. |
 
@@ -72,14 +72,18 @@ Things to know:
 
 | Method | Returns |
 |---|---|
-| `MarchingCubes.mesh_scene(scene, resolution=128, printed_only=False)` | A `trimesh.Trimesh`, or `None` when the scene has no surface. |
-| `MarchingCubes.export_sdf_to_stl(scene, filename, resolution=128, printed_only=False)` | The same mesh, after writing it to `filename`. |
-| `MarchingCubes.export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False)` | A list of the files written, one per material: `{base_filename}_mat0.stl`, `_mat1.stl`, ... |
+| `MarchingCubes.mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None)` | A `trimesh.Trimesh`, or `None` when the scene has no surface. |
+| `MarchingCubes.export_sdf_to_stl(scene, filename, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | The same mesh, after writing it to `filename`. |
+| `MarchingCubes.export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | A list of the files written, one per material: `{base_filename}_mat0.stl`, `_mat1.stl`, ... |
+| `MarchingCubes.export_3mf(scene, filename, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None, z_up=True)` | The path written: one 3MF file with an object per material. See [3MF](#3mf). |
 
 | Parameter | Meaning |
 |---|---|
 | `resolution` | Samples along the longest axis of the export box. Cells are cubes, so the other axes get fewer samples. |
+| `voxel` | The cell size in mm, instead of `resolution`: `voxel=0.05` samples every 0.05 mm, whatever the part's size. |
+| `tolerance` | Simplify the mesh: edges collapse while the surface stays within this many mm of the sampled SDF. See [Large and fine exports](#large-and-fine-exports). `None` keeps every marching-cubes triangle. |
 | `printed_only` | `True` leaves out objects whose `printed` attribute is `False`. |
+| `record` | `True` also writes a [build record](#build-records) beside the file, or give a path. |
 
 The export box is the bounding box of the scene's objects, clipped to the build volume, plus 5%. Features thinner than one cell are lost or broken up; halve the cell size until the result stops changing.
 
@@ -103,24 +107,63 @@ files = MarchingCubes.export_multi_material_stl(scene, "part", resolution=64)
 print(files)
 ```
 
-A headless scene is enough for exports; no window is opened. Use `mesh_scene` when you want the trimesh object to write another format yourself, for example `mesh.export("part.3mf")`.
+A headless scene is enough for exports; no window is opened. Use `mesh_scene` when you want the trimesh object to write another format yourself, for example `mesh.export("part.obj")`.
 
 `export_multi_material_stl` groups objects by colour, rounded to two decimal places. Two objects of the same colour go into the same file.
+
+### Large and fine exports
+
+Marching cubes spends triangles evenly, so a fine lattice at print resolution makes a very large, very dense mesh. Two things keep it manageable:
+
+* **Blocks.** A grid over 256 cells along any axis is meshed in blocks of 128 cells. Memory follows the block, not the part. A coarse pass skips blocks no surface can reach, and the blocks are welded at their seams into one watertight mesh, equivalent to the one-piece mesh: the same number of triangles and the same volume and area to about one part in ten million, though not vertex for vertex (the order differs, and a few vertices at the seams sit apart). Smaller grids are meshed in one piece, exactly as before.
+* **`tolerance`.** Each block's mesh is simplified by quadric edge collapse. An edge collapses only when the new vertex, and the centroid and edge midpoints of every triangle it changes, stay within `tolerance` of the sampled surface. The mesh stays watertight and keeps its genus. Flat and gently curved regions thin out, while tight curves keep their triangles. A sphere meshed at 128 drops from 126k to 5k triangles at `tolerance=0.01`, and every sampled surface point stays within 0.0102 mm of the exact sphere. A gyroid keeps about a fifth of its triangles. Seam vertices never move, so blocks still meet exactly, and the seams stay at full density.
+
+```python
+from fluidform import Scene, Box, Gyroid, MarchingCubes
+
+part = Box(center=(0.0, 5.0, 0.0), bounds=(5.0, 5.0, 5.0))
+part.intersection(Gyroid(period=4.0, thickness=0.6), k=0.0)
+scene = Scene(objects=[part], headless=True)
+
+fine = MarchingCubes.mesh_scene(scene, voxel=0.1)
+light = MarchingCubes.mesh_scene(scene, voxel=0.1, tolerance=0.01)
+print(len(fine.faces), "->", len(light.faces), "triangles; watertight:", light.is_watertight)
+```
+
+The tolerance is measured against the sampled grid, so it adds to the grid's own error: marching cubes rounds a sharp edge by up to about a fifth of a cell. Simplification is NumPy and takes about 25 µs per input triangle.
+
+### 3MF
+
+`export_3mf` writes one 3MF file. It has one mesh object per material, named after its objects and coloured with their colour (a `basematerials` group that slicers read as the part's material). The unit is millimetres. 3MF's build plate is the XY plane with +Z up, so the parts are turned a quarter turn about X to stand Z-up; `z_up=False` keeps FluidForm's Y-up. The meshes are indexed and compressed, so a 3MF file is a fraction of the size of the STL. The same scene always gives the same bytes, so [build records](#build-records) can check a rebuild.
+
+```python
+from fluidform import Scene, Box, Gyroid, Sphere, MarchingCubes
+
+cube = Box(center=(0.0, 5.0, 0.0), bounds=(5.0, 5.0, 5.0), name="Lattice cube")
+cube.intersection(Gyroid(period=4.0, thickness=0.6), k=0.0)
+ball = Sphere(center=(14.0, 5.0, 0.0), radius=3.0, color=(1.0, 0.0, 0.0), name="Ball")
+scene = Scene(objects=[cube, ball], headless=True)
+
+MarchingCubes.export_3mf(scene, "parts.3mf", resolution=96, tolerance=0.02)
+```
 
 ## Exporting STEP
 
 ```text
-scene.export_step(path, resolution=128, analytic=None) -> bool
+scene.export_step(path, resolution=128, analytic=None, record=False, tolerance=None, voxel=None) -> bool
 ```
 
-There are two modes:
+There are three modes:
 
 | Mode | When | Result |
 |---|---|---|
-| Analytic | Every object is an unmodified `Box`, `Sphere` or `Cylinder`. | Exact B-rep solids: planes, spheres and cylinders. |
+| Analytic | Every object is an unmodified `Box`, `Sphere`, `Cylinder`, `Cone`, `Torus`, `Pipe` or `Capsule`. | Exact B-rep solids: planes, spheres, cylinders, cones and tori. |
+| Mixed (`analytic="mixed"`) | You ask for it. | Exact solids for the objects the analytic mode can write, and the rest (a lattice, a CSG body) as tessellated solids, in the same file. |
 | Tessellated | Anything else: other primitives, CSG, lattices, meshes, grid edits. | The marching cubes mesh written as a faceted solid, with coplanar triangles merged into larger faces. |
 
-`analytic=None` picks the analytic mode when it is possible. `analytic=False` forces the tessellated mode. `resolution` applies to the tessellated mode only and means the same as for `MarchingCubes`. The method returns `True` when a file was written.
+`analytic=None` picks the analytic mode when it is possible. `analytic=False` forces the tessellated mode. `resolution`, `voxel` and `tolerance` apply to the meshed part only and mean the same as for `MarchingCubes`. The method returns `True` when a file was written. `record=True` also writes a [build record](#build-records).
+
+The analytic mode has no exact solid for a cone that comes to a point, a round cone with unequal ends (only the capsule is written), a torus whose tube reaches its axis, or a pipe with no bore. Those are skipped and named, like an unsupported type.
 
 ```python
 from fluidform import Scene, BuildVolume, Box, Cylinder, Sphere
@@ -146,6 +189,23 @@ print("tessellated:", cut.export_step("cut.step", resolution=48))
 ```
 
 A tessellated STEP file is a mesh in a CAD container. CAD systems open it as a solid, but its curved surfaces are facets and the file grows quickly with `resolution`. It is not a route to editable CAD features.
+
+### A lattice part's envelope as editable CAD
+
+Build the envelope from supported primitives and the lattice as its own object, then export with `analytic="mixed"`. The envelope opens in CAD as exact, editable faces, and the lattice sits beside it as a faceted body. They are separate bodies that overlap where they meet; union them in CAD if one body is wanted. With grid edits pending, the part can't be split, so it is written tessellated.
+
+```python
+from fluidform import Scene, Pipe, Cylinder, Gyroid
+
+tube = Pipe(height=20.0, radius=9.0, thickness=2.0, center=(0.0, 10.0, 0.0), name="Tube")
+core = Cylinder(radius=8.5, height=20.0, center=(0.0, 10.0, 0.0))
+core.intersection(Gyroid(period=5.0, thickness=0.6), k=0.0)
+scene = Scene(objects=[tube, core], headless=True)
+
+scene.export_step("tube.step", resolution=64, analytic="mixed", tolerance=0.05)
+```
+
+Imported into a CAD package, the tube above is one solid of four exact faces (two cylinders, two annular caps) at its exact volume. Every triangle of the lattice becomes a face of its own, and CAD packages limit how many a body may have. One package read a 52k-triangle lattice and refused a 138k one. Keep a lattice bound for CAD to tens of thousands of triangles with `resolution` and `tolerance`, and send the full-resolution lattice to the printer as [3MF](#3mf).
 
 ## Voxelising a scene
 
@@ -207,6 +267,42 @@ When a scene holds [Grid Edits](Grid-Edits.md) (offset, shell, smoothen, grid bo
 - The export box is the grid's box, not the build volume.
 - `export_step` always uses the tessellated mode.
 - Detail is limited by the grid's cell size as well as by `resolution`.
+
+## Build records
+
+Pass `record=True` to `export_sdf_to_stl`, `export_multi_material_stl`, `export_3mf` or `scene.export_step` and FluidForm writes a JSON build record beside the export: `part.stl.build.json` for `part.stl`, or `part.build.json` for the files of a multi-material export. Give a path instead of `True` to write it elsewhere.
+
+```python
+from fluidform import MarchingCubes, build_record
+
+MarchingCubes.export_sdf_to_stl(scene, "part.stl", resolution=128, record=True)
+
+build_record.verify("part.stl.build.json").ok     # True: the file on disk is the one recorded
+build_record.rebuild("part.stl.build.json").ok    # True: the scene rebuilds the same file
+```
+
+| Record field | Meaning |
+|---|---|
+| `software` | FluidForm's version and git commit, `git_dirty` when the checkout had uncommitted changes, Python, the platform, and the versions of NumPy, SciPy, scikit-image, trimesh and wgpu. |
+| `export` | The export kind (`stl`, `stl-multi`, `3mf`, `step`) and its arguments; `tolerance` and `voxel` only when they were set. |
+| `files` | Each file's name, its `path` relative to the record's folder, its size and SHA-256, and for an STL or 3MF its triangle count, volume, area, bounding box and whether it is watertight. |
+| `scene` | The whole scene, in the [scene-file](Scene-Files.md) format. |
+| `geometry_sha256` | A hash of the objects and build volume only, so a moved camera keeps it and a moved object changes it. |
+| `rebuildable`, `not_rebuildable_because` | Whether the record can make the part again, and if not, why. |
+
+`rebuild` loads the record's scene, runs the same export into a temporary folder and compares the hashes. `verify` checks the files where the record says they are, relative to the record's own folder, so a record written elsewhere with `record=PATH` still finds them (`verify(record, directory)` looks by name in `directory` instead). Records hold no absolute paths: files are named relative to the record, and a multi-material export's `base` is a file name. From a shell, each exits 0 on a match and 1 otherwise:
+
+```bash
+python -m fluidform.build_record verify part.stl.build.json
+python -m fluidform.build_record rebuild part.stl.build.json
+```
+
+Things to know:
+
+- Scene files keep each object's `printed` flag, so a `printed_only=True` export rebuilds the same part.
+- A record can rebuild only what a scene file can store. A `CustomSDF`, a `MeshObject`, a fluid or a [grid edit](Grid-Edits.md) makes `rebuildable` false and is named in `not_rebuildable_because`; the hashes and statistics are still recorded, so `verify` still works.
+- STEP files carry the write time and path in their `FILE_NAME` header line, so STEP hashes leave that line out.
+- A rebuild matches byte for byte with the same FluidForm and library versions. Across versions, compare the mesh statistics instead.
 
 ## Freezing a fluid
 

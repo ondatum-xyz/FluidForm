@@ -48,7 +48,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import numpy as np
 
 from fluidform.vec import as_vec
-from fluidform.primitives import Box, Sphere, Cylinder, Torus, HexPrism
+from fluidform.primitives import Box, Sphere, Cylinder, Torus, HexPrism, Octahedron
 from fluidform.step_writer import write_scene_step, step_unsupported_reason
 import logging
 
@@ -124,24 +124,24 @@ def _to_local(p, center, q):
 def test_partial_write_reports_skips():
     print("\n1  Partial write names what it skipped")
     objs = [Sphere(center=V(0, 0, 0), radius=5.0),
-            Torus(center=V(20, 0, 0), tx=8.0, ty=2.0),
+            Octahedron(center=V(20, 0, 0), size=4.0),
             HexPrism(center=V(40, 0, 0), radius=5.0, height=10.0)]
     ok, out, text = _write(objs)
     _assert(ok and text is not None, "returns True and writes the supported Sphere")
-    _assert("SKIPPED 2 object(s)" in out and "Torus (unsupported type)" in out
+    _assert("SKIPPED 2 object(s)" in out and "Octahedron (unsupported type)" in out
             and "HexPrism (unsupported type)" in out,
-            "SKIPPED line names Torus and HexPrism with a reason", repr(out))
+            "SKIPPED line names Octahedron and HexPrism with a reason", repr(out))
 
-    ok, out, text = _write([Torus(center=V(0, 0, 0), tx=8.0, ty=2.0)])
+    ok, out, text = _write([Octahedron(center=V(0, 0, 0), size=4.0)])
     _assert(not ok and text is None, "nothing writable → False, no file")
-    _assert("SKIPPED 1 object(s): Torus" in out,
+    _assert("SKIPPED 1 object(s): Octahedron" in out,
             "nothing-writable case still names the skip", repr(out))
 
 
 def test_strict_raises():
     print("\n2  strict=True refuses a partial write")
     objs = [Sphere(center=V(0, 0, 0), radius=5.0),
-            Torus(center=V(20, 0, 0), tx=8.0, ty=2.0)]
+            Octahedron(center=V(20, 0, 0), size=4.0)]
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "out.step")
         raised = None
@@ -149,8 +149,8 @@ def test_strict_raises():
             write_scene_step(objs, path, strict=True)
         except ValueError as exc:
             raised = str(exc)
-        _assert(raised is not None and "Torus" in raised,
-                "raises ValueError naming the Torus", repr(raised))
+        _assert(raised is not None and "Octahedron" in raised,
+                "raises ValueError naming the Octahedron", repr(raised))
         _assert(not os.path.exists(path), "no file written")
     ok, out, _ = _write([Sphere(center=V(0, 0, 0), radius=5.0)], strict=True)
     _assert(ok and "SKIPPED" not in out, "strict=True passes a fully writable scene")
@@ -175,7 +175,7 @@ def test_modified_primitives_skipped():
     # path. Check its decision without building a Scene (no GPU compile).
     import inspect
     from fluidform.scene_renderer import Scene
-    src = inspect.getsource(Scene.export_step)
+    src = inspect.getsource(Scene._export_step)       # export_step wraps it (build records)
     _assert("step_unsupported_reason(obj) is None" in src,
             "Scene.export_step auto-detect uses step_unsupported_reason")
 

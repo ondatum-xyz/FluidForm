@@ -76,6 +76,7 @@ class _StepFile:
     """Accumulates STEP DATA section entities with auto-incrementing IDs."""
 
     def __init__(self):
+        self._edge_vertex = {}          # EDGE_CURVE id -> its start VERTEX_POINT
         self._lines: List[str] = []
         self._id = 0
         self.set_frame()
@@ -118,7 +119,9 @@ class _StepFile:
         return self.e("VERTEX_POINT", f"'',#{p}")
 
     def edge_curve(self, v1: int, v2: int, c: int) -> int:
-        return self.e("EDGE_CURVE", f"'',#{v1},#{v2},#{c},.T.")
+        eid = self.e("EDGE_CURVE", f"'',#{v1},#{v2},#{c},.T.")
+        self._edge_vertex[eid] = v1
+        return eid
 
     def oriented_edge(self, e: int, sense: bool) -> int:
         s = ".T." if sense else ".F."
@@ -292,11 +295,13 @@ def _build_sphere(sf: _StepFile, cx, cy, cz, r) -> int:
     n_fob  = sf.face_outer_bound(n_loop)
     n_face = sf.advanced_face([n_fob], sph_srf, True)
 
-    # South hemisphere (z ≤ cz) — equator loop reversed (.F.)
+    # South hemisphere (z ≤ cz) — equator loop reversed (.F.). Same sense as
+    # the north: a sphere's normal points out on both halves (with .F. here
+    # the halves cancelled and CAD read a solid of no volume, #309).
     s_oe   = sf.oriented_edge(eq_ec, False)
     s_loop = sf.edge_loop([s_oe])
     s_fob  = sf.face_outer_bound(s_loop)
-    s_face = sf.advanced_face([s_fob], sph_srf, False)
+    s_face = sf.advanced_face([s_fob], sph_srf, True)
 
     shell = sf.closed_shell([n_face, s_face])
     return sf.manifold_solid(shell)
@@ -357,19 +362,123 @@ def _build_cylinder(sf: _StepFile, cx, cy, cz, r, h) -> int:
     t_fob  = sf.face_outer_bound(t_loop)
     top_face = sf.advanced_face([t_fob], sf.plane(tc_a2), True)
 
-    # ── Cylindrical side face ──
-    # EDGE_LOOP: seam down (.F.) → bottom circle (.T.) → seam up (.T.) → top circle reversed (.F.)
-    # Cross-product check at seam going down × bottom-circle +y direction → +x (outward) ✓
-    oe_seam_down  = sf.oriented_edge(seam_ec, False)   # v_top → v_bot
-    oe_bot_fwd    = sf.oriented_edge(bot_ec,  True)    # v_bot → v_bot (full circle)
-    oe_seam_up    = sf.oriented_edge(seam_ec, True)    # v_bot → v_top
-    oe_top_rev    = sf.oriented_edge(top_ec,  False)   # v_top → v_top (full circle reversed)
-    side_loop = sf.edge_loop([oe_seam_down, oe_bot_fwd, oe_seam_up, oe_top_rev])
-    side_fob  = sf.face_outer_bound(side_loop)
-    side_face = sf.advanced_face([side_fob], cyl_srf, True)
-
+    side_face = _side_face(sf, cyl_srf, bot_ec, top_ec, seam_ec)
     shell = sf.closed_shell([bot_face, top_face, side_face])
     return sf.manifold_solid(shell)
+
+
+def _side_face(sf: _StepFile, surf: int, bot_ec: int, top_ec: int, seam_ec: int, sense: bool = True) -> int:
+    """The face of a surface of revolution about +z between a bottom circle
+    (axis -z) and a top circle (axis +z), cut along a seam line from bottom
+    to top. Each circle runs the other way round from its cap, as every edge
+    of a closed shell must (#309: with the bottom circle the same way round
+    as its cap, the loop wound round the surface twice and CAD dropped the
+    face). In (angle, height), unwrapped and seen from outside: down the
+    seam, along the bottom, up the seam, back along the top."""
+    loop = sf.edge_loop([sf.oriented_edge(seam_ec, False), sf.oriented_edge(bot_ec, False),
+                         sf.oriented_edge(seam_ec, True), sf.oriented_edge(top_ec, False)])
+    return sf.advanced_face([sf.face_outer_bound(loop)], surf, sense)
+
+
+def _circle_edge(sf: _StepFile, z: float, r: float, up: bool) -> Tuple[int, int]:
+    """A full circle of radius r round the z axis at height z, its axis +z
+    (``up``) or -z, as an edge from and to one vertex at (r, 0, z).
+    Returns (edge, axis2 of the circle)."""
+    v = sf.vertex(sf.pt(r, 0.0, z))
+    a2 = sf.axis2(sf.pt(0.0, 0.0, z), sf.dir(0, 0, 1 if up else -1), sf.dir(1, 0, 0))
+    return sf.edge_curve(v, v, sf.circle(a2, r)), a2
+
+
+def _seam_edge(sf: _StepFile, bot_ec: int, top_ec: int, r0: float, z0: float, r1: float, z1: float) -> int:
+    """The straight seam from (r0, 0, z0) to (r1, 0, z1), between the
+    vertices of two circle edges."""
+    v0 = sf._edge_vertex[bot_ec]
+    v1 = sf._edge_vertex[top_ec]
+    dx, dz = r1 - r0, z1 - z0
+    ln = math.hypot(dx, dz)
+    line = sf.line(sf.pt(r0, 0.0, z0), sf.vec(sf.dir(dx / ln, 0.0, dz / ln), ln))
+    return sf.edge_curve(v0, v1, line)
+
+
+def _cap(sf: _StepFile, a2: int, outer: int, hole: Optional[int] = None) -> int:
+    """A flat cap: the plane of circle ``a2`` (normal along its axis), bounded
+    by the circle edge ``outer`` and, for an annulus, the hole's edge."""
+    bounds = [sf.face_outer_bound(sf.edge_loop([sf.oriented_edge(outer, True)]))]
+    if hole is not None:
+        bounds.append(sf.e("FACE_BOUND", f"'',#{sf.edge_loop([sf.oriented_edge(hole, False)])},.T."))
+    return sf.advanced_face(bounds, sf.plane(a2), True)
+
+
+def _build_frustum(sf: _StepFile, r1: float, r2: float, h: float) -> int:
+    """A cone frustum about +z: radius r1 at z = -h/2, r2 at +h/2 (both > 0,
+    unequal)."""
+    hh = 0.5 * h
+    bot, bot_a2 = _circle_edge(sf, -hh, r1, up=False)
+    top, top_a2 = _circle_edge(sf, hh, r2, up=True)
+    seam = _seam_edge(sf, bot, top, r1, -hh, r2, hh)
+    # STEP's cone widens along its axis from the radius at its origin; put the
+    # origin at the narrow end and point the axis to the wide one.
+    if r2 > r1:
+        a2 = sf.axis2(sf.pt(0, 0, -hh), sf.dir(0, 0, 1), sf.dir(1, 0, 0))
+        surf = sf.conical_surface(a2, r1, math.atan((r2 - r1) / h))
+    else:
+        a2 = sf.axis2(sf.pt(0, 0, hh), sf.dir(0, 0, -1), sf.dir(1, 0, 0))
+        surf = sf.conical_surface(a2, r2, math.atan((r1 - r2) / h))
+    faces = [_cap(sf, bot_a2, bot), _cap(sf, top_a2, top), _side_face(sf, surf, bot, top, seam)]
+    return sf.manifold_solid(sf.closed_shell(faces))
+
+
+def _build_capsule(sf: _StepFile, r: float, h: float) -> int:
+    """A capsule about +z: a cylinder of radius r between z = ±h/2 with a
+    hemisphere on each end."""
+    hh = 0.5 * h
+    bot, _ = _circle_edge(sf, -hh, r, up=False)
+    top, _ = _circle_edge(sf, hh, r, up=True)
+    seam = _seam_edge(sf, bot, top, r, -hh, r, hh)
+    side = _side_face(sf, sf.cylindrical_surface(sf.axis2(sf.pt(0, 0, 0), sf.dir(0, 0, 1), sf.dir(1, 0, 0)), r),
+                      bot, top, seam)
+    faces = [side]
+    for z, edge in ((hh, top), (-hh, bot)):
+        sph = sf.spherical_surface(sf.axis2(sf.pt(0, 0, z), sf.dir(0, 0, 1), sf.dir(1, 0, 0)), r)
+        faces.append(sf.advanced_face([sf.face_outer_bound(sf.edge_loop([sf.oriented_edge(edge, True)]))],
+                                      sph, True))
+    return sf.manifold_solid(sf.closed_shell(faces))
+
+
+def _build_pipe(sf: _StepFile, r_in: float, r_out: float, h: float) -> int:
+    """A tube about +z between z = ±h/2, radii r_in < r_out."""
+    hh = 0.5 * h
+    ob, ob_a2 = _circle_edge(sf, -hh, r_out, up=False)
+    ot, ot_a2 = _circle_edge(sf, hh, r_out, up=True)
+    ib, _ = _circle_edge(sf, -hh, r_in, up=False)
+    it, _ = _circle_edge(sf, hh, r_in, up=True)
+    o_seam = _seam_edge(sf, ob, ot, r_out, -hh, r_out, hh)
+    i_seam = _seam_edge(sf, ib, it, r_in, -hh, r_in, hh)
+    axis = sf.axis2(sf.pt(0, 0, 0), sf.dir(0, 0, 1), sf.dir(1, 0, 0))
+    outer = _side_face(sf, sf.cylindrical_surface(axis, r_out), ob, ot, o_seam)
+    # The bore faces the axis: against the cylinder's normal, and each edge
+    # the other way round from the outer face's pattern.
+    loop = sf.edge_loop([sf.oriented_edge(ib, True), sf.oriented_edge(i_seam, True),
+                         sf.oriented_edge(it, True), sf.oriented_edge(i_seam, False)])
+    inner = sf.advanced_face([sf.face_outer_bound(loop)], sf.cylindrical_surface(axis, r_in), False)
+    faces = [_cap(sf, ob_a2, ob, ib), _cap(sf, ot_a2, ot, it), outer, inner]
+    return sf.manifold_solid(sf.closed_shell(faces))
+
+
+def _build_torus(sf: _StepFile, R: float, r: float) -> int:
+    """A torus about +z: ring radius R, tube radius r (r < R). One face,
+    cut along the outer equator and one meridian, which meet at (R + r, 0, 0)."""
+    v = sf.vertex(sf.pt(R + r, 0.0, 0.0))
+    equator = sf.edge_curve(v, v, sf.circle(sf.axis2(sf.pt(0, 0, 0), sf.dir(0, 0, 1), sf.dir(1, 0, 0)), R + r))
+    # The meridian's axis is -y, so it runs from +x up over the tube (+z):
+    # the direction the torus's own v parameter runs.
+    meridian = sf.edge_curve(v, v, sf.circle(sf.axis2(sf.pt(R, 0, 0), sf.dir(0, -1, 0), sf.dir(1, 0, 0)), r))
+    surf = sf.e("TOROIDAL_SURFACE", f"'',#{sf.axis2(sf.pt(0, 0, 0), sf.dir(0, 0, 1), sf.dir(1, 0, 0))},{_f(R)},{_f(r)}")
+    # (u, v) unwrapped: along the equator, up the meridian, back, down.
+    loop = sf.edge_loop([sf.oriented_edge(equator, True), sf.oriented_edge(meridian, True),
+                         sf.oriented_edge(equator, False), sf.oriented_edge(meridian, False)])
+    face = sf.advanced_face([sf.face_outer_bound(loop)], surf, True)
+    return sf.manifold_solid(sf.closed_shell([face]))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -377,7 +486,7 @@ def _build_cylinder(sf: _StepFile, cx, cy, cz, r, h) -> int:
 # ─────────────────────────────────────────────────────────────────────────────
 
 #: Primitive class names that this writer handles analytically.
-SUPPORTED_PRIMITIVES = frozenset({"Box", "Sphere", "Cylinder"})
+SUPPORTED_PRIMITIVES = frozenset({"Box", "Sphere", "Cylinder", "Torus", "Cone", "RoundCone", "Pipe"})
 
 
 def step_unsupported_reason(obj) -> Optional[str]:
@@ -386,14 +495,50 @@ def step_unsupported_reason(obj) -> Optional[str]:
     A supported class is not enough: union/subtraction/intersection, the
     apply_* deformations, tile() and surface_roughen() all rewrite the
     object's SDF in place (an IR operator in ``_ir_ops``) without changing
-    its class, and writing the bare primitive would drop them.
+    its class, and writing the bare primitive would drop them. Some
+    parameters have no exact solid here either: a cone to a point, a round
+    cone with unequal ends (only the capsule is written), a torus whose
+    tube passes through its axis, a pipe with no bore.
     """
     cls = obj.__class__.__name__
     if cls not in SUPPORTED_PRIMITIVES:
         return "unsupported type"
     if getattr(obj, "_ir_ops", ()) or "SDF" in vars(obj):
         return "modified by CSG/deformation"
+    if cls == "Cone" and min(float(obj.r1), float(obj.r2)) <= 0:
+        return "a cone to a point"
+    if cls == "RoundCone" and abs(float(obj.r1) - float(obj.r2)) > 1e-12:
+        return "a round cone with unequal ends (only the capsule is written)"
+    if cls == "Torus" and not 0 < float(obj.ty) < float(obj.tx):
+        return "a torus whose tube reaches its axis"
+    if cls == "Pipe" and float(obj.radius) - 0.5 * float(obj.thickness) <= 0:
+        return "a pipe with no bore"
     return None
+
+
+def _build_primitive(sf: _StepFile, obj) -> int:
+    """The MANIFOLD_SOLID_BREP of a supported primitive, in its local frame."""
+    cls = obj.__class__.__name__
+    if cls == "Box":
+        b = obj.bounds
+        return _build_box(sf, 0.0, 0.0, 0.0, float(b[0]), float(b[1]), float(b[2]))
+    if cls == "Sphere":
+        return _build_sphere(sf, 0.0, 0.0, 0.0, float(obj.radius))
+    if cls == "Cylinder":
+        return _build_cylinder(sf, 0.0, 0.0, 0.0, float(obj.radius), float(obj.height))
+    if cls == "Cone":
+        r1, r2, h = float(obj.r1), float(obj.r2), float(obj.h)
+        if abs(r1 - r2) < 1e-12:
+            return _build_cylinder(sf, 0.0, 0.0, 0.0, r1, h)
+        return _build_frustum(sf, r1, r2, h)
+    if cls == "RoundCone":
+        return _build_capsule(sf, float(obj.r1), float(obj.height))
+    if cls == "Pipe":
+        r, t = float(obj.radius), float(obj.thickness)
+        return _build_pipe(sf, r - 0.5 * t, r + 0.5 * t, float(obj.height))
+    if cls == "Torus":
+        return _build_torus(sf, float(obj.tx), float(obj.ty))
+    raise ValueError(f"no STEP builder for {cls}")
 
 
 def _label(obj) -> str:
@@ -406,8 +551,9 @@ def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene",
                      strict: bool = False) -> bool:
     """Write a minimal AP214 STEP file for a list of FluidForm geometry objects.
 
-    Only unmodified ``Box``, ``Sphere``, and ``Cylinder`` primitives are
-    written (centre and orientation applied). Anything else — other types, or
+    Only unmodified primitives in ``SUPPORTED_PRIMITIVES`` (``Box``,
+    ``Sphere``, ``Cylinder``, ``Cone``, ``Torus``, ``Pipe`` and the capsule,
+    a ``RoundCone`` with equal ends) are written (centre and orientation applied). Anything else — other types, or
     a supported primitive modified by CSG/deformation (see
     ``step_unsupported_reason``) — is skipped and named in a
     ``[StepWriter] SKIPPED`` line. Disabled objects are left out, as in the
@@ -446,34 +592,8 @@ def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene",
 
     # ── Mandatory AP214 product/context boilerplate ─────────────────────────
     sf, rep_ctx, app_ctx = _begin()
-
-    # We'll collect manifold solid ids, then wire them into the product
-    solid_ids: List[int] = []
-    solid_labels: List[str] = []
-
-    for obj in writable:
-        cls = obj.__class__.__name__
-        q = getattr(obj, "orientation", None)
-        rot = _quat_matrix(q) if q is not None else None
-        if cls == "Cylinder":
-            rot = _mat_mul(rot, _Z_TO_Y) if rot is not None else _Z_TO_Y
-        sf.set_frame(obj.center, rot)
-
-        # Builders work in the object's local frame; set_frame places it.
-        if cls == "Box":
-            b = obj.bounds
-            sid = _build_box(sf, 0.0, 0.0, 0.0,
-                             float(b[0]), float(b[1]), float(b[2]))
-        elif cls == "Sphere":
-            sid = _build_sphere(sf, 0.0, 0.0, 0.0, float(obj.radius))
-        else:  # Cylinder
-            sid = _build_cylinder(sf, 0.0, 0.0, 0.0,
-                                  float(obj.radius), float(obj.height))
-
-        solid_ids.append(sid)
-        solid_labels.append(cls)
-    sf.set_frame()
-
+    solid_ids = _primitive_items(sf, writable)
+    solid_labels = [o.__class__.__name__ for o in writable]
     if not solid_ids:
         return False
 
@@ -483,6 +603,22 @@ def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene",
     kinds = ", ".join(solid_labels)
     log.info(f"[StepWriter] Wrote {n} solid(s) ({kinds}) → {path}")
     return True
+
+
+def _primitive_items(sf: _StepFile, objects) -> List[int]:
+    """A MANIFOLD_SOLID_BREP for each (writable) primitive, placed in the world."""
+    ids = []
+    for obj in objects:
+        cls = obj.__class__.__name__
+        q = getattr(obj, "orientation", None)
+        rot = _quat_matrix(q) if q is not None else None
+        if cls not in ("Box", "Sphere"):
+            # Builders of round solids work about +z; these primitives' axis is local +y.
+            rot = _mat_mul(rot, _Z_TO_Y) if rot is not None else _Z_TO_Y
+        sf.set_frame(obj.center, rot)          # builders work in the local frame
+        ids.append(_build_primitive(sf, obj))
+    sf.set_frame()
+    return ids
 
 
 def _begin() -> Tuple[_StepFile, int, int]:
@@ -762,22 +898,10 @@ def _faceted_shell(sf: _StepFile, verts, tris, flip: bool, merge: bool = True) -
     return sf.closed_shell(faces)
 
 
-def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene", merge_coplanar: bool = True) -> bool:
-    """Write a closed triangle mesh (trimesh.Trimesh, outward normals) as a
-    tessellated STEP file: one B-rep solid per body, every triangle a planar
-    face, inner surfaces (cavities, e.g. after Scene.shell) as voids of the
-    body around them.
-
-    The file is exact to the mesh and uses only the entities the analytic
-    writer does (MANIFOLD_SOLID_BREP / BREP_WITH_VOIDS of ADVANCED_FACEs),
-    so CAD tools import it as ordinary solids. Returns False when the mesh
-    has no closed bodies.
-
-    ``merge_coplanar`` (default) writes each flat region's coplanar
-    triangles as one polygon face (#202): a shelled cube's 262k triangles
-    become a few thousand faces, mostly the rounded edges. False writes
-    one face per triangle.
-    """
+def _mesh_items(sf: _StepFile, mesh, merge_coplanar: bool = True):
+    """The B-rep items for a closed triangle mesh: one solid per body,
+    cavities as voids. Returns (items, outer bodies, voids written,
+    triangles), or None when the mesh has no closed bodies."""
     import numpy as np
 
     bodies = [b for b in mesh.split(only_watertight=False) if len(b.faces)]
@@ -786,7 +910,7 @@ def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene", merge_coplan
         log.warning(f"[StepWriter] {len(bodies) - len(closed)} open mesh body(ies) left out "
               f"(not watertight).")
     if not closed:
-        return False
+        return None
 
     # Marching cubes gives normals pointing out of the material, so a
     # cavity's surface has negative signed volume.
@@ -799,7 +923,6 @@ def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene", merge_coplan
         # innermost enclosing body: the smallest one that contains it
         owner[vi] = min(hits, key=lambda oi: outers[oi].volume) if hits else None
 
-    sf, rep_ctx, app_ctx = _begin()
     items = []
     for oi, o in enumerate(outers):
         verts = np.asarray(o.vertices, dtype=np.float64)
@@ -820,11 +943,62 @@ def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene", merge_coplan
     orphans = [vi for vi, oi in owner.items() if oi is None]
     if orphans:
         log.warning(f"[StepWriter] {len(orphans)} cavity surface(s) with no body around them left out.")
-
-    _finish(sf, path, name, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, rep_ctx, app_ctx)
     n_tri = int(sum(len(b.faces) for b in closed))
-    log.info(f"[StepWriter] Wrote {len(outers)} tessellated solid(s), {len(voids) - len(orphans)} "
+    return items, len(outers), len(voids) - len(orphans), n_tri
+
+
+def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene", merge_coplanar: bool = True) -> bool:
+    """Write a closed triangle mesh (trimesh.Trimesh, outward normals) as a
+    tessellated STEP file: one B-rep solid per body, every triangle a planar
+    face, inner surfaces (cavities, e.g. after Scene.shell) as voids of the
+    body around them.
+
+    The file is exact to the mesh and uses only the entities the analytic
+    writer does (MANIFOLD_SOLID_BREP / BREP_WITH_VOIDS of ADVANCED_FACEs),
+    so CAD tools import it as ordinary solids. Returns False when the mesh
+    has no closed bodies.
+
+    ``merge_coplanar`` (default) writes each flat region's coplanar
+    triangles as one polygon face (#202): a shelled cube's 262k triangles
+    become a few thousand faces, mostly the rounded edges. False writes
+    one face per triangle.
+    """
+    sf, rep_ctx, app_ctx = _begin()
+    made = _mesh_items(sf, mesh, merge_coplanar)
+    if made is None:
+        return False
+    items, n_out, n_void, n_tri = made
+    _finish(sf, path, name, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, rep_ctx, app_ctx)
+    log.info(f"[StepWriter] Wrote {n_out} tessellated solid(s), {n_void} "
           f"void(s), {n_tri:,} triangles → {path}")
+    return True
+
+
+def write_mixed_step(objects: list, mesh, path: str, name: str = "FluidForm Scene",
+                     merge_coplanar: bool = True) -> bool:
+    """Write exact solids for ``objects`` (writable primitives: see
+    `step_unsupported_reason`) and tessellated solids for ``mesh`` (the rest
+    of the part, e.g. its lattice, or None) in one STEP file (#309).
+
+    A lattice part's envelope (a box, a cylinder, a tube) then opens in CAD
+    as editable faces, with the lattice beside it as a faceted body. The
+    solids are separate bodies: where the lattice meets the envelope they
+    overlap, and a CAD user unions them if one body is wanted. Returns
+    False when nothing was written.
+    """
+    sf, rep_ctx, app_ctx = _begin()
+    items = _primitive_items(sf, objects)
+    n_tri = 0
+    if mesh is not None:
+        made = _mesh_items(sf, mesh, merge_coplanar)
+        if made is not None:
+            items += made[0]
+            n_tri = made[3]
+    if not items:
+        return False
+    _finish(sf, path, name, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, rep_ctx, app_ctx)
+    log.info(f"[StepWriter] Wrote {len(objects)} exact solid(s) and {len(items) - len(objects)} "
+             f"tessellated solid(s) ({n_tri:,} triangles) → {path}")
     return True
 
 
