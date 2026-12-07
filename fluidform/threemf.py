@@ -67,7 +67,9 @@ def write_3mf(path, parts, z_up=True, name="FluidForm") -> str:
             zi = zipfile.ZipInfo(entry, _DATE)
             zi.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(zi, text)
-        with zf.open(info, "w") as raw:
+        # force_zip64: the model is streamed, so its size isn't known up
+        # front, and past 2 GiB (about 28 million triangles) a plain entry fails.
+        with zf.open(info, "w", force_zip64=True) as raw:
             out = io.TextIOWrapper(raw, encoding="utf-8", newline="\n")
             out.write('<?xml version="1.0" encoding="UTF-8"?>\n'
                       '<model unit="millimeter" xml:lang="en-US" '

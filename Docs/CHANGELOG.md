@@ -7,7 +7,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
 ## Unreleased
 
 - **Lattice export (#309).** Large and fine meshes: a grid over 256 cells per axis is meshed in blocks of 128
-  (memory follows the block, empty blocks skipped, seams welded watertight to the one-piece mesh), `voxel=` sets
+  (memory follows the block, empty blocks skipped, seams welded watertight into a mesh equivalent to the one-piece one), `voxel=` sets
   the cell size in mm, and `tolerance=` simplifies by quadric edge collapse checked against the sampled SDF
   (`fluidform.mesh_simplify`, NumPy; watertight, genus kept). `MarchingCubes.export_3mf`: one coloured, named
   object per material, millimetres, Z-up, deterministic bytes. `export_step` writes `Cone` (frustum), `Torus`,

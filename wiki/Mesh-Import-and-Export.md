@@ -115,7 +115,7 @@ A headless scene is enough for exports; no window is opened. Use `mesh_scene` wh
 
 Marching cubes spends triangles evenly, so a fine lattice at print resolution makes a very large, very dense mesh. Two things keep it manageable:
 
-* **Blocks.** A grid over 256 cells along any axis is meshed in blocks of 128 cells. Memory follows the block, not the part. A coarse pass skips blocks no surface can reach, and the blocks are welded at their seams into one watertight mesh, the same mesh one piece would give. Smaller grids are meshed in one piece, exactly as before.
+* **Blocks.** A grid over 256 cells along any axis is meshed in blocks of 128 cells. Memory follows the block, not the part. A coarse pass skips blocks no surface can reach, and the blocks are welded at their seams into one watertight mesh, equivalent to the one-piece mesh: the same number of triangles and the same volume and area to about one part in ten million, though not vertex for vertex (the order differs, and a few vertices at the seams sit apart). Smaller grids are meshed in one piece, exactly as before.
 * **`tolerance`.** Each block's mesh is simplified by quadric edge collapse. An edge collapses only when the new vertex, and the centroid and edge midpoints of every triangle it changes, stay within `tolerance` of the sampled surface. The mesh stays watertight and keeps its genus. Flat and gently curved regions thin out, while tight curves keep their triangles. A sphere meshed at 128 drops from 126k to 5k triangles at `tolerance=0.01`, and every sampled surface point stays within 0.0102 mm of the exact sphere. A gyroid keeps about a fifth of its triangles. Seam vertices never move, so blocks still meet exactly, and the seams stay at full density.
 
 ```python
