@@ -6,15 +6,21 @@ Nothing is built or uploaded: these read the files.
 
   R1  ci_release: the version, the changelog section of a version (to the next
       heading, without the "---" rule), and the tag check (tag = "v" + version,
-      X.Y.Z, a changelog section)
+      X.Y.Z, a changelog section), a dry run's X.Y.Z.devN version
   R2  the workflow: runs on "v*" tags and by hand; trusted publishing (id-token:
       write only on the two upload jobs, no API token or password); TestPyPI and
       its install come before PyPI, PyPI only from a tag, behind the `pypi`
-      environment; the wheel is smoke-tested on Linux, macOS and Windows
+      environment; the wheel is smoke-tested on Linux, macOS and Windows;
+      a manual run uploads X.Y.Z.devN, never X.Y.Z, so the tag's upload of X.Y.Z
+      isn't refused; PyPI and the GitHub Release only from a tag push (not a
+      manual run on a tag ref); the TestPyPI install checks the SHA-256 of the
+      wheel it got against the one built; every action pinned to a commit SHA
   R3  the long description: README.md (PyPI's project page) has no relative links
       or images, which PyPI can't resolve
   R4  setup.cfg: project URLs (documentation, source, issues, changelog), the
-      version read from the package, the library alone in the wheel
+      version read from the package, the library alone in the wheel, the licence
+      as a PEP 639 expression (no deprecated "License ::" classifier) with a
+      setuptools floor (77) that writes it
 
 Run standalone:
     python Tests/test_release.py
@@ -59,6 +65,20 @@ def test_ci_release():
     check("another tag fails", len(ci_release.check_tag("v99.0.0")) >= 1)
     check("a tag without the v fails", len(ci_release.check_tag(ver)) >= 1)
     check("the CLI exits 1 on a bad tag", ci_release.main(["x", "check-tag", "v99.0.0"]) == 1)
+    check("a dry run's version is X.Y.Z.devN", ci_release.dev_version("0.5.0", 1201) == "0.5.0.dev1201")
+    check("of a release candidate too", ci_release.dev_version("0.5.0rc1", 3) == "0.5.0rc1.dev3")
+    try:
+        ci_release.dev_version("0.5.0.dev1", 2)
+        twice = False
+    except ValueError:
+        twice = True
+    check("never a dev release of a dev release", twice)
+    try:
+        from packaging.version import Version
+        v = Version(ci_release.dev_version(ver, 101))
+        check("the dev version is PEP 440, before X.Y.Z", v.is_devrelease and v < Version(ver), str(v))
+    except ImportError:
+        pass
 
 
 def test_workflow():
@@ -83,7 +103,25 @@ def test_workflow():
     check("the environments", "name: testpypi" in jobs["testpypi"] and "name: pypi" in jobs["pypi"])
     check("TestPyPI waits for the smoke tests", "smoke" in jobs["testpypi"].split("needs:")[1].splitlines()[0])
     check("PyPI waits for the TestPyPI install", "testpypi-install" in jobs["pypi"].split("needs:")[1].splitlines()[0])
-    check("PyPI only from a v tag", "if: startsWith(github.ref, 'refs/tags/v')" in jobs["pypi"])
+    tag_push = "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')"
+    check("PyPI only from a pushed v tag", tag_push in jobs["pypi"])
+    check("the GitHub Release only from a pushed v tag", tag_push in jobs["github-release"])
+    build = jobs["build"]
+    check("the tag check runs on every tag push", "if: github.event_name == 'push'\n        run: python Tests/ci_release.py check-tag" in build)
+    check("a manual run builds X.Y.Z.devN, before the version is read",
+          "if: github.event_name != 'push'" in build and "ci_release.py set-dev" in build
+          and build.index("set-dev") < build.index("ci_release.py version")
+          and "GITHUB_RUN_NUMBER" in build and "GITHUB_RUN_ATTEMPT" in build)
+    inst = jobs["testpypi-install"]
+    check("the TestPyPI install checks the wheel's SHA-256 against the one built",
+          "download-artifact" in inst and "--index-url https://test.pypi.org/simple/" in inst
+          and "sha256sum dist/*.whl" in inst and "sha256sum testpypi/*.whl" in inst
+          and inst.index("sha256sum") < inst.index("pip install testpypi/*.whl"))
+    check("TestPyPI doesn't silently skip an existing version", "skip-existing" not in text)
+    uses = re.findall(r"uses: (\S+)(.*)", text)
+    unpinned = [u for u, c in uses if not u.startswith("./")
+                and not (re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u) and re.fullmatch(r"\s+# v\d+(\.\d+)*", c))]
+    check("every action pinned to a commit SHA, its version in a comment", uses and not unpinned, str(unpinned))
     check("the release follows PyPI", "pypi" in jobs["github-release"].split("needs:")[1].splitlines()[0]
           and "contents: write" in jobs["github-release"])
     check("the tag is checked against the version", "ci_release.py check-tag" in jobs["build"])
@@ -125,6 +163,10 @@ def test_setup_cfg():
     check("the version from the package", meta["version"].strip() == "attr: fluidform.__version__")
     check("the README as the long description", meta["long_description"].strip() == "file: README.md"
           and meta["long_description_content_type"].strip() == "text/markdown")
+    check("the licence is a PEP 639 expression", meta.get("license_expression", "").strip() == "Apache-2.0"
+          and "license" not in meta and "License ::" not in meta["classifiers"])
+    req = re.search(r'"setuptools>=(\d+)', (ROOT / "pyproject.toml").read_text())
+    check("setuptools 77 or newer builds it", bool(req) and int(req.group(1)) >= 77, req and req.group(0))
     check("only the library is packaged",
           cp["options.packages.find"]["include"].replace(" ", "") == "fluidform,fluidform.*")
 

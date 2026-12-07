@@ -1,6 +1,6 @@
 # Installation
 
-FluidForm is installed from a clone of the repository. It is not on PyPI.
+FluidForm installs with pip: from PyPI once 0.5.0, the first release there, is published, and until then from a git tag or a clone of the repository (below).
 
 ## Requirements
 
@@ -38,7 +38,9 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install fluidform
 ```
 
-That installs the library. The examples in `Examples/` are in the repository, not the package: to run them, or to work on FluidForm itself, install from a clone instead:
+That installs the library from PyPI, from 0.5.0 on. Before 0.5.0 is published there, install a tag instead: `pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.2"`.
+
+The examples in `Examples/` are in the repository, not the package: to run them, or to work on FluidForm itself, install from a clone instead:
 
 ```bash
 git clone https://github.com/ondatum-xyz/FluidForm.git

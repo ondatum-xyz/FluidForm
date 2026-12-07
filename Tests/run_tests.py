@@ -64,7 +64,7 @@ SUITES: list[dict] = [
     {
         "name":    "release",
         "file":    "test_release.py",
-        "desc":    "PyPI release: Tests/ci_release.py (version, changelog notes, tag check), release.yml (trusted publishing, TestPyPI before PyPI, PyPI only from a tag, the wheel smoke-tested on three OSes), README links absolute for PyPI, setup.cfg project URLs",
+        "desc":    "PyPI release: Tests/ci_release.py (version, changelog notes, tag check), release.yml (trusted publishing, TestPyPI before PyPI, a dry run uploads X.Y.Z.devN, PyPI and the Release only from a tag push, the TestPyPI wheel hash-checked, actions pinned to SHAs, the wheel smoke-tested on three OSes), README links absolute for PyPI, setup.cfg project URLs and PEP 639 licence",
         "timeout": 60,
     },
     {

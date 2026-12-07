@@ -4,6 +4,9 @@
     python Tests/ci_release.py check-tag v0.5.0  exits 1 unless the tag is "v" + that version
                                                  and Docs/CHANGELOG.md has a section for it
     python Tests/ci_release.py notes 0.5.0      prints that version's changelog section
+    python Tests/ci_release.py set-dev 1201      rewrites fluidform/__init__.py to "X.Y.Z.dev1201"
+                                                 and prints it (a dry run's version: TestPyPI never
+                                                 sees X.Y.Z itself before the tag uploads it)
 """
 import re
 import sys
@@ -18,6 +21,26 @@ def version() -> str:
     if not m:
         raise SystemExit("no __version__ in fluidform/__init__.py")
     return m.group(1)
+
+
+def dev_version(ver: str, n: int) -> str:
+    """``ver`` as a PEP 440 development release: "0.5.0" -> "0.5.0.dev<n>"."""
+    n = int(n)
+    if n < 0:
+        raise ValueError(f"dev number must be >= 0, got {n}")
+    if ".dev" in ver:
+        raise ValueError(f"{ver!r} is already a development release")
+    return f"{ver}.dev{n}"
+
+
+def set_dev(n: int) -> str:
+    """Rewrite fluidform/__init__.py's version to the dev release ``n``; return it."""
+    path = ROOT / "fluidform" / "__init__.py"
+    new = dev_version(version(), n)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(re.sub(r'^__version__ = "[^"]+"', f'__version__ = "{new}"', text, count=1, flags=re.M),
+                    encoding="utf-8")
+    return version()
 
 
 def notes(ver: str, changelog: str = None) -> str:
@@ -53,6 +76,8 @@ def main(argv):
         for p in problems:
             print(f"::error::{p}")
         return 1 if problems else 0
+    elif len(argv) == 3 and argv[1] == "set-dev":
+        print(set_dev(int(argv[2])))
     elif len(argv) == 3 and argv[1] == "notes":
         body = notes(argv[2])
         if not body:

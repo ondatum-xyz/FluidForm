@@ -29,6 +29,8 @@ It's built for two audiences at once: engineers who need precise, printable latt
 pip install fluidform
 ```
 
+That is from PyPI, from 0.5.0 on; until 0.5.0 is published there, install a tag: `pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.2"`.
+
 To work on FluidForm itself, or to run the examples (they are in the repository, not the package):
 
 ```bash
