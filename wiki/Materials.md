@@ -172,7 +172,9 @@ opal.set_medium(attenuation_distance=25.0, scatter=0.8, anisotropy=0.2)
 | `anisotropy` | `-0.99` to `0.99`, the Henyey-Greenstein `g`: `0` scatters every way, `0.7` mostly onward. |
 | `color` | Sets `material.color` too, when given. |
 
-`set_medium` makes an opaque object glass (`alpha` 0.5). Scattered light is lit by the scene's lights and sun (each light's shadow ray leaves the object along a straight line, without bending at its surface) and by the sky. The [path tracer](Rendering-Modes.md) (`render_mode = "full"`) renders media; in `"low"` mode glass is drawn opaque. Media are saved in [scene files](Scene-Files.md). Media that overlap are not mixed: a ray is in the medium of the last glass surface it went into, and leaving any glass surface leaves the medium.
+`set_medium` makes an opaque object glass (`alpha` 0.5). Scattered light is lit by the scene's lights and sun (each light's shadow ray leaves the object along a straight line, without bending at its surface) and by the sky. The [path tracer](Rendering-Modes.md) (`render_mode = "full"`) renders media; in `"low"` mode glass is drawn opaque. Media are saved in [scene files](Scene-Files.md). Media that overlap are not mixed: a ray is in the medium of the last glass object with a medium that it went into, and leaving any glass object with a medium leaves it. Plain glass (no medium) inside a medium doesn't change it. Objects inside glass (a core in a glass block) are not yet drawn reliably: a ray inside glass can step past the near side of an object within it.
+
+Scattered light is lit along a straight line out of the medium's own object, so an opaque object inside the medium doesn't shade the medium around it (its shadow starts where the light leaves the glass). Scattering has its own bounce budget, apart from `rt_max_bounces`: up to 64 scatterings per path. A path that runs out of bounces while still inside a medium adds nothing, so very few bounces read slightly dark rather than too bright.
 
 `Examples/Features/example_glass_media.py` shows tinted glass, absorbing resin, opal and smoky quartz side by side.
 
