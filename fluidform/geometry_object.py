@@ -190,6 +190,10 @@ class GeometryObject:
         # to False and force the analytic BVH fallback.
         self.bakeable = True
 
+        # A production finish (fluidform.finishes): drawn by the renderer only,
+        # never part of to_ir(), so the exports keep the designed surface.
+        self.finish = None
+
         self.csg_type = 0 # 0: None, 1: Union, 2: Subtraction, 3: Intersection
         self.csg_other = None
         self.csg_k = 0.0
@@ -462,6 +466,66 @@ class GeometryObject:
         return self
 
     # --- Surface Modulators ---
+
+    def set_finish(self, finish) -> "GeometryObject":
+        """Render this object with a production method's surface
+        (``fluidform.finishes``: ``FDMFinish``, ``PowderBedFinish``,
+        ``ResinFinish``, ``MachinedFinish``), or ``None`` for the designed
+        surface. Render only: ``to_ir()``, ``evaluate`` and every export keep the
+        designed surface."""
+        from .finishes import ProductionFinish
+        if finish is not None and not isinstance(finish, ProductionFinish):
+            raise TypeError(f"set_finish wants a fluidform.finishes finish or None, got {type(finish).__name__}")
+        self.finish = finish
+        return self
+
+    def check_production(self, finish=None, cell=None, show: bool = True, max_cells: int = 160):
+        """Check this part against its production method's limits (``finish``,
+        default ``self.finish``): overhangs, thin walls, narrow gaps, trapped
+        powder or resin, a mill's reach. Returns a ``production.ProductionReport``.
+
+        With ``show`` (and the check run against ``self.finish``) the renderer
+        tints the violations and draws the part as the method makes it, until
+        the part or its finish changes or ``clear_production_check()``. The
+        design itself is unchanged."""
+        from . import production
+        report = production.check_production(self, finish, cell=cell, max_cells=max_cells)
+        if show and (finish is None or finish is self.finish):
+            self.__dict__["_production"] = report
+        return report
+
+    def clear_production_check(self) -> "GeometryObject":
+        """Render without the last ``check_production`` (no tint, the designed shape)."""
+        self.__dict__.pop("_production", None)
+        return self
+
+    def as_made(self, surface: bool = True, cell=None):
+        """A new object: this part as its finish's method makes it, to export or
+        compare. A mill leaves its corners, undercuts and deep pockets solid
+        (from a ``check_production``, run now if none matches); with
+        ``surface`` the finish's layers and texture are part of the shape too.
+        This object is unchanged."""
+        from . import production
+        if self.finish is None:
+            raise ValueError("as_made needs a finish: set one with set_finish(...)")
+        report = production.current(self)
+        if report is None:
+            report = production.check_production(self, cell=cell)
+        tree = report.made(report.design)
+        if surface:
+            tree = self.finish.node(tree)
+        return production.AsMade(tree, self, report)
+
+    def optimise_for_production(self, finish=None, **kw):
+        """A version of this part its production method (``finish``, default
+        ``self.finish``) can make: the best build direction, overhangs filled
+        to be self-supporting, thin walls thickened, narrow gaps widened, drain
+        holes for trapped powder or resin, a mill's corners and undercuts.
+        Returns a ``production.ProductionOptimisation`` whose ``part`` is a new
+        object; this one is unchanged. Keywords: see
+        ``production.optimise_for_production``."""
+        from . import production
+        return production.optimise_for_production(self, finish, **kw)
 
     def surface_roughen(self, scale: float = 1.0, magnitude: float = 0.1, octaves: int = 4) -> "GeometryObject":
         """Apply procedural fBm roughness displacement to the surface.

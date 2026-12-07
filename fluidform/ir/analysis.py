@@ -244,6 +244,13 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         c = np.asarray(node.pivot)
         world = (_corners(*b) - c) @ np.linalg.inv(S).T + c
         return world.min(axis=0), world.max(axis=0)
+    if t is n.Finish:
+        # With the child scaled to s c (1-Lipschitz), the field is at least
+        # s c - L/2 inside the union of layers and at least (s c - L/2) / sqrt(2)
+        # outside it (the grooves, ridges and grain only raise it); scallops
+        # lower it by at most the cusp height.
+        lev = max(level, math.sqrt(2.0) * level) + _finish_growth(node)
+        return bounds(node.child, lev * max(float(node.child_lip), 1.0))
     if t is n.Roughen:
         # The noise sum is in [0, A) with A = 2 - 2^(1 - octaves): a positive
         # magnitude only raises the field (the set shrinks), a negative one
@@ -329,6 +336,48 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
 def _noise_sum(node):
     """Upper bound on sum(amp_i * noise_i): 1 + 1/2 + ... over the octaves."""
     return 2.0 - 2.0 ** (1 - max(int(round(node.octaves)), 0)) if node.octaves >= 1 else 0.0
+
+
+def _finish_growth(node):
+    """How far ``Finish`` can move its child's surface outward."""
+    if node.method == "cnc":
+        r, s = abs(node.ridge), abs(node.width)
+        return r - math.sqrt(max(r * r - 0.25 * s * s, 0.0))
+    return 0.5 * max(node.layer, 0.0)
+
+
+def _finish_slope(node):
+    """Upper bound on what ``Finish`` adds to the gradient of its layered field
+    (which is 1-Lipschitz: see ``numpy_eval._finish``). |grad n| <= 2 sqrt(3) / tap
+    for the floored normals.
+
+    - the groove seam * 4 t^2: 4 seam / layer;
+    - FDM ridges, ridge * (profile pi / width, loops-to-raster ramp 1 / width,
+      skin ramp 2 / layer, the ramp to zero halfway between layer lines 4 / layer,
+      the band's fade 4 / (3 layer));
+    - powder grain, of values below 1.75: three octaves of value noise times
+      1 + downskin, the downskin weight's turn, and the band's fade;
+    - scallops: the steepest flank, plus the cusp times the smoothstep on the
+      normal (5 |grad n|) and the band's fade."""
+    from .numpy_eval import finish_tap
+    cn = 2.0 * math.sqrt(3.0) / max(finish_tap(node), 1e-9)
+    if node.method == "cnc":
+        r, s = abs(node.ridge), abs(node.width)
+        u = min(0.5 * s, 0.999 * r)
+        cusp = r - math.sqrt(max(r * r - u * u, 0.0))
+        return u / math.sqrt(max(r * r - u * u, 1e-12)) + cusp * (5.0 * cn + 1.0 / (2.0 * max(s, 1e-9)))
+    L = node.layer
+    if L <= 0.0:
+        return 0.0
+    out = 4.0 * abs(node.seam) / L
+    if node.method == "fdm" and node.ridge > 0.0 and node.width > 0.0:
+        out += abs(node.ridge) * ((math.pi + 1.0) / node.width + 2.0 / L + 4.0 / L + 4.0 / (3.0 * L))
+    if node.method == "powder" and node.rough > 0.0:
+        rough, ds = abs(node.rough), abs(node.downskin)
+        B = L + 4.0 * rough * (1.0 + ds)
+        out += (rough * (1.0 + ds) * abs(node.rough_scale) * 1.5 * math.sqrt(3.0) * 3
+                + rough * 1.75 * ds * cn + rough * 1.75 * (1.0 + ds) / (0.5 * B))
+    return out
 
 
 def _noise_slope(node):
@@ -437,6 +486,11 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         # gradient of order pitch / (2 pi rho), unbounded toward the axis. The
         # curvilinear gyroids divide by a first-order gradient estimate.
         return native
+    if t is n.Finish:
+        # The layered field is 1-Lipschitz in the scaled child, which is
+        # lipschitz(child) / max(child_lip, 1).
+        child = lipschitz(node.child, region, native) / max(float(node.child_lip), 1.0)
+        return max(child, 1.0) + _finish_slope(node)
     if t is n.Roughen:
         return lipschitz(node.child, region, native) + _noise_slope(node)
     if t is n.Bend:

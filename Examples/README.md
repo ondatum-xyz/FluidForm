@@ -466,6 +466,19 @@ graded to a safety factor of 2 (`grade_lattice`). `--report` prints the numbers,
 self-supporting for printing upright. Startup: about two minutes (the
 optimisation runs on the CPU first; `--quick` runs coarser, in about 40 s).
 
+### `Features/example_production_finishes.py`
+**Production Finishes** — one part five times: as designed, then with the
+FDM, powder bed, resin and machined finishes (`obj.set_finish(...)`): layer
+steps and grooves, skin ridges, grain, ball-end scallops. Render only: the
+exports keep the designed surface. Startup: about 5 s.
+
+### `Features/example_production_limits.py`
+**Production Limits** — one awkward part checked against FDM, powder bed and
+CNC limits (`obj.check_production()`): overhangs, thin walls, narrow gaps and
+trapped voids tinted, and the part as a 3 mm ball-end mill leaves it. Run with
+`--optimise` to print what `optimise_for_production()` would change.
+Startup: about 10 s.
+
 ---
 
 ## Benchmarks

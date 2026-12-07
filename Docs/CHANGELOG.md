@@ -57,6 +57,31 @@ Most recent work at the top. Dates are approximate (derived from git log).
   factor and deflection, and toggles that overlay. New manual page: Structural Optimisation; new
   example `Examples/Features/example_structural_optimisation.py`; suites `issue114_s2_fea`, `issue114_s4_lattice`,
   `issue114_s5_topology` and `issue114_s6_overlay`.
+- **Production finishes (#221).** `obj.set_finish(...)` renders a part as it would come out of a machine:
+  `FDMFinish` (layers extruded from the mid-layer section so slopes step, a groove at each layer line, perimeter
+  loops and an alternating raster on exposed skins), `PowderBedFinish` (fine layers, grain, heavier on downskins),
+  `ResinFinish` (very fine layers) and `MachinedFinish` (ball-end scallops on faces turned toward the tool). Render
+  only: the renderer wraps the object's tree in a new `ir.nodes.Finish` node (NumPy and WGSL), while `to_ir()`,
+  `evaluate`, the bakes and every export keep the designed surface. Scene files save the finish. The node's
+  bounds and Lipschitz bound are in `ir.analysis`; the field is continuous (no jumps at layer planes, band edges
+  or skin edges, normals over a wide floored tetrahedron), so dividing by the bound gives the tracer a true lower
+  bound, checked by brute force on parts with edges and by grazing-ray traces to 5 um. New page
+  `wiki/Production-Finishes.md`, new example `Examples/Features/example_production_finishes.py`, new suite `wgsl_finishes`.
+
+- **Production limits (#221).** Each finish carries its method's limits: `max_overhang`, `min_wall`, `min_gap`,
+  `check_trapped` (powder and resin), and for `MachinedFinish` the tool radius and `max_depth`.
+  `obj.check_production()` samples the part on a grid in the finish's frame and returns a
+  `production.ProductionReport`: overhangs, thin walls, narrow gaps, closed voids that trap powder or resin, and
+  for a mill the undercuts, corners and slots sharper or narrower than the ball and anything past its reach.
+  After a check the renderer tints the violations and draws a milled part as the tool leaves it (a leftover
+  `GridSDF` unioned with the design). The design never changes; `obj.as_made()` returns the part as made, as a
+  new object, to export on purpose. `obj.optimise_for_production()` returns a version the method can make: the
+  build direction (or tool axis) needing the least added material, then repairs on the check's grid (overhangs
+  filled self-supporting, closed voids roofed, thin walls thickened, narrow gaps widened or closed, drain holes
+  for trapped powder or resin, a mill's corners and undercuts), re-checked and repaired up to three times; the
+  repairs are grid patches on the analytic design, and the original object is unchanged. New module
+  `fluidform/production.py`, new example `Examples/Features/example_production_limits.py`, new suite
+  `production_limits`.
 
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with

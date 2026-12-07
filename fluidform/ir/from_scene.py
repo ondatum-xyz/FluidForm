@@ -22,10 +22,11 @@ def wgsl_inputs(scene, **kw):
     from ..grid_store import scene_grid
     scene._ensure_grid_clean()
     f = read_fields(scene)
+    ts = trees(scene, f)   # (before materials: they reuse its production reports)
     mats, lights, env = materials(scene), f["lights"], environment(scene, f)
     grid = scene_grid(scene)
     vol = scene_field.volume(scene)
-    ws = wgsl_run.WgslScene(trees(scene, f), grid=grid, grid_store=scene.grid_store if grid is not None else None,
+    ws = wgsl_run.WgslScene(ts, grid=grid, grid_store=scene.grid_store if grid is not None else None,
                             volumes=() if vol is None else (vol,), **kw)
     ws.set_editor(editor(scene, f))
     ws.set_hidden(hidden(scene, f))
@@ -34,10 +35,42 @@ def wgsl_inputs(scene, **kw):
 
 def trees(scene, fields=None):
     """The objects' trees as the WGSL renderer draws them: field-driven lattices
-    given the scene's field."""
+    given the scene's field, and each object's production finish (render only:
+    the exports read ``to_ir()``)."""
     from . import scene_field
     show, density, on, strength, version = (fields or read_fields(scene, ("field",)))["field"]
-    return [scene_field.with_field(o.to_ir(), scene, (on, strength)) for o in scene.objects]
+    out = []
+    for o in scene.objects:
+        ir = o.to_ir()
+        t = scene_field.with_field(ir, scene, (on, strength))
+        fin = getattr(o, "finish", None)
+        if fin is not None:
+            rep = _current_report(o, ir)   # after check_production: the part as the method makes it
+            if rep is not None:
+                t = rep.made(t)
+            t = fin.node(t)
+        out.append(t)
+    return out
+
+
+def _current_report(obj, tree=None):
+    """``production.current(obj)``, remembered on the object against the report
+    and the finish it was found for: ``trees`` finds it from the tree it has
+    just built, and ``_paint`` (read on every view check) reuses that answer
+    instead of building and comparing the part's IR again. A change to the part
+    marks the scene dirty, so ``trees`` runs again before the next view check."""
+    from .. import production
+    rep = obj.__dict__.get("_production")
+    fin = getattr(obj, "finish", None)
+    if rep is None or fin is None:
+        return None
+    rec = fin.to_dict()
+    memo = obj.__dict__.get("_production_shown")
+    if tree is None and memo is not None and memo[0] is rep and memo[1] == rec:
+        return memo[2]
+    cur = production.current(obj, tree)
+    obj.__dict__["_production_shown"] = (rep, rec, cur)
+    return cur
 
 
 def hidden(scene, fields=None):
@@ -62,6 +95,11 @@ def _paint(obj):
     if type(obj).get_material is RefImage.get_material:
         return ImagePaint(_vec(obj.center), _vec(obj.basis_r), _vec(obj.basis_u), float(obj.width),
                           float(obj.height), float(obj.opacity), _texture(obj))
+    if getattr(obj, "finish", None) is not None and "_production" in obj.__dict__:
+        rep = _current_report(obj)
+        q = rep.paint(obj) if rep is not None else None
+        if q is not None:   # the production check's violations, tinted
+            return q
     from . import bake
     if bake.custom_material(obj):
         return bake.paint(obj)

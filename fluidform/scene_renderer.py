@@ -1,4 +1,5 @@
 import logging
+import copy
 import os
 import contextlib
 
@@ -2720,6 +2721,7 @@ class Scene:
                 # the last CSG, so undo can't strip earlier operators.
                 "ir": (tuple(obj._ir_ops), tuple(obj._ir_calls), vars(obj).get("SDF"),
                        obj.csg_type, obj.csg_other, obj.csg_k),
+                "finish": None if getattr(obj, "finish", None) is None else copy.copy(obj.finish),
             })
         return snapshot
 
@@ -2739,6 +2741,8 @@ class Scene:
             if snap is None:
                 continue
             _apply_material(obj, snap["material"])
+            if "finish" in snap:
+                obj.finish = None if snap["finish"] is None else copy.copy(snap["finish"])
             for attr, val in snap["attrs"].items():
                 if not hasattr(obj, attr):
                     continue

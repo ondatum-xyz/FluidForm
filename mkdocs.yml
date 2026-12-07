@@ -85,6 +85,7 @@ nav:
       - Scene-Files.md
   - Rendering:
       - Rendering-Modes.md
+      - Production-Finishes.md
       - Controls-Panel.md
       - Camera-and-Keyboard.md
   - Reference:
@@ -100,4 +101,5 @@ nav:
       - api/meshes-fields.md
       - api/generative.md
       - api/export.md
+      - api/finishes.md
       - api/runtime.md

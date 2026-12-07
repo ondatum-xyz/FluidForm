@@ -54,7 +54,7 @@ def group_key(tree: n.Node) -> tuple:
 
 
 def _guarded(tree):
-    return any(isinstance(nd, (n.Twist, n.Shear, n.Roughen)) for nd in n.walk(tree))
+    return any(isinstance(nd, (n.Twist, n.Shear, n.Roughen, n.Finish)) for nd in n.walk(tree))
 
 
 def _twist_point(tree, guarded):
