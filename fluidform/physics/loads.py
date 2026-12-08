@@ -233,6 +233,54 @@ class RasterisedLoads:
                 np.ascontiguousarray(self.fixed, np.int32))
 
 
+def _gravity_per_voxel(item: "Gravity", grid: VoxelGrid, density: np.ndarray) -> np.ndarray:
+    """(nx, ny, nz, 3) self-weight per voxel in N, from ``density`` in g/cm³."""
+    rho = np.where(grid.solid, density, 0.0) * 1e-9                     # t/mm³
+    w = rho * grid.voxel_volume                                         # t per voxel
+    return w[..., None] * np.asarray(item.g, dtype=np.float64)          # N per voxel
+
+
+class ScaledLoads:
+    """A load case whose self-weight follows a per-voxel density scale: a
+    graded lattice's relative density, or a topology design's. Supports and
+    surface loads are rasterised once; ``Gravity`` acts on each solid voxel
+    as ``material.density`` times the voxel's scale."""
+
+    def __init__(self, case: "LoadCase", grid: VoxelGrid, material: MechanicalMaterial):
+        self.grid = grid
+        self.gravity = [i for i in case.items if isinstance(i, Gravity)]
+        self.base = LoadCase(case.name, [i for i in case.items if not isinstance(i, Gravity)]).rasterise(grid)
+        self.per_voxel = None                   # N per voxel at full density
+        if self.gravity:
+            dens = np.where(grid.solid, float(material.density), 0.0)
+            self.per_voxel = sum(_gravity_per_voxel(g, grid, dens) for g in self.gravity)
+
+    def at(self, scale: Optional[np.ndarray] = None) -> "RasterisedLoads":
+        """The loads with each voxel's self-weight times ``scale`` (nx, ny, nz)."""
+        if self.per_voxel is None:
+            return self.base
+        per = self.per_voxel if scale is None else self.per_voxel * np.asarray(scale, float)[..., None]
+        force = self.base.force.copy()
+        _scatter(force, per, _ALL_CORNERS, 1.0 / 8.0)
+        report = list(self.base.report)
+        report.append({"name": "+".join(g.name for g in self.gravity), "kind": "gravity",
+                       "total": per.reshape(-1, 3).sum(axis=0)})
+        return RasterisedLoads(force, self.base.fixed, report)
+
+    def work_gradient(self, displacement: np.ndarray) -> np.ndarray:
+        """d(f . u) / d scale per voxel at fixed u: each voxel's full-density
+        self-weight dotted with the mean displacement of its corners (zero
+        without gravity)."""
+        g = self.grid
+        out = np.zeros(g.shape)
+        if self.per_voxel is None:
+            return out
+        nx, ny, nz = g.shape
+        for di, dj, dk in _ALL_CORNERS:
+            out += (displacement[di:di + nx, dj:dj + ny, dk:dk + nz] * self.per_voxel).sum(axis=-1)
+        return out / 8.0
+
+
 @dataclass
 class LoadCase:
     """Supports and loads, applied together."""
@@ -255,9 +303,7 @@ class LoadCase:
                 if grid.density is None:
                     raise ValueError("Gravity needs grid.density: call grid.assign_density(material) "
                                      "or build the grid with VoxelGrid.from_voxelizer(..., objects)")
-                rho = np.where(grid.solid, grid.density, 0.0) * 1e-9          # t/mm³
-                w = rho * grid.voxel_volume                                     # t per voxel
-                per = w[..., None] * np.asarray(item.g, dtype=np.float64)       # N per voxel
+                per = _gravity_per_voxel(item, grid, grid.density)             # N per voxel
                 _scatter(force, per, _ALL_CORNERS, 1.0 / 8.0)
                 report.append({"name": item.name, "kind": "gravity", "total": per.reshape(-1, 3).sum(axis=0)})
                 continue

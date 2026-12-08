@@ -8,7 +8,7 @@ FluidForm has one renderer: a progressive path tracer written in WGSL and run th
 
 | Need | Detail |
 |---|---|
-| A GPU that wgpu can open | Metal, Vulkan or Direct3D 12. Only Metal (Apple Silicon) is tested. |
+| A GPU that wgpu can open | Metal, Vulkan or Direct3D 12. Metal (Apple Silicon) is tested on hardware; Vulkan and Direct3D 12 on software adapters (see [Installation](Installation.md)). |
 | `wgpu` | Needed for every render, windowed or headless. |
 | `rendercanvas` and `glfw` | Needed for the window only. `pip install 'fluidform[wgpu]'` installs all three. |
 | Storage buffers | The path tracer binds 10 storage buffers, and the SDF cache is a 64 MiB buffer. FluidForm asks the adapter for its own limits, so a device with a low limit fails when the renderer is created. |
@@ -58,6 +58,26 @@ Settings:
 
 The image is tone mapped (ACES) and gamma corrected (2.2) for display. With the controls panel open, its header shows the frame rate and the samples per pixel so far.
 
+## Denoising
+
+A path-traced picture needs hundreds of samples before its noise is gone. Intel Open Image Denoise (OIDN) gets a clean picture from 8 to 32 of them. It is optional: install it with `pip install "fluidform[denoise]"`.
+
+```python
+scene.save_image("room.png", samples=16, denoise=True)   # or render_image(..., denoise=True)
+scene.rt_denoise = True                                  # the window: the Render tab's Denoise toggle
+```
+
+The path tracer hands OIDN the linear colour, before exposure and tone mapping, with two guides: the colour (albedo) and the facing (normal) of the first surface each pixel sees. The guides keep edges, textures and thin lattice struts sharp. Glass and other clear surfaces count as white in the albedo guide, as OIDN expects. Overlays such as the build volume and the slice plane are part of the albedo guide too, so their lines stay sharp.
+
+| Setting | Values | Meaning |
+|---|---|---|
+| `render_image(denoise=...)` | `False` (default), `True` or `"high"`, `"balanced"`, `"fast"` | Denoise the finished image, at that quality. |
+| `scene.rt_denoise` | the same | The window denoises when the Render tab's Samples counter reaches 16, 32, 64 ..., and once more when the picture settles. It shows the last denoised picture in between, and the noisy preview while the camera moves. If OIDN fails (a device or driver error), the window logs one warning, switches the toggle off and keeps rendering. |
+
+OIDN runs on the GPU where its library supports it (Metal on Apple silicon; CUDA, HIP or SYCL elsewhere), otherwise on the CPU. On an M-series Mac a 1600 x 900 frame takes about 0.15 s on Metal and about 1 s on the CPU. `fluidform.denoise.device_name()` says which one is in use. Without the package, `denoise=True` raises `ImportError` before rendering, and the Render tab shows how to install it in place of the toggle.
+
+A denoised picture is a good estimate, not the converged image: in the lamp-lit room of `Examples/Features/example_denoise.py`, 8 samples come out about 6 times closer to a 1024-sample reference than without denoising. Very fine detail that the samples have not reached yet can be smoothed away. Use more samples for final images of thin features.
+
 ## Low-resolution mode
 
 `scene.render_mode = "low"`, the default, gives a lightweight, flat look for previewing a design quickly. Set `"full"` for glass, reflections and bounced light:
@@ -65,6 +85,7 @@ The image is tone mapped (ACES) and gamma corrected (2.2) for display. With the 
 | | `"full"` | `"low"` (default) |
 |---|---|---|
 | Glass (`alpha` below 0.99) | Refracts and reflects | Opaque |
+| Glass media (`set_medium`) | Absorb and scatter inside the glass | Opaque |
 | Metals (`metallic` above 0.5) | Mirror-like, with highlights | Plain diffuse in their colour |
 | Clearcoat | Glossy layer | None |
 | Light | Direct, shadows, ambient and bounced light | Direct light plus ambient. With no bounced light to fill them, shadows keep half the light and the ambient is 3 times stronger, so shaded sides stay readable |
@@ -131,7 +152,7 @@ Other light sources:
 | `scene.set_skylight(color=None, intensity=None, enabled=None)` | Ambient light from all directions. On by default; the theme sets its colour and strength. Arguments left as `None` are not changed. |
 | `scene.set_sun_lighting(direction=(-0.5, 0.8, 0.5), color=(1.0, 0.92, 0.85), intensity=4.5)` | Outdoor preset. Light 0 becomes a directional sun, light 1 a sky fill and light 2 a ground bounce. |
 | `scene.set_light_env(scale)` | How much the backdrop colour lights the scene. `0` gives none. The theme sets the default. |
-| A material with `emissivity` above 0 | The object glows and lights its neighbours. See [Materials](Materials.md). |
+| A material with `emissivity` above 0 | The object glows and lights its neighbours. In `"full"` mode it is sampled directly, so even a small lamp lights the scene cleanly. See [Lamps](Materials.md#lamps). |
 
 ```python
 from fluidform import Scene, Sphere
@@ -219,7 +240,7 @@ print(frame.shape, float(frame.max()))
 
 | Call | Returns |
 |---|---|
-| `scene.render_image(samples=64, res=None, camera=None, bounces=None, seed=0)` | `float32` array `(H, W, 3)` in 0 to 1, top row first. `res` is `(W, H)` and defaults to the scene's. `camera` is a `Camera` or a `(pos, target)` pair and defaults to the scene's. `bounces` defaults to `rt_max_bounces`. The same `seed` gives the same image. |
+| `scene.render_image(samples=64, res=None, camera=None, bounces=None, seed=0, denoise=False)` | `float32` array `(H, W, 3)` in 0 to 1, top row first. `res` is `(W, H)` and defaults to the scene's. `camera` is a `Camera` or a `(pos, target)` pair and defaults to the scene's. `bounces` defaults to `rt_max_bounces`. The same `seed` gives the same image. `denoise` is described under [Denoising](#denoising). |
 | `scene.save_image(path, **kwargs)` | Calls `render_image(**kwargs)`, saves it with Pillow, and returns the array. |
 | `scene.precompile()` | Builds the renderer now, so the first `render()` does not pay for it. |
 | `scene.render()` | Adds one frame to the accumulation, following the schedule above. |

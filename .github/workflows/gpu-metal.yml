@@ -32,8 +32,8 @@ jobs:
     timeout-minutes: 240
     env:
       PYTHONUNBUFFERED: "1"
-      # The 3.10 framework build: the interpreter the maintainer's own runs use.
-      FF_PYTHON: /Library/Frameworks/Python.framework/Versions/3.10/bin/python3
+      # The 3.14 framework build (3.10, the maintainer's old one, is no longer supported).
+      FF_PYTHON: /Library/Frameworks/Python.framework/Versions/3.14/bin/python3
     steps:
       - uses: actions/checkout@v4
 
@@ -45,8 +45,9 @@ jobs:
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       # pytest 9.2.0 dies at session start on Python 3.10 (AttributeError: 'NodeId' has
-      # no attribute '_str_cache'), even on an empty test: stay below it.
-      - run: pip install -q --upgrade pip && pip install -q -e . "pytest<9.2"
+      # no attribute '_str_cache'), even on an empty test: stay below it. The denoise
+      # extra (Open Image Denoise) so the denoise suite runs its GPU checks here.
+      - run: pip install -q --upgrade pip && pip install -q -e ".[denoise]" "pytest<9.2"
 
       - name: Check wgpu gets a Metal adapter
         run: |

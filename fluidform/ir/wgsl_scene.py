@@ -54,7 +54,7 @@ def group_key(tree: n.Node) -> tuple:
 
 
 def _guarded(tree):
-    return any(isinstance(nd, (n.Twist, n.Shear, n.Roughen)) for nd in n.walk(tree))
+    return any(isinstance(nd, (n.Twist, n.Shear, n.Roughen, n.Finish)) for nd in n.walk(tree))
 
 
 def _twist_point(tree, guarded):
@@ -94,6 +94,9 @@ class Material:
     coat: float = 0.0           # clearcoat weight over a diffuse base (F0 0.04, GGX)
     coat_roughness: float = 0.0
     paint: object = None        # AxesPaint / ImagePaint / VolumePaint: a material that varies over the surface
+    attenuation_distance: float = 0.0   # glass: Beer-Lambert, ``color`` left after this many mm (0: tint once)
+    scatter: float = 0.0                # glass: scattering per mm (Henyey-Greenstein)
+    anisotropy: float = 0.0             # glass: the phase function's g
 
 
 @dataclass
@@ -292,7 +295,7 @@ class Editor:
 
 
 CFG_LEN = 160     # floats in C
-MAT_ROWS = 4      # material rows per object (MAT)
+MAT_ROWS = 5      # material rows per object (MAT)
 
 
 def paint_flags(materials) -> tuple[bool, bool]:
@@ -1385,7 +1388,8 @@ fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 #      [4] light_env_scale, exposure
 #      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
 # MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness),
-#      (alpha, ior, coat, coat roughness), (paint kind, its first row, 0, 0); the
+#      (alpha, ior, coat, coat roughness), (paint kind, its first row, 0, 0),
+#      (glass medium: scatter per mm, attenuation distance, anisotropy, 0); the
 #      paints' rows follow the environment's. ``material(obj, p)`` reads them.
 # The HDRI (``Scene.sample_hdri``): equirectangular, bilinear, unscaled. HDRI is
 # (H, W) RGB triplets, row-major; env(3).y is H (0: none), env(3).z the exposure,
@@ -1463,7 +1467,7 @@ fn paint_axes(row: u32, p: vec3<f32>) -> Mat {{
 const OOB_RED: vec3<f32> = vec3<f32>(1.0, 0.08, 0.08);
 
 fn material_full(obj: u32, p: vec3<f32>) -> Mat {{
-    let k = 4u * obj;
+    let k = MAT_ROWS * obj;     // MAT_ROWS
     if (PAINT) {{
         let pr = MAT[k + 3u];
         if (pr.x > 0.5 && pr.x < 1.5) {{ return paint_axes(u32(pr.y), p); }}
@@ -1482,7 +1486,7 @@ fn material_full(obj: u32, p: vec3<f32>) -> Mat {{
 // reference image (paint kind 2) keeps its see-through opacity.
 fn material(obj: u32, p: vec3<f32>) -> Mat {{
     var m = material_full(obj, p);
-    if (C[158] > 0.5 && !(PAINT && abs(MAT[4u * obj + 3u].x - 2.0) < 0.5)) {{
+    if (C[158] > 0.5 && !(PAINT && abs(MAT[MAT_ROWS * obj + 3u].x - 2.0) < 0.5)) {{
         m.a.w = 0.0;
         m.c = vec4<f32>(1.0, m.c.y, 0.0, 0.0);
     }}
@@ -1784,7 +1788,9 @@ GLASS_BIAS = 0.005  # origin offset off the interface
 # internal reflection reflects with full weight, a ray that has used its
 # ``max_bounces`` interactions adds the background along its direction, and
 # an escaped secondary ray adds it only when the skylight is on. An opaque
-# hit is shaded by ``shade_surface`` and ends the path (no diffuse GI).
+# hit is shaded by ``shade_surface`` and ends the path (no diffuse GI). A
+# medium (``Material.attenuation_distance``) absorbs along every segment inside
+# it (``absorb``) instead; its scattering is left to the path tracer.
 # The camera ray's leaves from its pixel's tile list: the leaf boxes the ray crosses; more than
 # the cap (or an overflowed tile, -1) falls back to the per-ray BVH walk.
 _TILE_BLOCK = """\
@@ -1895,6 +1901,8 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
     var s_w: array<vec3<f32>, {stack}>;
     var s_d: array<u32, {stack}>;
     var s_m: array<vec3<f32>, {stack}>;
+    var s_a: array<vec3<f32>, {stack}>;
+    var absorb = vec3<f32>(0.0);
     var sp = 0;
     var have_hit = true;
     var have_ray = false;
@@ -1911,10 +1919,11 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
             if (!have_ray) {{
                 if (sp == 0) {{ break; }}
                 sp = sp - 1;
-                ro = s_ro[sp]; rd = s_rd[sp]; wgt = s_w[sp]; depth = s_d[sp]; medium = s_m[sp];
+                ro = s_ro[sp]; rd = s_rd[sp]; wgt = s_w[sp]; depth = s_d[sp]; medium = s_m[sp]; absorb = s_a[sp];
             }}
             have_ray = false;
             let r = march(ro, rd, -1);
+            if (r.y >= 0.0) {{ wgt = wgt * exp(-absorb * r.x); }}
             if (r.y < 0.0) {{
                 if (sky_on) {{ total = total + wgt * background(rd); }}
                 continue;
@@ -1954,25 +1963,33 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
             if (last) {{
                 total = total + w_refl * background(rd_refl);
             }} else if (sp < {stack}) {{
-                s_ro[sp] = p + nl * {bias}; s_rd[sp] = rd_refl; s_w[sp] = w_refl; s_d[sp] = depth + 1u; s_m[sp] = medium;
+                s_ro[sp] = p + nl * {bias}; s_rd[sp] = rd_refl; s_w[sp] = w_refl; s_d[sp] = depth + 1u; s_m[sp] = medium; s_a[sp] = absorb;
                 sp = sp + 1;
             }}
         }}
         if (dot(rd_refr, rd_refr) < 0.01) {{ continue; }}
         // refracted branch (tinted on exit only)
         var w_t = wgt * (vec3<f32>(1.0) - refl);
-        if (!entering) {{ w_t = w_t * m0.xyz; }}
         var m_t = vec3<f32>(1.0);
-        if (entering) {{ m_t = m0.xyz; }}
+        var a_t = vec3<f32>(0.0);
+        let vol = MAT[MAT_ROWS * obj + 4u];    // (scatter, attenuation distance, g, 0)
+        if (vol.x > 0.0 || vol.y > 0.0) {{
+            if (entering && vol.y > 0.0) {{ a_t = -log(max(m0.xyz, vec3<f32>(1e-4))) / vol.y; }}
+        }} else {{
+            if (!entering) {{ w_t = w_t * m0.xyz; }}
+            if (entering) {{ m_t = m0.xyz; }}
+        }}
         if (max(w_t.x, max(w_t.y, w_t.z)) <= 1e-4) {{ continue; }}
         if (last) {{
-            total = total + w_t * background(rd_refr);
+            // into an absorbing medium the backdrop would skip the glass still to cross
+            if (a_t.x + a_t.y + a_t.z <= 0.0) {{ total = total + w_t * background(rd_refr); }}
             continue;
         }}
         ro = p - nl * {bias};
         rd = rd_refr;
         wgt = w_t;
         medium = m_t;
+        absorb = a_t;
         depth = depth + 1u;
         have_ray = true;
     }}
@@ -2000,6 +2017,16 @@ _PATH_BINDINGS = """\
 _PRINT_BINDINGS = """\
 @group(0) @binding(13) var<storage, read_write> OVL: array<vec4<f32>>;
 @group(0) @binding(14) var<storage, read> FEAT: array<f32>;
+"""
+
+# The denoiser's guides (``PathSession(aov=True)``): per pixel two vec4, summed over its
+# samples like ACC: the albedo of the camera ray's first surface (rgb, count), then its
+# normal (xyz, 0). Glass and other specular surfaces count as albedo 1 (Open Image
+# Denoise's convention); a miss reads the backdrop's colour, clamped to 1, and no normal.
+_AOV_STORE = ("AUX[2u * idx] = AUX[2u * idx] + vec4<f32>(alb0, 1.0);\n"
+              "        AUX[2u * idx + 1u] = AUX[2u * idx + 1u] + vec4<f32>(nrm0, 0.0);")
+_AOV_BINDINGS = """\
+@group(0) @binding(15) var<storage, read_write> AUX: array<vec4<f32>>;
 """
 
 _PRINT_FN = """
@@ -2082,6 +2109,128 @@ fn cosine_hemisphere(n: vec3<f32>) -> vec3<f32> {{
     return normalize(st * cos(phi) * tg + st * sin(phi) * bt + ct * n);
 }}
 
+// A direction scattered from ``d`` by the Henyey-Greenstein phase function of g
+// (g > 0 forward): cos theta by inverting its CDF, phi uniform.
+fn sample_hg(d: vec3<f32>, g: f32) -> vec3<f32> {{
+    let u1 = rand();
+    let u2 = rand();
+    var ct = 1.0 - 2.0 * u1;
+    if (abs(g) > 1e-3) {{
+        let s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1);
+        ct = clamp((1.0 + g * g - s * s) / (2.0 * g), -1.0, 1.0);
+    }}
+    let st = sqrt(max(1.0 - ct * ct, 0.0));
+    let phi = 6.28318530718 * u2;
+    var a = vec3<f32>(1.0, 0.0, 0.0);
+    if (abs(d.x) > 0.9) {{ a = vec3<f32>(0.0, 1.0, 0.0); }}
+    let tg = normalize(cross(d, a));
+    let bt = cross(d, tg);
+    return normalize(st * cos(phi) * tg + st * sin(phi) * bt + ct * d);
+}}
+
+fn phase_hg(cos_t: f32, g: f32) -> f32 {{
+    let d = 1.0 + g * g - 2.0 * g * cos_t;
+    return (1.0 - g * g) / (12.5663706144 * d * sqrt(max(d, 1e-6)));
+}}
+
+// The lights' direct contribution at a scattering point p inside the glass
+// object obj, for a ray going along d: the way out of obj toward each light (its
+// own field), extinction exp(-sig_t t) along it, the Fresnel transmission at
+// normal incidence and the scene's shadow beyond; times the phase function. The
+// light is not bent at the surface (it reaches the point along a straight line).
+fn medium_direct(obj: u32, p: vec3<f32>, d: vec3<f32>, g: f32, sig_t: vec3<f32>, ior: f32) -> vec3<f32> {{
+    var sum = vec3<f32>(0.0);
+    var r0 = (1.0 - ior) / (1.0 + ior);
+    r0 = r0 * r0;
+    let n_lights = u32(env(3u).x);
+    for (var l = 0u; l < n_lights; l = l + 1u) {{
+        let lp = env(5u + 3u * l);
+        var radiance = env(6u + 3u * l).xyz;
+        var l_dir = vec3<f32>(0.0, 0.0, 1.0);
+        var reach = C[18];
+        if (lp.w > 0.5) {{
+            l_dir = normalize(lp.xyz);
+        }} else {{
+            l_dir = normalize(lp.xyz - p);
+            reach = length(lp.xyz - p);
+            radiance = radiance / max(dot(lp.xyz - p, lp.xyz - p), 0.0001);
+        }}
+        var t = 0.0;
+        for (var k = 0; k < 96; k = k + 1) {{
+            let dd = eval_obj(obj, p + l_dir * t);
+            if (dd >= 0.0 || t > reach) {{ break; }}
+            t = t + max(-dd, 0.01);
+        }}
+        let lit = shadow(p + l_dir * (t + SHADOW_BIAS), l_dir, max(reach - t, 0.0));
+        sum = sum + radiance * lit * (1.0 - r0) * exp(-sig_t * t) * phase_hg(dot(d, l_dir), g);
+    }}
+    return sum;
+}}
+
+// Emissive objects as lights (``WgslScene._emitter_rows``): env(4).z emitters from
+// env row env(4).w, each (box lo, object), (box hi, probability). A diffuse hit aims
+// one ray at a point picked uniformly in a picked emitter's bounding box; it and
+// the BSDF's own ray are weighted by the power heuristic, so the emitter's light
+// is counted once. The density of a direction is the box's volume along it:
+// the integral of t^2 / V over the chord [t0, t1], (t1^3 - t0^3) / (3 V).
+
+// The solid-angle density of direction d from p toward emitter rows r, r + 1, the
+// pick included (0 if d misses the box).
+fn emitter_pdf(r: u32, p: vec3<f32>, d: vec3<f32>) -> f32 {{
+    let lo = env(r).xyz;
+    let hi = env(r + 1u).xyz;
+    var s = d;
+    if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
+    if (abs(s.y) < 1e-20) {{ s.y = 1e-20; }}
+    if (abs(s.z) < 1e-20) {{ s.z = 1e-20; }}
+    let ta = (lo - p) / s;
+    let tb = (hi - p) / s;
+    let tn = min(ta, tb);
+    let tf = max(ta, tb);
+    let t0 = max(max(tn.x, max(tn.y, tn.z)), 0.0);
+    let t1 = min(tf.x, min(tf.y, tf.z));
+    if (t1 <= t0) {{ return 0.0; }}
+    let e = hi - lo;
+    let vol = max(e.x * e.y * e.z, 1e-30);
+    return env(r + 1u).w * (t1 - t0) * (t1 * t1 + t1 * t0 + t0 * t0) / (3.0 * vol);
+}}
+
+// The power heuristic's weight of a strategy of density a against one of density b.
+fn power_mis(a: f32, b: f32) -> f32 {{ return a * a / max(a * a + b * b, 1e-30); }}
+
+// The light emitters send a diffuse surface at p (normal n, albedo) along one
+// sampled direction, MIS-weighted against the cosine-weighted BSDF ray, which
+// leaves with probability keep (the rest goes to the coat's own ray).
+fn emitter_direct(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, keep: f32) -> vec3<f32> {{
+    let count = u32(env(4u).z);
+    let first = u32(env(4u).w);
+    let u = rand();
+    var r = first + 2u * (count - 1u);
+    var acc = 0.0;
+    for (var k = 0u; k < count; k = k + 1u) {{
+        acc = acc + env(first + 2u * k + 1u).w;
+        if (u < acc) {{ r = first + 2u * k; break; }}
+    }}
+    let lo = env(r).xyz;
+    let hi = env(r + 1u).xyz;
+    let aim = lo + (hi - lo) * vec3<f32>(rand(), rand(), rand());
+    let to_t = aim - p;
+    if (dot(to_t, to_t) < 1e-12) {{ return vec3<f32>(0.0); }}
+    let dir = normalize(to_t);
+    let cos_n = dot(n, dir);
+    if (cos_n <= 0.0) {{ return vec3<f32>(0.0); }}
+    let o0 = p + n * {bias};
+    let hit = march(o0, dir, -1);
+    if (hit.y < 0.0) {{ return vec3<f32>(0.0); }}
+    let q = o0 + dir * hit.x;
+    let o = hit_owner(u32(hit.y), q);
+    if (o != u32(env(r).w)) {{ return vec3<f32>(0.0); }}
+    let pl = emitter_pdf(r, p, dir);
+    if (pl <= 0.0) {{ return vec3<f32>(0.0); }}
+    let pb = keep * cos_n / 3.14159265359;
+    return material(o, q).b.xyz * albedo * (keep / 3.14159265359) * cos_n / pl * power_mis(pl, pb);
+}}
+
 @compute @workgroup_size({wg})
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let idx = gid.x;
@@ -2109,20 +2258,66 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var t0 = 1e30;
     var owner0 = -1.0;
     var tint0 = vec4<f32>(0.0);
+    var alb0 = vec3<f32>(0.0);
+    var nrm0 = vec3<f32>(0.0);
     var ro = cam;
     let max_b = u32(C[28]);
     let sky_on = env(1u).w > 0.5;
     var color = vec3<f32>(0.0);
     var thr = vec3<f32>(1.0);
     var medium = vec3<f32>(1.0);    // the tint of the glass the ray is in (see _GLASS_COLOR_FN)
+    // a glass medium the ray is in (MAT row 4): absorption per mm, scattering per mm, g
+    var med_a = vec3<f32>(0.0);
+    var med_s = 0.0;
+    var med_g = 0.0;
+    var med_obj = 0u;
+    var med_ior = 1.5;
     var terminated = false;
     var see_bg = true;    // still the camera's ray or only refracted: it sees the backdrop, not the lighting
-    for (var bounce = 0u; bounce < max_b; bounce = bounce + 1u) {{
+    // the last bounce, if it was a diffuse one: where it left and the density of its direction,
+    // to weigh an emitter it hits against the light sample taken there (0: no weight)
+    var prev_p = vec3<f32>(0.0);
+    var prev_pdf = 0.0;
+    let n_emit = u32(env(4u).z);
+    // bounce counts surface events (up to C[28]); scattering inside a medium has its own
+    // budget, C[159] events, so a cloudy object doesn't use up the surface bounces
+    var bounce = 0u;
+    var n_scat = 0u;
+    let max_s = u32(C[159]);
+    for (var it = 0u; bounce < max_b && it <= max_b + max_s; it = it + 1u) {{
         // the camera ray reads its pixel's tile list (see the tile kernel); later rays walk the BVH
         var tile_base = -1;
         if (bounce == 0u) {{ tile_base = i32(u32(C[35]) + ((j / {ts}u) * u32(C[25]) + i / {ts}u) * (1u + {tile_cap}u)); }}
         let r = march(ro, rd, tile_base);
+        // inside a medium: a free flight shorter than the way to the next surface
+        // scatters there (Henyey-Greenstein); the path to wherever the ray goes
+        // next is absorbed (Beer-Lambert)
+        if (med_s > 0.0 || med_a.x + med_a.y + med_a.z > 0.0) {{
+            let seg = select(1e30, r.x, r.y >= 0.0);
+            var fly = 1e30;
+            if (med_s > 0.0) {{ fly = -log(max(rand(), 1e-7)) / med_s; }}
+            if (fly < seg) {{
+                // past the scattering budget the path ends where it would scatter (the
+                // light it would carry on is dropped, as a path past max_bounces is)
+                if (n_scat >= max_s) {{ terminated = true; break; }}
+                n_scat = n_scat + 1u;
+                thr = thr * exp(-med_a * fly);
+                ro = ro + rd * fly;
+                color = color + thr * medium_direct(med_obj, ro, rd, med_g, med_a + vec3<f32>(med_s), med_ior);
+                rd = sample_hg(rd, med_g);
+                see_bg = false;
+                prev_pdf = 0.0;
+                if (bounce >= 1u) {{
+                    let rr_m = max(max(thr.x, max(thr.y, thr.z)), 0.05);
+                    if (rand() > rr_m) {{ terminated = true; break; }}
+                    thr = thr / rr_m;
+                }}
+                continue;
+            }}
+            if (r.y >= 0.0) {{ thr = thr * exp(-med_a * seg); }}
+        }}
         if (r.y < 0.0) {{
+            if (AOV && bounce == 0u) {{ alb0 = min(background(rd), vec3<f32>(1.0)); }}
             if (see_bg && (bounce == 0u || sky_on)) {{ color = color + thr * background(rd); }}
             else if (!see_bg && sky_on) {{ color = color + thr * light_background(rd); }}
             terminated = true;
@@ -2137,15 +2332,33 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         let m0 = mt.a;
         let m1 = mt.b;
         let m2 = mt.c;
+        if (AOV && bounce == 0u) {{
+            nrm0 = n;
+            alb0 = select(vec3<f32>(1.0), clamp(m0.xyz, vec3<f32>(0.0), vec3<f32>(1.0)), m2.x >= 0.99);
+        }}
         if (m2.x >= 0.99) {{
             thr = thr * medium;
             medium = vec3<f32>(1.0);
-            color = color + thr * shade_surface(obj, p, rd, n);
+            // an opaque object inside the medium (a core in cloudy glass): the path stays in
+            // it after the bounce; one outside it ends it (a ray that lost its exit)
+            if ((med_s > 0.0 || med_a.x + med_a.y + med_a.z > 0.0) && eval_obj(med_obj, p) >= 0.0) {{
+                med_a = vec3<f32>(0.0);
+                med_s = 0.0;
+            }}
+            var shade = shade_surface(obj, p, rd, n);
+            // an emitter reached by a diffuse bounce keeps the share the light sample didn't take
+            let em_row = MAT[MAT_ROWS * obj + 4u].w;
+            if (prev_pdf > 0.0 && em_row > 0.5) {{
+                let pl = emitter_pdf(u32(env(4u).w) + 2u * (u32(em_row) - 1u), prev_p, rd);
+                shade = shade - m1.xyz * power_mis(pl, prev_pdf);
+            }}
+            color = color + thr * shade;
             // the low-resolution look (C[158]): direct light and ambient only, no bounce
             if (C[158] > 0.5) {{ terminated = true; break; }}
         }} else {{
             color = color + thr * m1.xyz;
         }}
+        prev_pdf = 0.0;
         var rr_scale = 1.0;
         if (bounce >= 1u) {{
             let rr_p = max(max(thr.x, max(thr.y, thr.z)), 0.05);
@@ -2180,7 +2393,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
                 thr = thr * (vec3<f32>(1.0) - refl) / max(1.0 - refl_p, 1e-6);
                 rd = rd_refr;
                 ro = p - nl * {bias};
-                if (entering) {{ medium = m0.xyz; }} else {{ thr = thr * m0.xyz; medium = vec3<f32>(1.0); }}
+                let vol = MAT[MAT_ROWS * obj + 4u];    // (scatter, attenuation distance, g, 0)
+                if (vol.x > 0.0 || vol.y > 0.0) {{
+                    // a medium: absorbed along the way (or not at all, with no
+                    // attenuation distance) instead of tinted once on the way out
+                    if (entering) {{
+                        med_s = vol.x;
+                        med_g = vol.z;
+                        med_obj = obj;
+                        med_ior = m2.y;
+                        med_a = vec3<f32>(0.0);
+                        if (vol.y > 0.0) {{ med_a = -log(max(m0.xyz, vec3<f32>(1e-4))) / vol.y; }}
+                    }} else {{
+                        med_a = vec3<f32>(0.0);
+                        med_s = 0.0;
+                    }}
+                    medium = vec3<f32>(1.0);
+                }} else if (entering) {{ medium = m0.xyz; }} else {{ thr = thr * m0.xyz; medium = vec3<f32>(1.0); }}
             }}
         }} else if (m0.w > 0.5) {{
             let cos_i = max(dot(n, -rd), 0.0);
@@ -2196,29 +2425,46 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             // coat * Fresnel (F0 0.04), so neither branch is reweighted; with no coat no
             // random number is drawn
             see_bg = false;
-            var coat_hit = false;
+            var coat_p = 0.0;
             if (m2.z > 0.0) {{
                 let cos_c = max(dot(n, -rd), 0.0);
-                coat_hit = rand() < m2.z * (0.04 + 0.96 * pow(max(1.0 - cos_c, 0.0), 5.0));
+                coat_p = m2.z * (0.04 + 0.96 * pow(max(1.0 - cos_c, 0.0), 5.0));
             }}
+            // the emitters' light on the diffuse lobe (the coat's glossy lobe is left to its own ray)
+            if (n_emit > 0u && m0.x + m0.y + m0.z > 0.0) {{
+                color = color + thr * rr_scale * emitter_direct(p, n, m0.xyz, 1.0 - coat_p);
+            }}
+            var coat_hit = false;
+            if (m2.z > 0.0) {{ coat_hit = rand() < coat_p; }}
             if (coat_hit) {{
                 rd = normalize((1.0 - m2.w) * (rd - 2.0 * dot(n, rd) * n) + m2.w * cosine_hemisphere(n));
             }} else {{
                 rd = cosine_hemisphere(n);
                 thr = thr * m0.xyz;
+                prev_p = p;
+                prev_pdf = (1.0 - coat_p) * max(dot(n, rd), 0.0) / 3.14159265359;
             }}
             ro = p + n * {bias};
         }}
         thr = thr * rr_scale;
+        bounce = bounce + 1u;
     }}
-    if (!terminated) {{ color = color + thr * select(light_background(rd), background(rd), see_bg); }}
-    if (OVERLAYS && C[70] > 0.5) {{ color = overlay(cam, rd0, t0, color); }}
+    // a path that ran out of bounces still inside a medium hasn't escaped: it adds nothing
+    // (adding the backdrop would skip the glass still to cross)
+    let in_medium = med_s > 0.0 || med_a.x + med_a.y + med_a.z > 0.0;
+    if (!terminated && !in_medium) {{ color = color + thr * select(light_background(rd), background(rd), see_bg); }}
+    if (OVERLAYS && C[70] > 0.5) {{
+        color = overlay(cam, rd0, t0, color);
+        // the denoiser keeps what its albedo guide shows: draw the overlay there too
+        if (AOV) {{ alb0 = clamp(overlay(cam, rd0, t0, alb0), vec3<f32>(0.0), vec3<f32>(1.0)); }}
+    }}
     if (color.x == color.x && color.y == color.y && color.z == color.z) {{
         // Welford: M2 = sum (x - mean_prev)(x - mean_new), so variance = M2 / (n - 1).
         // M2.w: the first sample's camera-ray object + 1 (0: none), for the pick tint.
         let old = OUT[idx];
         let sum = old.xyz + color;
         OUT[idx] = vec4<f32>(sum, old.w + 1.0);
+        {aov_store}
         if (old.w > 0.0) {{
             let mean_old = old.xyz / old.w;
             let mean_new = sum / (old.w + 1.0);
@@ -2338,7 +2584,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                lists: bool = False, shadows: bool = False, glass: bool = False,
                glass_lists: bool = True, relaxed: bool = False, cuts: bool = False,
                overlays: bool = False, hdri: bool = False, paint: bool = False,
-               paint_tex: bool = False, printing: bool = False) -> str:
+               paint_tex: bool = False, printing: bool = False, aov: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
     every group's functions, the field, and the kernel. ``cuts`` and
@@ -2346,7 +2592,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     without them a kernel ignores C[40 ...] but the pick. ``hdri`` binds an
     HDRI (binding 11) for the shading kernels' sky and ambient. ``paint``
     compiles in the materials' paints, ``paint_tex`` their textures (binding 12).
-    ``printing`` (path only) compiles in the printability tints (bindings 13, 14)."""
+    ``printing`` (path only) compiles in the printability tints (bindings 13, 14); ``aov``
+    (path only) the denoiser's albedo and normal guides (binding 15)."""
     parts = [wgsl_emit.PRELUDE]
     cases = raw_cases = ""
     for g in layout.groups:
@@ -2369,7 +2616,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     tiles = _TILES_WRITE if kind == "tiles" else (_TILES_READ if kind == "trace" else "")
     printing = printing and pathing
     if pathing:
-        tiles = _PATH_BINDINGS + (_PRINT_BINDINGS if printing else "")
+        tiles = _PATH_BINDINGS + (_PRINT_BINDINGS if printing else "") + (_AOV_BINDINGS if aov else "")
     head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
                             shade_bindings=_SHADE_BINDINGS if kind in ("shade", "path") else "")
     shadowing = (shadows and kind == "shade") or pathing
@@ -2389,7 +2636,9 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             f"const OVERLAYS: bool = {'true' if overlays else 'false'};\n"
             f"const SKY_MAP: bool = {'true' if hdri and kind in ('shade', 'path') else 'false'};\n"
             f"const PAINT: bool = {'true' if paint and kind in ('shade', 'path') else 'false'};\n"
-            f"const PRINT: bool = {'true' if printing else 'false'};\n")
+            f"const PRINT: bool = {'true' if printing else 'false'};\n"
+            f"const AOV: bool = {'true' if aov and pathing else 'false'};\n"
+            f"const MAT_ROWS: u32 = {MAT_ROWS}u;\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
     if kind in ("shade", "path"):
         # The shading kernel only needs the raw per-object fields, not the BVH.
@@ -2418,7 +2667,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
         if pathing:
             main += _PRINT_FN if printing else _PRINT_STUB
         main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP,
-                                   print_store="OVL[idx] = tint0;" if printing else "") if pathing
+                                   print_store="OVL[idx] = tint0;" if printing else "",
+                                   aov_store=_AOV_STORE if aov else "") if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
         field = ""

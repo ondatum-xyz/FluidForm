@@ -62,6 +62,12 @@ SUITE_TAGS = {"slow", "gpu", "needs_gpu", "macos", "timing"}
 
 SUITES: list[dict] = [
     {
+        "name":    "release",
+        "file":    "test_release.py",
+        "desc":    "PyPI release: Tests/ci_release.py (version, changelog notes, tag check), release.yml (trusted publishing, TestPyPI before PyPI, a dry run uploads X.Y.Z.devN, PyPI and the Release only from a tag push, the TestPyPI wheel hash-checked, actions pinned to SHAs, the wheel smoke-tested on three OSes), README links absolute for PyPI, setup.cfg project URLs and PEP 639 licence",
+        "timeout": 60,
+    },
+    {
         "name":    "docs_site",
         "file":    "test_docs_site.py",
         "desc":    "Documentation site: the nav lists every manual page, the API reference covers fluidform.__all__, every public name has a docstring, links resolve (plus mkdocs build --strict when MkDocs is installed)",
@@ -165,9 +171,42 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "volumetric_scattering",
+        "file":    "test_volumetric_scattering.py",
+        "desc":    "Glass media (set_medium): the material, scene files and the shader's fifth material row; legacy glass still tints once; Beer-Lambert through a slab in the preview and the path tracer; a white furnace; the scattering bounce budget (no backdrop for a path cut off inside a medium); single scattering against a NumPy integral for g = 0 and +-0.5 in linear radiance (render checks need wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
+        "name":    "emissive_nee",
+        "file":    "test_emissive_nee.py",
+        "desc":    "Emissive objects as lights in the path tracer: the emitter rows (opaque, emissive, drawn, bounded; boxes and pick probabilities); the closed-form irradiance under a sphere lamp; unbiased against BSDF rays alone; under half their noise at 16 samples; the session follows set_tree and set_hidden (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
+        "name":    "denoise",
+        "file":    "test_denoise.py",
+        "desc":    "Open Image Denoise for path-traced renders: argument checks and the missing-package message; the first-surface albedo and normal guides (diffuse, glass, backdrop); guides leave the accumulation unchanged; error under half at 8 samples with the brightness kept; the live session denoises at 16, 32, ... samples; the Render tab toggle (needs wgpu and pyoidn)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_march",
         "file":    "test_wgsl_march.py",
         "desc":    "WGSL sphere tracer on a roughened sphere and a close-up Box-Gyroid against a brute-force march: no ray steps through the surface, hits lie on it, no radial falloff (needs wgpu)",
+        "timeout": 900,
+    },
+    {
+        "name":    "wgsl_finishes",
+        "file":    "test_wgsl_finishes.py",
+        "desc":    "Production finishes (#221): FDM, powder bed, resin and machined surfaces as a render-only Finish node; NumPy = WGSL, to_ir/exports/grid bake untouched, the surface within its bound, no ray through it against a brute-force march, set_finish in a Scene and in scene files (rendering checks need wgpu)",
+        "timeout": 900,
+    },
+    {
+        "name":    "production_limits",
+        "file":    "test_production_limits.py",
+        "desc":    "Production limits (#221): each finish's limits; check_production flags overhangs, thin walls, narrow gaps, trapped powder or resin and a mill's undercuts, corners and depth; the as-made mill shape only adds material; the renderer's tint and as-made tree follow the check; limits in scene records; optimise_for_production passes each method's check and leaves the original",
         "timeout": 900,
     },
     {
@@ -197,6 +236,12 @@ SUITES: list[dict] = [
         "desc":    "The editor's view state in the WGSL renderer: slice and build-volume cuts, cut faces, the frame/floor/slice overlay, occlusion, the picked object's tint, from_scene.editor, oob_mode 0/1/2 on box and cylinder volumes (#285) (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
+    },
+    {
+        "name":    "gpu_backends",
+        "file":    "test_gpu_backends.py",
+        "desc":    "Vulkan / Direct3D 12 support without those backends: the DXC warning only for a D3D12 adapter (never with Vulkan forced), the golden comparison's pixel slack and its per-pixel cap, the HDRI sky's looser tolerance on software adapters only",
+        "timeout": 120,
     },
     {
         "name":    "wgsl_hdri",
@@ -626,6 +671,24 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue309_lattice_export",
+        "file":    "test_issue309_lattice_export.py",
+        "desc":    "Issue #309: error-bounded simplification (sphere within tolerance, box and gyroid, genus kept); block meshing welds watertight to the one-piece mesh; voxel=; 3MF (mm, named coloured objects, Z-up, deterministic, rebuilds); analytic STEP for cone, torus, pipe and capsule with every edge used once each way and outward sphere faces; mixed STEP (exact envelope, tessellated lattice); records keep tolerance and voxel",
+        "timeout": 600,
+    },
+    {
+        "name":    "issue310_build_record",
+        "file":    "test_issue310_build_record.py",
+        "desc":    "Issue #310: record=True on every export writes a build record (software and commit, settings, scene, file hashes, mesh stats); verify and rebuild match for STL, multi-material STL, analytic and tessellated STEP (FILE_NAME left out of STEP hashes); a changed file fails verify; a CustomSDF or grid edit makes it not rebuildable, named; record=path; the CLI exit codes; the geometry hash ignores the camera",
+        "timeout": 300,
+    },
+    {
+        "name":    "issue311_lattice_metrics",
+        "file":    "test_issue311_lattice_metrics.py",
+        "desc":    "Issue #311: analyse_lattice against known answers: 2 mm slab thickness and surface density, a sealed 4 mm pore (closed, sized, its volume), gyroid minimal-surface area (Schoen's 3.0915/a), the manual's gyroid solid fractions, sizes scaling with the period, grid-lattice struts and cell-centre pore, a Scene target, report/errors",
+        "timeout": 300,
+    },
+    {
         "name":    "issue98_printability_controls",
         "file":    "test_issue98_printability_controls.py",
         "desc":    "Issue #98: Build tab (Printability overlay settings and Analyse, Printed Objects mask, Export files), Shortcuts list, Title Case labels across every tab, Render Quality Bounces slider",
@@ -657,10 +720,40 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "displacement_maps",
+        "file":    "test_displacement_maps.py",
+        "desc":    "Height-map displacement (GeometryObject.displace, fluidform.textures): patterns in [0, 1] and seamless, text and pictures placed once; a flat map moves the facing face by exactly depth; planar, triplanar and cylindrical mappings; a 1-Lipschitz lower bound on the true distance on four shapes (brute force); continuous across the cylindrical seam; bounds, scene-file round trip, STL reaches radius + depth; WGSL matches NumPy and a render shows the texture",
+        "timeout": 600,
+    },
+    {
         "name":    "issue114_s1_materials_loads",
         "file":    "test_issue114_s1_materials_loads.py",
         "desc":    "Issue #114 S1: mechanical material library and constants; supports, forces, pressure and gravity rasterised onto voxel-grid nodes (face support, force sums, pressure = p*pi*r^2, rho*V*g); Scene -> SceneVoxelizer -> per-object densities -> solver_arrays()",
         "timeout": 300,
+    },
+    {
+        "name":    "issue114_s2_fea",
+        "file":    "test_issue114_s2_fea.py",
+        "desc":    "Voxel linear-elastic FEA (#114 S2/S3): brick element, patch test, cantilever vs Timoshenko, plate with a hole vs Kirsch, thick cylinder vs Lame, multigrid vs Jacobi, analyse() from parts with two materials (each voxel's own yield) and gravity",
+        "timeout": 600,
+    },
+    {
+        "name":    "issue114_s4_lattice",
+        "file":    "test_issue114_s4_lattice.py",
+        "desc":    "Stress-graded lattices (#114 S4): density curves, periodic unit-cell homogenisation (solid cell exact, converged, stiffer than a finite block, gyroid matches the stored Gibson-Ashby fit), fully stressed grading of a cantilever block to a target safety, infeasible overloads reported, solid skin, graded shape follows the density, kept regions solid in the exported part, fit cache keyed on settings and Poisson's ratio, gravity scaled by the graded density",
+        "timeout": 600,
+    },
+    {
+        "name":    "issue114_s5_topology",
+        "file":    "test_issue114_s5_topology.py",
+        "desc":    "SIMP topology optimisation (#114 S5): sensitivities vs finite differences through the filter, projection and overhang filter; the classic cantilever converges crisp, symmetric and on volume; keep/avoid regions; the overhang filter leaves no unsupported voxel; the result as a 1-Lipschitz distance-field shape with the design's stiffness; self-weight scaled by the design density",
+        "timeout": 900,
+    },
+    {
+        "name":    "issue114_s6_overlay",
+        "file":    "test_issue114_s6_overlay.py",
+        "desc":    "Stress overlay and Build tab Structure section (#114 S6): the colour ramp; field_at reads stress at world points, the solid voxel at the surface; show_stress paints the part red at the root fibres and blue at the tip and the scene's materials carry it; Analyse solves on a worker thread and fills the readouts, Show Stress toggles the paint, an edited part drops its analysis, failures show as text; a headless render shows the colours",
+        "timeout": 600,
     },
     {
         "name":    "example_basic_new",
@@ -672,6 +765,18 @@ SUITES: list[dict] = [
         "name":    "example_pipes",
         "file":    "test_example_pipes.py",
         "desc":    "Basic pipes example: Pipe wall/bore and tilted pipe on the plate, hollow Spline open along its bore and at both ends with a solid wall, branching Spline union and crotch, PipeNetwork pipes per edge and joints only where edges meet, objects build in seconds",
+        "timeout": 300,
+    },
+    {
+        "name":    "porous_implant",
+        "file":    "test_porous_implant.py",
+        "desc":    "Porous implant design studies (issue #314): each scaffold zone and the cage at its target porosity; pore size, printable struts, rim denser than core (analyse_lattice); every pore open, no closed pockets; cage walls solid, window open top to bottom, tool hole empty; the cut; the scene",
+        "timeout": 300,
+    },
+    {
+        "name":    "cold_plate",
+        "file":    "test_cold_plate.py",
+        "desc":    "Lattice cold plate (issue #313): each gyroid zone at its target porosity, thicker walls over the die; struts and powder-removal pores pass; the reduced-order model (fin efficiency, coolant floor, Ergun growth with flow, Shah & London parallel-plate limit); plenums open, port bores through, base solid, zones meet at the hot-spot radius, the cut takes the lid off; the scene",
         "timeout": 300,
     },
     {
@@ -791,6 +896,12 @@ SUITES: list[dict] = [
         "timeout": 30,
         "runner":  "pytest",
     },
+    {
+        "name":    "issue312_medical",
+        "file":    "test_issue312_medical.py",
+        "desc":    "Medical imaging volumes as SDFs: NIfTI-1 and DICOM read built in (explicit/implicit VR, sequences skipped, slice order, flipped axes, HU, uneven spacing), anisotropic PixelSpacing, gantry-tilted/sheared stacks resampled, mixed orientations refused, ImportError naming the medical extra, crop/resample/smooth, ScanObject within half a voxel of a CT phantom's exact distance and a lower bound on the distance to its own surface, keep_largest/fill_holes/band, orientation, lattice CSG, the CT vertebra example",
+        "timeout": 300,
+    },
 ]
 
 # ---------------------------------------------------------------------------
@@ -874,14 +985,17 @@ def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
     if result.returncode == 0:
         return "pass"
     else:
-        if not verbose and result.stdout:
-            # Show last 40 lines of output on failure for context
-            lines = result.stdout.decode(errors="replace").splitlines()
-            excerpt = lines[-40:] if len(lines) > 40 else lines
-            print("    ┌─ last output ─────────────────────────────")
-            for ln in excerpt:
-                print(f"    │ {ln}")
-            print("    └───────────────────────────────────────────")
+        if not verbose:
+            # Show the last 40 lines of each stream on failure for context
+            # (a suite that raises leaves its traceback on stderr)
+            for label, stream in (("last output", result.stdout), ("stderr", result.stderr)):
+                lines = (stream or b"").decode(errors="replace").splitlines()
+                if not lines:
+                    continue
+                print(f"    ┌─ {label} " + "─" * (40 - len(label)))
+                for ln in lines[-40:]:
+                    print(f"    │ {ln}")
+                print("    └───────────────────────────────────────────")
         return "fail"
 
 

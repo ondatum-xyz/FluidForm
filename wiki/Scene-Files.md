@@ -70,7 +70,7 @@ The panel has no Load button. Load a file with `load_scene`. See [Controls Panel
 | Camera | Position and target. |
 | Theme | Name and `use_gradient`. `background_color` only when the script set one. |
 | Lights | All three: position, colour, intensity, type. |
-| Objects | Class, constructor attributes, `name`, `enabled`, material (clear coat included) and the operator chain. |
+| Objects | Class, constructor attributes, `name`, `enabled`, `printed`, material (clear coat included) and the operator chain. |
 
 ### Object types
 
@@ -90,7 +90,7 @@ Every operator applied to an object is saved, in order, and replayed on load.
 | Group | Operators |
 |---|---|
 | CSG | `union`, `subtraction`, `intersection`. The other operand is saved inside the entry, with its own chain. |
-| Deformations | `apply_twist`, `apply_bend`, `apply_shear`, `surface_roughen` |
+| Deformations | `apply_twist`, `apply_bend`, `apply_shear`, `surface_roughen`, `displace` (patterns, text and image files; not array height maps) |
 | Patterns | `tile`, `apply_pattern_linear`, `apply_pattern_grid`, `apply_pattern_circular` |
 | Shells | `as_surface`, `thicken` |
 

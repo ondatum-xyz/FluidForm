@@ -1,4 +1,5 @@
 import logging
+import copy
 import os
 import contextlib
 
@@ -30,6 +31,7 @@ log = logging.getLogger("fluidform")
 # from that grid's grid_min/grid_max (or bounds_min/bounds_max).
 _GRID_BACKED_TYPE_NAMES = {
     'Polyhedron', 'Spline', 'Sweep', 'LineSegments', 'RevolutionSolid', 'MeshObject',
+    'ScanObject',
 }
 
 
@@ -856,6 +858,9 @@ class Scene:
         # rt_motion_max_bounces : depth for the cheap motion preview used
         #                         while the camera is panning / zooming.
         self.rt_max_bounces        = 3
+        # rt_denoise : the viewer denoises the path-traced picture as it refines (Open Image
+        # Denoise, the ``denoise`` extra): False, True ("high") or "balanced" / "fast".
+        self.rt_denoise            = False
         self.rt_motion_max_bounces = 1
 
         # Phase 8: RT dynamic scene support.
@@ -1777,17 +1782,27 @@ class Scene:
     # ── Phase 13: STEP / BREP Export ─────────────────────────────────────────
 
     def export_step(self, path: str, resolution: int = 128,
-                    analytic: bool | None = None) -> bool:
+                    analytic: bool | str | None = None, record=False,
+                    tolerance: float | None = None, voxel: float | None = None) -> bool:
         """Export the scene to a STEP (.step / .stp) file.
 
         Two export strategies are available:
 
         **Analytic path** (``analytic=True`` or auto-detected)
           Writes exact B-Rep geometry (centre and orientation applied) for
-          scenes composed entirely of unmodified ``Box``, ``Sphere``, and
-          ``Cylinder`` primitives.  No external dependencies required.
+          scenes composed entirely of unmodified primitives: ``Box``,
+          ``Sphere``, ``Cylinder``, ``Cone`` (a frustum), ``Torus``, ``Pipe``
+          and ``Capsule``.  No external dependencies required.
           CSG-combined/deformed objects and unsupported primitive types are
           skipped and named in a ``[StepWriter] SKIPPED`` line.
+
+        **Mixed** (``analytic="mixed"``)
+          Exact solids for the objects the analytic path can write, and the
+          rest (a lattice, a CSG body) meshed and written as tessellated
+          solids in the same file: a lattice part's envelope opens in CAD as
+          editable faces, the lattice beside it as a faceted body. They are
+          separate, overlapping bodies; union them in CAD for one. With grid
+          edits pending it falls back to the tessellated path.
 
         Grid-level edits (``shell``, ``offset``, ``bool_*``, filters …)
         live only in the baked SDF grid, which the analytic writer can't
@@ -1813,13 +1828,49 @@ class Scene:
         ----------
         path       : str   — output file path (e.g. ``"scene.step"``).
         resolution : int   — voxel resolution for the tessellated path (default 128).
-        analytic   : bool or None — force analytic (True), tessellated (False),
-                     or auto-detect (None).
+        analytic   : bool, "mixed" or None — force analytic (True), tessellated
+                     (False), exact where possible and tessellated for the rest
+                     ("mixed"), or auto-detect (None).
+        tolerance  : float — simplify the tessellated mesh to this many mm off
+                     the sampled surface (``MarchingCubes.export_sdf_to_stl``):
+                     far fewer faces for CAD to read.
+        voxel      : float — sample spacing in mm for the tessellated mesh,
+                     instead of ``resolution``.
+        record     : bool or str — also write a build record
+                     (``fluidform.build_record``): True for
+                     ``<path>.build.json``, or a path.
 
         Returns
         -------
         bool — True only if a STEP file with at least one solid was written.
         """
+        ok = self._export_step(path, resolution, analytic, tolerance, voxel)
+        if ok and record:
+            import os
+            from .build_record import record_export
+            from .marching_cubes import _mesh_settings
+            record_export(self, [path], dict({"kind": "step", "file": os.path.basename(path),
+                                              "resolution": int(resolution), "analytic": analytic},
+                                             **_mesh_settings(tolerance, voxel)), record)
+        return ok
+
+    @contextlib.contextmanager
+    def _switched_off(self, objects):
+        """Within this block the given (enabled) objects are disabled."""
+        objects = [o for o in objects if getattr(o, "enabled", True)]
+        for o in objects:
+            o.enabled = False
+        if objects:
+            self.sync_objects_to_gpu()
+        try:
+            yield
+        finally:
+            for o in objects:
+                o.enabled = True
+            if objects:
+                self.sync_objects_to_gpu()
+
+    def _export_step(self, path: str, resolution: int, analytic, tolerance=None, voxel=None) -> bool:
         from .step_writer import write_scene_step, step_unsupported_reason
 
         # Class name alone isn't enough: a Box with a subtraction() is still
@@ -1829,6 +1880,15 @@ class Scene:
             for obj in self.objects if getattr(obj, "enabled", True)
         )
 
+        if analytic == "mixed":
+            if self._grid_edits:
+                log.warning("[export_step] grid edits are pending, so the part can't be split into "
+                            "exact and tessellated solids: writing it tessellated.")
+                analytic = False
+            else:
+                return self._export_step_mixed(path, resolution, tolerance, voxel)
+        elif isinstance(analytic, str):
+            raise ValueError(f"analytic must be True, False, None or 'mixed', not {analytic!r}")
         use_analytic = analytic if analytic is not None else (all_supported and not self._grid_edits)
 
         if use_analytic:
@@ -1857,13 +1917,28 @@ class Scene:
 
         from .marching_cubes import MarchingCubes
         from .step_writer import write_mesh_step
-        mesh = MarchingCubes.mesh_scene(self, resolution)
+        mesh = MarchingCubes.mesh_scene(self, resolution, tolerance=tolerance, voxel=voxel)
         if mesh is None:
             log.warning("[export_step] MarchingCubes produced no mesh — nothing written.")
             return False
         ok = write_mesh_step(mesh, path, name=self.name or "Scene")
         if not ok:
             log.warning("[export_step] The mesh has no closed bodies — nothing written.")
+        return ok
+
+    def _export_step_mixed(self, path, resolution, tolerance, voxel) -> bool:
+        from .marching_cubes import MarchingCubes
+        from .step_writer import step_unsupported_reason, write_mixed_step
+        live = [o for o in self.objects if getattr(o, "enabled", True)]
+        exact = [o for o in live if step_unsupported_reason(o) is None]
+        rest = [o for o in live if step_unsupported_reason(o) is not None]
+        mesh = None
+        if rest:
+            with self._switched_off(exact):
+                mesh = MarchingCubes.mesh_scene(self, resolution, tolerance=tolerance, voxel=voxel)
+        ok = write_mixed_step(exact, mesh, path, name=self.name or "Scene")
+        if not ok:
+            log.warning("[export_step] Nothing to write.")
         return ok
 
     # -------------------------------------------------------------------------
@@ -2380,7 +2455,8 @@ class Scene:
         something."""
         return self._viewer.idle and not self.camera.is_over_ui
 
-    def render_image(self, samples=64, res=None, camera=None, bounces=None, seed=0, backend=None):
+    def render_image(self, samples=64, res=None, camera=None, bounces=None, seed=0, backend=None,
+                     denoise=False):
         """Path-trace the scene to an image: float32 (H, W, 3) in [0, 1], top row first.
 
         Works on a headless Scene (no window needed). ``camera`` is a ``Camera`` or
@@ -2390,9 +2466,20 @@ class Scene:
         repeatable for a ``seed``; it raises where wgpu has no adapter or the scene has a
         part it can't draw (``viewer.unsupported``). ``backend`` is kept for old scripts
         ("wgsl" only; "taichi" raises).
+
+        ``denoise`` runs Intel Open Image Denoise over the result, guided by each pixel's
+        albedo and normal (``fluidform.denoise``; ``pip install fluidform[denoise]``): True
+        for its "high" quality, or "balanced" / "fast". A few dozen samples then give a clean
+        picture; it raises ``ImportError`` without the package.
         """
         from . import viewer
         from .ir import wgsl_run
+        quality = ("high" if denoise is True else denoise) if denoise else None
+        if quality is not None:
+            from . import denoise as dn
+            if quality not in dn.QUALITIES:
+                raise ValueError(f"denoise must be True, False or one of {dn.QUALITIES}")
+            dn._oidn()                  # fail before rendering, not after
         if backend is not None:
             viewer.resolve_backend(backend, True)
         if camera is None:
@@ -2410,7 +2497,8 @@ class Scene:
         self.sync_objects_to_gpu(_keep_grid_edits=True)
         ws, mats, lights, env = wgsl_inputs(self)
         img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
-                            max_bounces=bounces, seed=int(seed), low=self.render_mode == "low")
+                            max_bounces=bounces, seed=int(seed), low=self.render_mode == "low",
+                            denoise=quality)
         return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
 
     def save_image(self, path, **kw):
@@ -2650,6 +2738,7 @@ class Scene:
                 # the last CSG, so undo can't strip earlier operators.
                 "ir": (tuple(obj._ir_ops), tuple(obj._ir_calls), vars(obj).get("SDF"),
                        obj.csg_type, obj.csg_other, obj.csg_k),
+                "finish": None if getattr(obj, "finish", None) is None else copy.copy(obj.finish),
             })
         return snapshot
 
@@ -2669,6 +2758,8 @@ class Scene:
             if snap is None:
                 continue
             _apply_material(obj, snap["material"])
+            if "finish" in snap:
+                obj.finish = None if snap["finish"] is None else copy.copy(snap["finish"])
             for attr, val in snap["attrs"].items():
                 if not hasattr(obj, attr):
                     continue

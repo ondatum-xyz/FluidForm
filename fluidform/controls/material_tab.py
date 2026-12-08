@@ -61,6 +61,9 @@ def draw(gui, renderer, state):
             radiance    = (new_rr, new_rg, new_rb),
             coat        = mat.coat,              # no sliders for these: keep them
             coat_roughness = mat.coat_roughness,
+            attenuation_distance = mat.attenuation_distance,
+            scatter     = mat.scatter,
+            anisotropy  = mat.anisotropy,
         )
         # Phase 21 (#38): material-only edit — cheap path bulk-uploads just
         # the material struct fields and skips BVH/grid invalidation (no

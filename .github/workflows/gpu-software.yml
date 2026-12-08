@@ -1,0 +1,111 @@
+name: GPU (Vulkan and Direct3D 12, software)
+
+# The renderer on the two backends the Metal job can't reach, on GitHub-hosted
+# runners with software adapters: Vulkan through Mesa's lavapipe on Linux and
+# Direct3D 12 through Microsoft's WARP on Windows. Neither runner has a GPU.
+# What this checks is the backend: naga's translation of the WGSL to SPIR-V
+# and to HLSL, each backend's limits, buffer layouts and read-back. It does
+# not check NVIDIA, AMD or Intel drivers, or speed.
+#
+# Hosted runners are free on this public repository and run nothing on the
+# maintainer's machines, so this runs for every PR, drafts and forks included.
+
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths-ignore: ["**.md", "Docs/**", "wiki/**", "Renders/**", "LICENSE", "mkdocs.yml", "requirements-docs.txt", ".github/workflows/docs.yml"]
+  pull_request:
+    paths-ignore: ["**.md", "Docs/**", "wiki/**", "Renders/**", "LICENSE", "mkdocs.yml", "requirements-docs.txt", ".github/workflows/docs.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpu-software-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+  # The Windows console is cp1252; the runner prints box-drawing characters.
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  gpu:
+    name: ${{ matrix.backend }} (${{ matrix.adapter }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            backend: Vulkan
+            adapter: lavapipe
+          - os: windows-2022
+            backend: D3D12
+            adapter: WARP
+    env:
+      # wgpu-py takes the backend from this; FluidForm asks for no other.
+      WGPU_BACKEND_TYPE: ${{ matrix.backend }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Mesa's Vulkan drivers (lavapipe)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 vulkan-tools xvfb
+
+      # pytest 9.2.0 dies at session start on Python 3.10; kept the same
+      # everywhere for one set of pins.
+      - run: pip install -q --upgrade pip && pip install -q -e . "pytest<9.2"
+
+      - name: Check the adapter
+        id: adapter
+        run: python Tests/gpu_adapter_check.py "${{ matrix.backend }}"
+
+      - name: Check the scene grid (bake, lookup, render)
+        if: steps.adapter.outcome == 'success'
+        env:
+          FLUIDFORM_CHECK_OUT: check-out
+        run: python Tests/gpu_adapter_check.py --grid
+
+      - name: Keep the grid check's renders
+        if: (success() || failure()) && steps.adapter.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: grid-check-${{ matrix.backend }}
+          path: check-out/
+          if-no-files-found: ignore
+
+      # Every suite that renders or evaluates on wgpu: the gpu-tagged ones and
+      # the WGSL ones, less those that are slow, macOS-only or timed. A software
+      # adapter is many times slower than a GPU: 30 minutes a suite.
+      - name: GPU suites
+        if: (success() || failure()) && steps.adapter.outcome == 'success'
+        run: |
+          suites=$(python Tests/gpu_adapter_check.py --suites)
+          echo "$suites"
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a python Tests/run_tests.py --timeout 1800 $suites
+          else
+            python Tests/run_tests.py --timeout 1800 $suites
+          fi
+
+      # The goldens are Metal's renders: allow 0.1% of pixels (65 of 256 x 256)
+      # past the per-pixel limit for the backends' last-bit differences, each
+      # by at most FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX (default 0.25). The mean
+      # error is held to the usual limit.
+      - name: Golden images
+        if: (success() || failure()) && steps.adapter.outcome == 'success'
+        env:
+          FLUIDFORM_GOLDEN_PIXEL_SLACK: "0.001"
+        run: python -m pytest Tests/test_goldens.py -q

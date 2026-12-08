@@ -37,7 +37,7 @@ python Tests/run_examples_headless.py
 3. `Basic/example_transforms.py` — placing, rotating, warping and repeating
 4. `Basic/example_materials.py` — how objects look
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
-6. `Basic/example_noise.py` — surface noise
+6. `Basic/example_noise.py` — surface noise (and `Features/example_surface_textures.py` for designed textures)
 7. `Basic/example_pipes.py`, `Basic/example_evolving_section.py`, `Basic/example_fractal_manifold.py`, `Basic/example_pipe_fittings.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
 8. `Basic/example_grid_edits.py`, `Basic/example_slicing.py`, `Basic/example_printability.py`, `Basic/example_min_feature.py`, `Basic/example_export.py` — editing, inspecting, checking and exporting a part
 9. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
@@ -370,6 +370,43 @@ the overhang overlay; `--render PATH` path-traces it headless. Three
 `CustomSDF` objects (WGSL plus NumPy): the link, and the actuators and
 cable bundle as unprinted references.
 
+### `Advanced/example_porous_implant.py`
+**Porous Implant Design Studies**: two Ti-6Al-4V lattice parts of the kind
+printed for bone ingrowth. A 10 x 12 mm **graded scaffold** of skeletal
+gyroid, three radial zones stepping from 50% porosity at the rim to 66% in
+the core; and a 26 x 10 x 11 mm (10 mm tall) **interbody cage**, a solid frame with a
+tool hole round a lattice core open top and bottom. Each zone's thickness is
+solved for its target porosity, then `analyse_lattice` measures it: pores
+0.74-0.91 mm and struts 0.34-0.46 mm (median), every pore open, no closed
+pockets, against typical published targets (porosity 50-80%, pores
+0.3-1.0 mm, struts at least 0.3 mm). `--report` prints the table and the
+checks; `--cut` shows the scaffold's grading in section. **Design studies,
+not medical devices**: nothing here is tested, cleaned, sterilised or
+cleared.
+
+### `Advanced/example_cold_plate.py`
+**Lattice Cold Plate**: a 60 x 60 x 8 mm copper liquid cold plate for a
+300 W package on a 40 x 40 mm die. Water crosses a 4 mm skeletal-gyroid
+cavity from one plenum to the other. The gyroid ties base to lid, but only
+the base is heated, so each wall is one fin of the cavity's full height fed
+from the base, with an adiabatic tip at the lid. It is graded towards the
+hot spot: 58% porosity in a 28 mm disc at the centre of the die, 66%
+outside, each zone measured with `analyse_lattice` (porosity, wetted area
+per volume, struts 0.31-0.38 mm, pores 0.79-0.84 mm). `--report` models the
+lattice as a porous medium (Wakao & Kaguei heat transfer, Ergun pressure
+drop, porous-fin efficiency, effectiveness-NTU) against a skived-fin plate
+in the same envelope (Shah & London ducts), counting the wetted floor for
+both and the unheated lid for neither. At the same 1 L/min the lattice gives
+about 9% lower thermal resistance (0.0204 against 0.0224 K/W) at about 2.2
+times the pressure drop; at the same pressure drop the skived plate, taking
+about 2.2 L/min, wins (0.017 K/W). So the lattice suits a loop whose flow is
+fixed and whose pressure is cheap, and the skived plate a pump-limited one.
+The water's own heat capacity sets most of the resistance of both.
+Reduced-order estimates for comparing designs, not a validation (issue #308
+tracks CFD). `--stl PATH` writes an STL with a build record beside it;
+`--3mf PATH` writes the plate at print resolution (0.1 mm grid simplified
+to 0.01 mm: 1.5 million triangles, 16 MB).
+
 ---
 
 ## Features — single-subsystem demos
@@ -402,6 +439,25 @@ Startup: about 3 s.
 plano-convex, meniscus, ball, vesica, dome, bowl) in front of a red sphere
 so refraction is visible. Startup: about 4 s.
 
+### `Features/example_glass_media.py`
+**Glass Media** — what fills a glass object (`set_medium`): amber slabs 2, 5 and
+10 mm thick tinted once (all one colour) and as absorbing resin (deeper the
+thicker), an opal sphere that scatters light, and smoky quartz that scatters
+mostly onward. `--render PATH [--quick]` path-traces it. Startup: about 4 s.
+
+### `Features/example_denoise.py`
+**Denoise** — the lamp-lit room of `example_lamps.py` at 16 samples per pixel,
+as traced and cleaned up by Intel Open Image Denoise (guided by the albedo and
+normal), side by side. Needs `pip install 'fluidform[denoise]'`. `--render PATH
+[--quick]` writes the comparison; the window opens with the Render tab's Denoise
+toggle on. Startup: about 4 s.
+
+### `Features/example_lamps.py`
+**Lamps** — a gyroid lattice block, a glazed ball and a floor in a dark room, lit
+only by two emissive objects: a small warm lamp and a cool strip light. The path
+tracer aims a ray at a lamp from every diffuse surface, so it settles in a few
+dozen samples. `--render PATH [--quick]` path-traces it. Startup: about 4 s.
+
 ### `Features/example_pointcloud.py`
 **Point Cloud Galaxy** — a procedural spiral galaxy generated in NumPy and
 rendered with the `PointCloud` system. Startup: about 3 s.
@@ -420,6 +476,34 @@ Startup: about 5 s (the wireframe grid bakes on the GPU, about 75 s in NumPy wit
 **Procedural Fractal Tree** — a 10-level recursive tree from tapered
 `LineSegments`, with emissive glass leaves; BVH acceleration keeps hundreds
 of primitives interactive. Startup: about 4 s (the branch grids bake on the GPU; about 25 s in NumPy without one).
+
+### `Features/example_structural_optimisation.py`
+**Structural Optimisation** — a 120 mm bridge block topology-optimised to 30% of
+its material (`optimise_topology`) beside a cantilever beam filled with a gyroid
+graded to a safety factor of 2 (`grade_lattice`). `--report` prints the numbers,
+`--render PATH [--quick]` saves a picture, `--printable` keeps the bridge
+self-supporting for printing upright. Startup: about two minutes (the
+optimisation runs on the CPU first; `--quick` runs coarser, in about 40 s).
+
+### `Features/example_production_finishes.py`
+**Production Finishes** — one part five times: as designed, then with the
+FDM, powder bed, resin and machined finishes (`obj.set_finish(...)`): layer
+steps and grooves, skin ridges, grain, ball-end scallops. Render only: the
+exports keep the designed surface. Startup: about 5 s.
+
+### `Features/example_production_limits.py`
+**Production Limits** — one awkward part checked against FDM, powder bed and
+CNC limits (`obj.check_production()`): overhangs, thin walls, narrow gaps and
+trapped voids tinted, and the part as a 3 mm ball-end mill leaves it. Run with
+`--optimise` to print what `optimise_for_production()` would change.
+Startup: about 10 s.
+
+### `Features/example_surface_textures.py`
+**Surface Textures** — height maps displaced into the shape with
+`displace()`: a knob with a diamond knurl wrapped round it, a block tiled
+with hexagons on every face, raised lettering on a plate and a ball with
+engraved cells. `--render PATH [--quick]` saves a picture; `--stl PATH`
+exports the knob. See the manual's Surface Textures page.
 
 ---
 

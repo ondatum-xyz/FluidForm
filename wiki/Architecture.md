@@ -50,6 +50,7 @@ Everything is in `fluidform/`. Public names are re-exported lazily from `fluidfo
 | `step_writer.py` | STEP export. |
 | `voxelizer.py`, `poly_hex_grid.py` | Voxel grids and hex/polyhedral volume meshes. |
 | `printability.py` | `PrintabilityAnalyser`, `FeatureSizeChecker`. |
+| `finishes.py` | Production finishes (`FDMFinish`, `PowderBedFinish`, `ResinFinish`, `MachinedFinish`): render-only surfaces drawn as an `ir.nodes.Finish` node. |
 | `scene_io.py`, `undo_stack.py` | Scene files and undo. |
 | `physics/` | Material data and loads for the engineering examples. |
 

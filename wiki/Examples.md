@@ -57,7 +57,7 @@ Command line arguments:
 
 ## Features
 
-These take no arguments.
+These take no arguments unless noted.
 
 | Script | Shows |
 |---|---|
@@ -65,10 +65,17 @@ These take no arguments.
 | `example_fluid_gyroid.py` | Particle fluid running through a gyroid packed bed. |
 | `example_lens_refraction.py` | Three glass lenses in front of a test chart; one lens moves, driven from the script's own render loop. |
 | `example_lenses.py` | Eight lens shapes made by CSG. |
+| `example_glass_media.py` | Tinted glass, absorbing resin, opal and smoky quartz (`set_medium`). `--render PATH [--quick]` path-traces it to an image. |
+| `example_denoise.py` | The lamp-lit room at 16 samples, as traced and denoised side by side (needs the `denoise` extra). `--render PATH [--quick]` writes the comparison; the window opens with the Denoise toggle on. |
+| `example_lamps.py` | A gyroid block and a glazed ball lit only by a lamp and a strip light (emissive objects). `--render PATH [--quick]` path-traces it to an image. |
 | `example_pointcloud.py` | A spiral galaxy drawn with `PointCloud`. |
 | `example_voxelizer.py` | A scene turned into a voxel grid, with statistics and a CSV file. |
 | `example_polyhex_meshing.py` | An SDF turned into a hex and polyhedral volume mesh. |
 | `example_procedural_tree.py` | A ten-level branching tree made of `LineSegments`. |
+| `example_structural_optimisation.py` | A topology-optimised bridge beside a stress-graded gyroid beam ([Structural Optimisation](Structural-Optimisation.md)). It runs the optimisation first, which takes a minute or two; `--report`, `--render PATH` and `--printable` are optional. |
+| `example_production_finishes.py` | One part as designed and with the FDM, powder bed, resin and machined finishes. |
+| `example_production_limits.py` | One awkward part checked against FDM, powder bed and CNC limits: tinted violations, and the part as a mill leaves it. |
+| `example_surface_textures.py` | A knurled knob, a hex-tiled block, raised lettering and an engraved ball ([Surface Textures](Surface-Textures.md)). `--render PATH` and `--stl PATH` are optional. |
 
 ## Advanced
 
@@ -84,7 +91,10 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
 | `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
+| `example_ct_vertebra.py` | A lumbar vertebra from an open CT scan, printed as a model with a solid skin and a gyroid core. Downloads the 24.7 MB CC0 scan once, or runs on a synthetic CT with `--phantom`. |
 | `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
+| `example_porous_implant.py` | A graded gyroid bone scaffold and a lattice interbody cage, checked with lattice metrology. Design studies, not medical devices. |
+| `example_cold_plate.py` | A copper liquid cold plate with a gyroid graded towards the hot spot, compared with a skived-fin plate: lower thermal resistance at the same flow, higher at the same pressure drop. |
 
 Command line arguments:
 
@@ -112,10 +122,23 @@ Command line arguments:
 | | `--report` | Print the report. |
 | | `--render PATH`, `--quick` | Write an image; with `--cast`, of the cast baseline. |
 | `example_scan_to_casting.py` | `--export`, `--res N` | Write STLs of the drag and cope to `exports/`. `--res` defaults to 320. |
+| `example_ct_vertebra.py` | `--report` | Print the volumes and exit. |
+| | `--export DIR` | Write STLs of the model and the bone. |
+| | `--render PATH`, `--quick` | Write an image of the model cut in half. |
+| | `--phantom` | Use a synthetic CT instead of downloading the sample. |
+| | `--dicom DIR`, `--roi X0 Y0 Z0 X1 Y1 Z1` | Use your own CT series, cropped to a box in mm. See [Medical Imaging](Medical-Imaging.md). |
 | | `--render PATH`, `--quick`, `--samples N` | Write an image of the opened mould. `--quick` is a small preview. |
 | `example_am_showcase.py` | `--printed` | Show the part as built, with the overhang overlay. |
 | | `--report` | Print the report. |
 | | `--render PATH`, `--quick` | Write an image of the cut-away link. |
+| `example_porous_implant.py` | `--cut` | Cut the scaffold's front half away to show the grading. |
+| | `--report` | Print each zone's porosity, pore size, strut thickness and surface density against the targets. |
+| | `--render PATH`, `--quick` | Write an image of the cut scaffold and the cage. |
+| `example_cold_plate.py` | `--cut` | Show the plate with the lid off. |
+| | `--report` | Print the thermal and hydraulic comparison with a skived-fin plate, and the printability checks. |
+| | `--render PATH`, `--quick` | Write an image of the plate with the lid off. |
+| | `--stl PATH` | Write an STL with a build record beside it. |
+| | `--3mf PATH` | Write a print-resolution 3MF (0.1 mm grid, simplified to 0.01 mm) with a build record. |
 
 Each script's docstring gives the exact usage.
 
@@ -123,9 +146,9 @@ Each script's docstring gives the exact usage.
 
 Four renders are kept in the repository under `Renders/`.
 
-![The nine advanced examples, each path traced with one cutaway](https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/advanced_examples.jpg)
+![The advanced examples, each path traced with one cutaway](https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/advanced_examples.jpg)
 
-The nine advanced examples above are one contact sheet, `Renders/advanced_examples.jpg`. Every advanced script's `--render PATH` stages its part the same way: 1600 x 1000, the path tracer in full mode, a dark backdrop with no floor or build-volume box, the part's own material colours and one cutaway. `--quick` gives an 800 x 500 preview. `python Renders/generate_advanced_gallery.py` renders all nine, one after another (about an hour), and tiles the sheet; `--quick` does the same in minutes, and `--sheet-only` re-tiles renders already made.
+The advanced examples above are one contact sheet, `Renders/advanced_examples.jpg`. Every advanced script's `--render PATH` stages its part the same way: 1600 x 1000, the path tracer in full mode, a dark backdrop with no floor or build-volume box, the part's own material colours and one cutaway. `--quick` gives an 800 x 500 preview. `python Renders/generate_advanced_gallery.py` renders them all, one after another (about an hour), and tiles the sheet; `--quick` does the same in minutes, and `--sheet-only` re-tiles renders already made.
 
 
 | Image | Scene |

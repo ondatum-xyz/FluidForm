@@ -71,19 +71,23 @@ nav:
   - Geometry:
       - Primitives.md
       - Boolean-CSG-and-Transforms.md
+      - Surface-Textures.md
       - Infills-and-Lattices.md
       - Pipes-and-Sweeps.md
       - Custom-SDFs.md
       - Materials.md
   - Data in and out:
       - Mesh-Import-and-Export.md
+      - Medical-Imaging.md
       - Grid-Edits.md
       - Printability.md
+      - Structural-Optimisation.md
       - Fields-and-Point-Clouds.md
       - Fluid-Simulation.md
       - Scene-Files.md
   - Rendering:
       - Rendering-Modes.md
+      - Production-Finishes.md
       - Controls-Panel.md
       - Camera-and-Keyboard.md
   - Reference:
@@ -99,4 +103,5 @@ nav:
       - api/meshes-fields.md
       - api/generative.md
       - api/export.md
+      - api/finishes.md
       - api/runtime.md

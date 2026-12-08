@@ -39,6 +39,15 @@ class Material:
     glaze over ceramic. ``coat`` = layer weight (0 = off, the default);
     ``coat_roughness`` = its GGX roughness. Only used on opaque, non-metal
     materials.
+
+    The inside of a glass object (``alpha`` below 0.99), in the path tracer
+    (``render_mode = "full"``): with ``attenuation_distance`` 0 (the default) the
+    light that passes through is tinted by ``color`` once, however far it went.
+    With ``attenuation_distance`` > 0 it is absorbed along its path (Beer-Lambert):
+    after that many mm what is left is ``color``, so thick parts are deeper in
+    colour than thin ones. ``scatter`` (per mm) scatters it inside, as in milky
+    glass, jade or resin; ``anisotropy`` (-1 to 1, Henyey-Greenstein) sends it
+    back (< 0) or on (> 0) at each scattering. See ``GeometryObject.set_medium``.
     """
     color: Any = (0.0, 0.0, 0.0)
     alpha: float = 0.0
@@ -50,6 +59,9 @@ class Material:
     radiance: Any = (0.0, 0.0, 0.0)
     coat: float = 0.0
     coat_roughness: float = 0.0
+    attenuation_distance: float = 0.0
+    scatter: float = 0.0
+    anisotropy: float = 0.0
 
     def __setattr__(self, name, value):
         object.__setattr__(self, name, _mat_value(name, value))
@@ -189,6 +201,10 @@ class GeometryObject:
         # have features finer than the bake grid (sub-voxel TPMS) override this
         # to False and force the analytic BVH fallback.
         self.bakeable = True
+
+        # A production finish (fluidform.finishes): drawn by the renderer only,
+        # never part of to_ir(), so the exports keep the designed surface.
+        self.finish = None
 
         self.csg_type = 0 # 0: None, 1: Union, 2: Subtraction, 3: Intersection
         self.csg_other = None
@@ -463,6 +479,66 @@ class GeometryObject:
 
     # --- Surface Modulators ---
 
+    def set_finish(self, finish) -> "GeometryObject":
+        """Render this object with a production method's surface
+        (``fluidform.finishes``: ``FDMFinish``, ``PowderBedFinish``,
+        ``ResinFinish``, ``MachinedFinish``), or ``None`` for the designed
+        surface. Render only: ``to_ir()``, ``evaluate`` and every export keep the
+        designed surface."""
+        from .finishes import ProductionFinish
+        if finish is not None and not isinstance(finish, ProductionFinish):
+            raise TypeError(f"set_finish wants a fluidform.finishes finish or None, got {type(finish).__name__}")
+        self.finish = finish
+        return self
+
+    def check_production(self, finish=None, cell=None, show: bool = True, max_cells: int = 160):
+        """Check this part against its production method's limits (``finish``,
+        default ``self.finish``): overhangs, thin walls, narrow gaps, trapped
+        powder or resin, a mill's reach. Returns a ``production.ProductionReport``.
+
+        With ``show`` (and the check run against ``self.finish``) the renderer
+        tints the violations and draws the part as the method makes it, until
+        the part or its finish changes or ``clear_production_check()``. The
+        design itself is unchanged."""
+        from . import production
+        report = production.check_production(self, finish, cell=cell, max_cells=max_cells)
+        if show and (finish is None or finish is self.finish):
+            self.__dict__["_production"] = report
+        return report
+
+    def clear_production_check(self) -> "GeometryObject":
+        """Render without the last ``check_production`` (no tint, the designed shape)."""
+        self.__dict__.pop("_production", None)
+        return self
+
+    def as_made(self, surface: bool = True, cell=None):
+        """A new object: this part as its finish's method makes it, to export or
+        compare. A mill leaves its corners, undercuts and deep pockets solid
+        (from a ``check_production``, run now if none matches); with
+        ``surface`` the finish's layers and texture are part of the shape too.
+        This object is unchanged."""
+        from . import production
+        if self.finish is None:
+            raise ValueError("as_made needs a finish: set one with set_finish(...)")
+        report = production.current(self)
+        if report is None:
+            report = production.check_production(self, cell=cell)
+        tree = report.made(report.design)
+        if surface:
+            tree = self.finish.node(tree)
+        return production.AsMade(tree, self, report)
+
+    def optimise_for_production(self, finish=None, **kw):
+        """A version of this part its production method (``finish``, default
+        ``self.finish``) can make: the best build direction, overhangs filled
+        to be self-supporting, thin walls thickened, narrow gaps widened, drain
+        holes for trapped powder or resin, a mill's corners and undercuts.
+        Returns a ``production.ProductionOptimisation`` whose ``part`` is a new
+        object; this one is unchanged. Keywords: see
+        ``production.optimise_for_production``."""
+        from . import production
+        return production.optimise_for_production(self, finish, **kw)
+
     def surface_roughen(self, scale: float = 1.0, magnitude: float = 0.1, octaves: int = 4) -> "GeometryObject":
         """Apply procedural fBm roughness displacement to the surface.
 
@@ -477,6 +553,129 @@ class GeometryObject:
                          "surface_roughen", scale=scale_, magnitude=magnitude_, octaves=octaves_)
         return self
     
+    def displace(self, pattern, depth: float = 0.4, size=4.0, mapping: str = "triplanar", axis="z",
+                 angle: float = 0.0, offset=(0.0, 0.0), radius: float = None,
+                 sharpness: float = 4.0) -> "GeometryObject":
+        """Texture the surface with a height map: it moves out along its normal by
+        ``depth`` (mm) times the height, in for a negative ``depth``. The texture is
+        part of the shape, so it renders, combines and exports.
+
+        The surface steps a little more finely near the texture: the field is
+        divided by a bound on the texture's slope there, so it stays a true
+        lower bound on the distance. A soft map (``HeightMap.blurred``) traces faster.
+
+        Parameters
+        ----------
+        pattern : a ``fluidform.textures.HeightMap`` (``knurl()``, ``hexagons()``,
+                  ``text("ABC")``, ``image(path)``, ...), or a pattern's name ("knurl").
+        depth   : mm at height 1: positive raises the pattern, negative engraves it.
+        size    : a tile's width in mm, or (width, height); a number keeps the
+                  map's aspect. For text and pictures, their width.
+        mapping : "triplanar" (every face, blended at the edges), "planar" (faces
+                  turned toward ``axis``: a label, a logo on a lid) or "cylindrical"
+                  (round ``axis``: a knurled knob; a pattern fits whole tiles round
+                  the circumference, text and pictures keep their width).
+        axis    : "x", "y", "z", "-z", ... or a vector, in the object's own frame.
+        angle   : degrees the pattern turns about ``axis``.
+        offset  : (u, v) mm the pattern moves across the plane (planar) or along
+                  the axis (cylindrical v).
+        radius  : the cylinder's radius for "cylindrical" (default: from the
+                  object's box).
+        sharpness : how quickly "triplanar" hands over between faces.
+
+        """
+        from . import textures
+        from .ir import analysis
+        from .ir import displace as _disp
+        if isinstance(pattern, str):
+            hm = textures.from_spec({"kind": pattern})
+        elif isinstance(pattern, dict):
+            hm = textures.from_spec(pattern)
+        elif isinstance(pattern, textures.HeightMap):
+            hm = pattern
+        else:
+            raise TypeError("pattern is a HeightMap, a pattern name or a HeightMap.spec")
+        if mapping not in _irn.Displace.MAPPINGS:
+            raise ValueError(f"mapping must be one of {_irn.Displace.MAPPINGS}, got {mapping!r}")
+        if np.ndim(size) == 0:
+            su = float(size)
+            sv = su * hm.aspect
+        else:
+            su, sv = (float(v) for v in size)
+        if su <= 0 or sv <= 0:
+            raise ValueError("size must be positive")
+        depth_ = float(depth)
+        if depth_ == 0.0:
+            raise ValueError("depth must not be 0")
+        tap = max(4.0 * abs(depth_), 1e-3)
+        slope, texels = hm.slope(), hm.shape
+        frame = _displace_frame(axis, float(angle))
+        offset_ = tuple(float(v) for v in offset)
+        radius_ = None if radius is None else float(radius)
+        sharp = float(sharpness)
+
+        def op(base):
+            q = tuple(float(v) for v in getattr(self, "orientation", (0.0, 0.0, 0.0, 1.0)))
+            rows = analysis._rotate(np.asarray(frame), q)           # the frame's axes, in the world
+            c = np.asarray(self._ir_pivot(), np.float64) + offset_[0] * rows[0] + offset_[1] * rows[1]
+            R0 = radius_
+            if mapping == "cylindrical" and R0 is None:
+                b = analysis.bounds(base)
+                if b is None:
+                    raise ValueError("give displace a radius: the object's box is unknown")
+                local = (analysis._corners(*b) - c) @ rows.T
+                R0 = 0.25 * float(np.ptp(local[:, 0]) + np.ptp(local[:, 1]))
+            R0 = 1.0 if R0 is None else R0
+            lip = _disp.lipschitz(mapping, depth_, tap, (su, sv), slope, texels, sharp, R0, hm.repeat)
+            return _irn.Displace(base, hm.volume, tuple(c), tuple(rows.ravel()), (su, sv), depth_, sharp, R0,
+                                 tap, tap, lip, mapping, int(hm.repeat))
+
+        self._ir_record(op, "displace", pattern=hm.spec if hm.spec is not None else hm, depth=depth_,
+                        size=(su, sv), mapping=mapping, axis=axis if isinstance(axis, str) else tuple(axis),
+                        angle=float(angle), offset=offset_, radius=radius_, sharpness=sharp)
+        return self
+
+    def set_medium(self, attenuation_distance: float = None, scatter: float = 0.0, anisotropy: float = 0.0,
+                   color=None) -> "GeometryObject":
+        """Fill a glass object with a coloured, cloudy medium (the path tracer,
+        ``render_mode = "full"``). Makes the object glass if it isn't (alpha 0.5).
+
+        Parameters
+        ----------
+        attenuation_distance : mm after which the light left is ``color``
+                  (Beer-Lambert): thick parts are deeper in colour than thin ones.
+                  None or 0: no absorption along the path.
+        scatter : scattering per mm. About 1 / (the distance a ray goes before it
+                  scatters): 0.05 is a light haze in a 20 mm part, 1 milky.
+        anisotropy : -1 to 1: where scattered light goes (Henyey-Greenstein):
+                  0 every way, > 0 mostly on (smoke, milk), < 0 mostly back.
+        color   : the colour light takes on (the material's colour if None), each
+                  channel 0 to 1.
+        """
+        import math
+        vals = [float(anisotropy), float(scatter)] + ([] if attenuation_distance is None
+                                                      else [float(attenuation_distance)])
+        if not all(math.isfinite(v) for v in vals):
+            raise ValueError("set_medium's arguments must be finite numbers")
+        if not -0.99 <= float(anisotropy) <= 0.99:
+            raise ValueError("anisotropy is between -0.99 and 0.99")
+        if float(scatter) < 0 or (attenuation_distance is not None and float(attenuation_distance) < 0):
+            raise ValueError("scatter and attenuation_distance can't be negative")
+        if color is not None:
+            c = [float(x) for x in color]
+            # absorption is -log(color) / distance: a channel above 1 would add light
+            if len(c) != 3 or not all(math.isfinite(x) and 0.0 <= x <= 1.0 for x in c):
+                raise ValueError("color is three numbers from 0 to 1")
+        m = self.material
+        if color is not None:
+            m.color = tuple(c)
+        if float(m.alpha) >= 0.99:
+            m.alpha = 0.5
+        m.attenuation_distance = 0.0 if attenuation_distance is None else float(attenuation_distance)
+        m.scatter = float(scatter)
+        m.anisotropy = float(anisotropy)
+        return self
+
     # ── Domain Repetition / Instancing ────────────────────────────────────────
 
     def tile(self, period_x: float = None, period_y: float = None,
@@ -651,3 +850,30 @@ class GeometryObject:
         half_t = float(thickness) * 0.5
         self._ir_record(lambda base: _irn.Shell(base, half_t), "thicken", thickness=float(thickness))
         return self
+
+
+_DISPLACE_U = {"z": (1, 0, 0), "+z": (1, 0, 0), "-z": (-1, 0, 0), "y": (1, 0, 0), "+y": (1, 0, 0),
+               "-y": (1, 0, 0), "x": (0, 0, -1), "+x": (0, 0, -1), "-x": (0, 0, 1)}
+
+
+def _displace_frame(axis, angle_deg):
+    """Rows (3, 3): the pattern's u, v and normal axes in the object's frame."""
+    if isinstance(axis, str):
+        a = axis.strip().lower()
+        if a not in _DISPLACE_U:
+            raise ValueError(f"axis is one of {sorted(_DISPLACE_U)} or a vector, got {axis!r}")
+        z = np.zeros(3)
+        z["xyz".index(a[-1])] = -1.0 if a.startswith("-") else 1.0
+        # u as a reader facing the face sees "right": up is +y on the side faces
+        # and away from +z on the top and bottom
+        x = np.asarray(_DISPLACE_U[a], np.float64)
+    else:
+        z = np.asarray(axis, np.float64)
+        z = z / np.linalg.norm(z)
+        helper = np.array([1.0, 0.0, 0.0]) if abs(z[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        x = helper - z * float(helper @ z)
+        x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    t = math.radians(angle_deg)
+    x, y = math.cos(t) * x + math.sin(t) * y, -math.sin(t) * x + math.cos(t) * y
+    return np.stack([x, y, z])
