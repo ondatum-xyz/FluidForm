@@ -104,4 +104,7 @@ nav:
       - api/generative.md
       - api/export.md
       - api/finishes.md
+      - api/physics.md
+      - api/textures.md
+      - api/denoise.md
       - api/runtime.md

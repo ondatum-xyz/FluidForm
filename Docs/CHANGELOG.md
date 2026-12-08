@@ -190,15 +190,18 @@ Open Image Denoise. Vulkan and Direct3D 12 are tested in CI, the minimum depende
   (`Scene`, `GeometryObject`, `Box`, `Gyroid`, `MeshObject`, `MarchingCubes` and others) have one, and nine
   older docstrings were straightened so their parameter lists parse. The new `docs_site` suite checks that
   the nav lists every page, that the reference covers `fluidform.__all__`, that every public name has a docstring,
-  and that the manual's links resolve.
+  and that the manual's links resolve. The modules imported on their own have pages too: `fluidform.physics`,
+  `fluidform.textures` and `fluidform.denoise`, with build records (`fluidform.build_record`) on the export page;
+  `docs_site` checks each of their public classes and functions has one entry and a docstring.
 
-- **The nine advanced examples render as a set, on one contact sheet.** Every `Examples/Advanced` script now has
+- **The twelve advanced examples render as a set, on one contact sheet.** Every `Examples/Advanced` script now has
   `render(path, quick=False)` behind `--render PATH [--quick]`, staged alike: 1600 x 1000 at 256 samples (800 x 500
   at 24 with `--quick`), the path tracer in full mode, a dark backdrop with no floor, grid or build-volume box, the
   part's own material colours and one cutaway. The coral injector is restaged: the head cut lengthwise through its
   middle row of tips, turned to lie along the frame's diagonal, flange to face. The micromixer lies flat, landscape,
   inlets on the left; the conformal-cooling insert's steel is a shade darker so its cut face and lattice separate.
-  `Renders/generate_advanced_gallery.py` renders all nine, one process each, and tiles
+  `Renders/generate_advanced_gallery.py` renders all twelve (with this release's porous implant, cold plate and
+  CT vertebra), one process each, and tiles
   `Renders/advanced_examples.jpg`, now in the README and the wiki's Examples page. A new `advanced_renders` suite
   checks the sheet lists every advanced example and each `render()` stages its scene the same way (nothing traced).
 

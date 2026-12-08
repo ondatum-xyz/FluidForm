@@ -18,6 +18,8 @@ import threading
 
 import numpy as np
 
+__all__ = ["available", "device_name", "denoise"]
+
 QUALITIES = ("high", "balanced", "fast")
 
 _INSTALL = "denoising needs Open Image Denoise: pip install 'fluidform[denoise]' (the pyoidn package)"

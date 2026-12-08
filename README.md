@@ -97,15 +97,16 @@ See the [documentation](https://fluidform.xyz/) for a full tour and the [API ref
 ## Advanced examples
 
 <p align="center">
-  <img width="100%" alt="Nine path-traced parts, each cut away: a gyroid heat exchanger, a graded lattice midsole, a coral fuel-gas injector, a routed hydraulic manifold, a micromixer chip, a conformal-cooled core insert, a printed gearbox housing, a sand mould opened round its casting, and a SCARA arm link" src="https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/advanced_examples.jpg" />
+  <img width="100%" alt="Twelve path-traced parts, each cut away: a gyroid heat exchanger, a graded lattice midsole, a coral fuel-gas injector, a routed hydraulic manifold, a micromixer chip, a conformal-cooled core insert, a printed gearbox housing, a sand mould opened round its casting, a SCARA arm link, a graded bone scaffold and lattice cage, a lattice cold plate, and a vertebra from a CT scan with a gyroid core" src="https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/advanced_examples.jpg" />
 </p>
 
-Nine parts in [Examples/Advanced](https://github.com/ondatum-xyz/FluidForm/tree/main/Examples/Advanced), each designed against the conventional way to make it, with a
+Twelve parts in [Examples/Advanced](https://github.com/ondatum-xyz/FluidForm/tree/main/Examples/Advanced), each designed against the conventional way to make it, with a
 report whose headline the tests check: a heat exchanger with more heat transfer for its ports and footprint, a midsole graded
 from a pressure map, a fuel injector that mixes in less length, a manifold whose channels are routed by a solver, a
 micromixer chip, a mould insert cooled by a conformal spiral, a gearbox housing lighter than a cast one, a sand mould
-for a part known only from a scan, and an arm link printed as a closed bone. Each runs headless with `--render PATH`;
-[Renders/generate_advanced_gallery.py](https://github.com/ondatum-xyz/FluidForm/blob/main/Renders/generate_advanced_gallery.py) renders all nine and tiles this sheet.
+for a part known only from a scan, an arm link printed as a closed bone, a bone scaffold and implant cage whose pores are
+measured, a cold plate with a thermal report, and a vertebra taken from a CT scan. Each runs headless with `--render PATH`;
+[Renders/generate_advanced_gallery.py](https://github.com/ondatum-xyz/FluidForm/blob/main/Renders/generate_advanced_gallery.py) renders them all and tiles this sheet.
 
 ---
 

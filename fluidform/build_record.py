@@ -40,6 +40,9 @@ import warnings
 from pathlib import Path
 from typing import Optional
 
+__all__ = ["make_record", "write_record", "record_export", "verify", "rebuild",
+           "CheckResult", "FileCheck", "content_sha256", "software"]
+
 FORMAT = "fluidform-build-record/1"
 SUFFIX = ".build.json"
 

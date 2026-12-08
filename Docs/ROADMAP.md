@@ -15,25 +15,27 @@ fields or compile times describe the pre-0.4 renderer and are kept as history.
 
 A review of what FluidForm needs before it can carry heat-exchanger and
 biomedical design work. Each item is a GitHub issue; this list is the index.
+Everything ticked here ships in 0.5.0. #308 is still open, and #316 closes when
+the v0.5.0 tag publishes the package.
 
 **Validation and analysis**
 - [ ] #308 Flow and thermal validation: OpenFOAM case export and conjugate heat transfer (L)
-- [ ] #114 Structural optimisation, including voxel FEA and its validation (L; see the section below)
+- [x] #114 Structural optimisation, including voxel FEA and its validation (L; see the section below)
 
 **Export and traceability**
-- [ ] #309 Lattice export: adaptive meshing, larger STL/3MF, analytic STEP for the solid envelope (L)
-- [ ] #310 Traceability: a build record (version, parameters, hashes) beside every export (M)
+- [x] #309 Lattice export: adaptive meshing, larger STL/3MF, analytic STEP for the solid envelope (L)
+- [x] #310 Traceability: a build record (version, parameters, hashes) beside every export (M)
 
 **Lattices and input**
-- [ ] #311 Lattice metrology: pore size, strut thickness, specific surface area, interconnectivity (M)
-- [ ] #312 Medical imaging input: DICOM / NIfTI volumes as SDF objects (M)
+- [x] #311 Lattice metrology: pore size, strut thickness, specific surface area, interconnectivity (M)
+- [x] #312 Medical imaging input: DICOM / NIfTI volumes as SDF objects (M)
 
 **Examples**
-- [ ] #313 A lattice cold plate with a thermal report (M)
-- [ ] #314 A porous scaffold and a lattice implant block (M; needs #311)
+- [x] #313 A lattice cold plate with a thermal report (M)
+- [x] #314 A porous scaffold and a lattice implant block (M; needs #311)
 
 **Platform and release**
-- [ ] #315 Test the renderer on Vulkan and Direct3D 12 (M)
+- [x] #315 Test the renderer on Vulkan and Direct3D 12 (M)
 - [ ] #316 Publish FluidForm to PyPI (S; steps in `RELEASE_ROADMAP.md`)
 
 ---
