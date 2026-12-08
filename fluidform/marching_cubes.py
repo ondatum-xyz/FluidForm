@@ -80,7 +80,11 @@ def _to_mesh(grid, origin, step):
         verts, faces, normals, _ = measure.marching_cubes(grid, level=0.0)
     except ValueError:
         return None
-    return trimesh.Trimesh(vertices=verts * step + origin, faces=faces, vertex_normals=normals)
+    # process=False: Lewiner marching cubes already shares each vertex between the
+    # cells that meet at it (exactly-zero samples included), so trimesh's merge
+    # (sorting every vertex, about 60% of meshing time) never merged anything.
+    return trimesh.Trimesh(vertices=verts * step + origin, faces=faces, vertex_normals=normals,
+                           process=False)
 
 
 # Grids up to this many cells along every axis are meshed in one piece (as

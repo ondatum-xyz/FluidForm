@@ -143,7 +143,7 @@ SUITES: list[dict] = [
     {
         "name":    "scene_sampling",
         "file":    "test_scene_sampling.py",
-        "desc":    "scene_sampling.sample_points/sample_grid vs NumPy references (unions/subtractions/disabled/reference objects), WGSL sign, min(grid, union) beside non-bakeable objects, rendered grid, mesh/printability/voxelizer",
+        "desc":    "scene_sampling.sample_points/sample_grid vs NumPy references (unions/subtractions/disabled/reference objects), WGSL sign, min(grid, union) beside non-bakeable objects, rendered grid, mesh/printability/voxelizer, the GPU grid union (ids, chunks, ties) vs NumPy",
         "timeout": 300,
     },
     {

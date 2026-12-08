@@ -127,6 +127,51 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 }}
 """
 
+# Sampling on a regular grid (:func:`sample_grid_union`): each thread works out
+# its own cell's point from the grid's origin and step (nothing uploaded), and
+# folds its object's distance into the running union and owner id, which stay
+# on the GPU from one object to the next. ``misc``: (owner id, cells in this
+# dispatch, first cell's flat index, 1 for the first object of the union).
+_GRID_MAIN = """
+struct GridCfg {{ origin: vec4<f32>, step: vec4<f32>, dims: vec4<u32>, misc: vec4<u32> }};
+@group(0) @binding(0) var<storage, read> P: array<f32>;
+@group(0) @binding(1) var<uniform> cfg: GridCfg;
+@group(0) @binding(2) var<storage, read_write> dist: array<f32>;
+@group(0) @binding(3) var<storage, read_write> owner: array<i32>;
+
+{sdf}
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>,
+        @builtin(num_workgroups) nwg: vec3<u32>) {{
+    let i = gid.x + gid.y * nwg.x * {wg}u;
+    if (i >= cfg.misc.y) {{ return; }}
+    let c = cfg.misc.z + i;
+    let nyz = cfg.dims.y * cfg.dims.z;
+    let ix = c / nyz;
+    let r = c - ix * nyz;
+    let iy = r / cfg.dims.z;
+    let iz = r - iy * cfg.dims.z;
+    // fma rounds once, so p is origin + index * step worked out exactly and rounded to
+    // f32, bit for bit the float64 points the NumPy and point paths evaluate (where the
+    // backend fuses it, as Metal does; WGSL allows an unfused fma, within an ulp).
+    let p = fma(vec3<f32>(f32(ix), f32(iy), f32(iz)), cfg.step.xyz, cfg.origin.xyz);
+    let d = ir_sdf(p, 0u);
+    let first = cfg.misc.w != 0u;
+    let cur = select(dist[i], 1e10, first);
+    if (d < cur) {{
+        dist[i] = d;
+        owner[i] = i32(cfg.misc.x);
+    }} else if (first) {{
+        dist[i] = 1e10;
+        owner[i] = -1;
+    }}
+}}
+"""
+
+# Cells per grid dispatch: the distance and owner buffers hold this many (64 MiB each).
+_GRID_CHUNK = 1 << 24
+
+
 class WgslProgram:
     """A tree structure compiled to a WGSL evaluation kernel (unguarded
     distances); see :func:`compile`. Tracing is :class:`WgslScene`."""
@@ -142,6 +187,7 @@ class WgslProgram:
         self.sdf_source = wgsl_emit.emit_sdf(node, self._grids)
         self.eval_source = _EVAL_MAIN.format(sdf=self.sdf_source, wg=_WORKGROUP)
         self._pipeline_ = None
+        self._grid_pipeline_ = None
         self.params = None
         self.set_params(node)
 
@@ -173,6 +219,14 @@ class WgslProgram:
             self._pipeline_ = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
         return self._pipeline_
+
+    def _grid_pipeline(self):
+        if self._grid_pipeline_ is None:
+            src = _GRID_MAIN.format(sdf=self.sdf_source, wg=_WORKGROUP)
+            module = self.device.create_shader_module(code=src)
+            self._grid_pipeline_ = self.device.create_compute_pipeline(
+                layout="auto", compute={"module": module, "entry_point": "main"})
+        return self._grid_pipeline_
 
     def _run(self, inp: np.ndarray, n_out: int, params=None) -> np.ndarray:
         dev, wgpu = self.device, self._wgpu
@@ -246,6 +300,67 @@ def compile(node: n.Node) -> WgslInstance:
     if prog is None:
         prog = _cache[n.structural_key(node)] = WgslProgram(node)
     return prog.instance(node)
+
+
+def sample_grid_union(trees, labels, origin, step, shape, with_ids=False):
+    """The union (minimum) of ``trees`` on the grid ``origin + (i, j, k) * step``
+    of ``shape`` (nx, ny, nz), in C order, evaluated on the GPU.
+
+    Returns ``(distance, ids)``: flat float32 distances (1e10 where no tree is
+    below it, as with no trees) and, with ``with_ids``, flat int32 ``labels`` of
+    the tree with the lowest value (-1 where none; None without ``with_ids``).
+    Ties go to the earlier tree, and a NaN never wins, as in the NumPy union.
+
+    Unlike evaluating points, nothing per cell is uploaded: each thread computes
+    its own point, and the running union stays on the GPU while every tree is
+    folded in; only the result is read back (in chunks of ``_GRID_CHUNK`` cells).
+    """
+    import wgpu
+    nx, ny, nz = (int(s) for s in shape)
+    total = nx * ny * nz
+    dist = np.full(total, 1e10, np.float32)
+    ids = np.full(total, -1, np.int32) if with_ids else None
+    if not trees or total == 0:
+        return dist, ids
+    if total >= 1 << 32:
+        raise ValueError(f"grid of {total} cells is too large to index on the GPU")
+    dev = _get_device()
+    insts = [compile(t) for t in trees]
+    pipes = [inst.program._grid_pipeline() for inst in insts]
+    chunk = min(_GRID_CHUNK, int(dev.limits["max-storage-buffer-binding-size"]) // 4)
+    cfg = np.zeros(16, np.float32)
+    cfg[0:3] = np.asarray(origin, np.float64)
+    cfg[4:7] = np.asarray(step, np.float64)
+    cfg_u = cfg.view(np.uint32)
+    cfg_u[8:11] = (nx, ny, nz)
+    size = min(chunk, total)
+    buf_d = dev.create_buffer(size=4 * size, usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
+    buf_i = dev.create_buffer(size=4 * size, usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
+    for start in range(0, total, chunk):
+        count = min(chunk, total - start)
+        groups = (count + _WORKGROUP - 1) // _WORKGROUP
+        gx = min(groups, 65535)
+        gy = (groups + gx - 1) // gx
+        enc = dev.create_command_encoder()
+        for k, (inst, pipe, label) in enumerate(zip(insts, pipes, labels)):
+            cfg_u[12:16] = (int(label) & 0xFFFFFFFF, count, start, 1 if k == 0 else 0)
+            buf_cfg = dev.create_buffer_with_data(data=cfg, usage=wgpu.BufferUsage.UNIFORM)
+            group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+                {"binding": 0, "resource": {"buffer": inst.params}},
+                {"binding": 1, "resource": {"buffer": buf_cfg}},
+                {"binding": 2, "resource": {"buffer": buf_d, "offset": 0, "size": 4 * count}},
+                {"binding": 3, "resource": {"buffer": buf_i, "offset": 0, "size": 4 * count}},
+            ])
+            cp = enc.begin_compute_pass()
+            cp.set_pipeline(pipe)
+            cp.set_bind_group(0, group)
+            cp.dispatch_workgroups(gx, gy)
+            cp.end()
+        dev.queue.submit([enc.finish()])
+        dist[start:start + count] = np.frombuffer(dev.queue.read_buffer(buf_d, 0, 4 * count), np.float32)
+        if with_ids:
+            ids[start:start + count] = np.frombuffer(dev.queue.read_buffer(buf_i, 0, 4 * count), np.int32)
+    return dist, ids
 
 
 def _texture_data(materials):

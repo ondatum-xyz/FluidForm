@@ -15,6 +15,9 @@ kernels it was first checked against went in plan step 5.
   S6  SceneVoxelizer: solid, owner ids and colours equal the per-object reference
   S7  grid edits (shell, offset): rendered sampling is the baked grid's field,
       for the mesh, and differs from the plain union
+  S8  the GPU grid path (wgsl_run.sample_grid_union: points made on the GPU, the
+      union kept there): distances and owner ids equal the NumPy path, across
+      dispatch chunks, for no objects and for tied objects
 
 Run standalone:
     python Tests/test_scene_sampling.py
@@ -194,6 +197,54 @@ def test_grid_edits():
     check("mesh_scene through the grid", mesh is not None and len(mesh.vertices) == len(mc._to_mesh(ref, origin, step).vertices))
 
 
+def test_gpu_grid_union():
+    print("S8 the GPU grid path vs NumPy")
+    try:
+        from fluidform.ir import wgsl_run
+        have_wgsl = wgsl_run.available()
+    except Exception:
+        have_wgsl = False
+    if not have_wgsl:
+        print("  (skipped: no wgpu adapter)")
+        return
+    for kind in ("union", "subtraction", "disabled", "refs"):
+        sc = make_scene(kind)
+        dn, inn = scene_sampling.sample_grid(sc, ORIGIN, STEP, SHAPE, backend="numpy", with_ids=True)
+        dg, ig = scene_sampling.sample_grid(sc, ORIGIN, STEP, SHAPE, backend="wgsl", with_ids=True)
+        err = float(np.abs(dg - dn).max())
+        check(f"{kind}: distances equal NumPy's", err < 1e-4, f"max err {err:.1e}")
+        # Where they pick different owners, both owners must be (to float32) the lowest:
+        # a cell equidistant from two objects can round either way.
+        pts = grid_points(ORIGIN, STEP, SHAPE)
+        diff = np.flatnonzero(ig.ravel() != inn.ravel())
+        gap = max((abs(float(sc.objects[a].evaluate(pts[k:k + 1])[0]) - float(sc.objects[b].evaluate(pts[k:k + 1])[0]))
+                   for k, a, b in zip(diff, inn.ravel()[diff], ig.ravel()[diff])), default=0.0)
+        check(f"{kind}: owner ids equal NumPy's but for exact ties", gap < 1e-5,
+              f"{len(diff)} tied cells differ, largest gap {gap:.1e}")
+    # Chunks: a chunk far smaller than the grid, not a divisor of it.
+    sc = make_scene("union")
+    whole = scene_sampling.sample_grid(sc, ORIGIN, STEP, SHAPE, backend="wgsl", with_ids=True)
+    keep = wgsl_run._GRID_CHUNK
+    wgsl_run._GRID_CHUNK = 997
+    try:
+        parts = scene_sampling.sample_grid(sc, ORIGIN, STEP, SHAPE, backend="wgsl", with_ids=True)
+    finally:
+        wgsl_run._GRID_CHUNK = keep
+    check("chunked dispatches give the same grid",
+          np.array_equal(whole[0], parts[0]) and np.array_equal(whole[1], parts[1]))
+    # No trees: the empty union.
+    d, ids = wgsl_run.sample_grid_union([], [], ORIGIN, STEP, SHAPE, with_ids=True)
+    check("no objects: 1e10 and -1 everywhere", np.all(d == 1e10) and np.all(ids == -1))
+    # Ties go to the earlier object, as in the NumPy union.
+    twin = Sphere(center=V(0, 0, 0), radius=0.7)
+    d, ids = wgsl_run.sample_grid_union([twin.to_ir(), twin.to_ir()], [3, 5], ORIGIN, STEP, SHAPE, with_ids=True)
+    check("tied objects: the first one owns every cell", np.all(ids == 3))
+    # Points come from origin + index * step, in C order.
+    d, _ = wgsl_run.sample_grid_union([twin.to_ir()], [0], ORIGIN, STEP, SHAPE)
+    want = np.linalg.norm(grid_points(ORIGIN, STEP, SHAPE), axis=1) - 0.7
+    check("cell (i, j, k) is at origin + (i, j, k) * step", float(np.abs(d - want).max()) < 1e-5)
+
+
 if __name__ == "__main__":
     test_agreement()
     test_grid_beside_analytic()
@@ -201,6 +252,7 @@ if __name__ == "__main__":
     test_printability()
     test_voxelizer()
     test_grid_edits()
+    test_gpu_grid_union()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

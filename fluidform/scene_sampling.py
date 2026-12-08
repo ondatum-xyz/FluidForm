@@ -171,19 +171,50 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rend
     analytic = not use_grid or scene.has_analytic_objects or not cache
     trees, idx = _trees(scene, only) if (analytic or with_ids) else ([], [])
     nx, ny, nz = (int(s) for s in shape)
+    total = nx * ny * nz
     o = np.asarray(origin, np.float64)
     st = np.asarray(step, np.float64)
-    ijk = np.stack(np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nz), indexing="ij"), -1)
-    pts = o + ijk.reshape(-1, 3) * st
-    d = np.full(len(pts), 1e10, np.float32)
-    ids = np.full(len(pts), -1, np.int32)
-    if with_ids or analytic:
-        for lo in range(0, len(pts), _CHUNK):
-            d[lo:lo + _CHUNK], ids[lo:lo + _CHUNK] = _evaluate_points(
-                scene, trees, idx, pts[lo:lo + _CHUNK], backend, with_ids)
+    pts = None
+
+    def points():
+        nonlocal pts
+        if pts is None:
+            ijk = np.stack(np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nz), indexing="ij"), -1)
+            pts = o + ijk.reshape(-1, 3) * st
+        return pts
+
+    d = np.full(total, 1e10, np.float32)
+    ids = np.full(total, -1, np.int32)
+    if (with_ids or analytic) and trees:
+        if _grid_on_gpu(backend, total):
+            # The points are made on the GPU and the union stays there: see wgsl_run.sample_grid_union.
+            from .ir import wgsl_run
+            gd, gi = wgsl_run.sample_grid_union(trees, idx, o, st, (nx, ny, nz), with_ids)
+            d = gd
+            if with_ids:
+                ids = gi
+        else:
+            p = points()
+            for lo in range(0, total, _CHUNK):
+                d[lo:lo + _CHUNK], ids[lo:lo + _CHUNK] = _evaluate_points(
+                    scene, trees, idx, p[lo:lo + _CHUNK], backend, with_ids)
         if not analytic:
             d[:] = 1e10      # only the ids were wanted
     if use_grid and cache:
-        d = np.minimum(d, _grid_values(scene, pts))
+        d = np.minimum(d, _grid_values(scene, points()))
     d = d.reshape(nx, ny, nz)
     return (d, ids.reshape(nx, ny, nz)) if with_ids else d
+
+
+def _grid_on_gpu(backend, total):
+    """Whether :func:`sample_grid` samples the objects with ``wgsl_run.sample_grid_union``:
+    the ``wgsl`` backend, or ``auto`` with an adapter and at least ``_WGSL_MIN_SAMPLES`` cells."""
+    if backend == "numpy" or (backend == "auto" and total < _WGSL_MIN_SAMPLES):
+        return False
+    try:
+        from .ir import wgsl_run
+        return wgsl_run.available()
+    except Exception:
+        if backend == "wgsl":
+            raise
+        return False
