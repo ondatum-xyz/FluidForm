@@ -13,6 +13,10 @@ Denoise toggle in the viewer.
 OIDN runs on the GPU where it can (Metal on Apple silicon; CUDA, HIP or SYCL where the
 library has them), else on the CPU: on an M-series Mac a 1600 x 900 frame takes about
 0.1 s on Metal against 1 s on the CPU. :func:`device_name` says which one it uses.
+
+Experimental: this module's API may change between minor releases, and it may move
+to a separate package. If it moves, the old import keeps working, with a deprecation
+warning, for at least one release.
 """
 import threading
 

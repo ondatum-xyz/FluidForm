@@ -3,6 +3,11 @@
 Voxel finite-element analysis, stress-graded lattices and topology optimisation,
 imported from `fluidform.physics`. See [Structural optimisation](../Structural-Optimisation.md).
 
+!!! warning "Experimental"
+    `fluidform.physics` is experimental: its API may change between minor releases, and it may move to a
+    separate package. If it moves, the old import keeps working, with a deprecation warning, for at
+    least one release. Changes are listed in the changelog.
+
 The materials (`PLA`, `PETG`, `PA12`, `ALSI10MG`, `TI6AL4V`, `SS316L` and the EOS
 AlSi10Mg datasheet sets) are `MechanicalMaterial` instances; `list_materials()` names them.
 

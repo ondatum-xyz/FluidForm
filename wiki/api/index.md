@@ -21,7 +21,7 @@ Generated from the docstrings. The [manual](../index.md) explains how the pieces
 | [Generative geometry](generative.md) | Pipe networks, fractal manifolds and evolving sections. |
 | [Export and analysis](export.md) | Meshing, voxelising, printability checks, lattice metrology and build records. |
 | [Production finishes](finishes.md) | Render-only production surfaces and production limits. |
-| [Structural optimisation](physics.md) | `fluidform.physics`: FEA, stress-graded lattices, topology optimisation. |
+| [Structural optimisation](physics.md) | `fluidform.physics` (experimental): FEA, stress-graded lattices, topology optimisation. |
 | [Surface textures](textures.md) | `fluidform.textures`: height maps for `displace()`. |
-| [Denoising](denoise.md) | `fluidform.denoise`: Open Image Denoise for path-traced renders. |
+| [Denoising](denoise.md) | `fluidform.denoise` (experimental): Open Image Denoise for path-traced renders. |
 | [Runtime](runtime.md) | Initialisation and logging. |

@@ -6,17 +6,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
-- **Faster grid sampling and meshing.** `scene_sampling.sample_grid` on the GPU no longer uploads a point per
-  cell or reads each object's distances back to take the union in NumPy: `wgsl_run.sample_grid_union` works out
-  each cell's point in the shader and keeps the running union and owner id on the GPU, reading back only the
-  result. The values are bit for bit the old path's on Metal (the point is one `fma`, a single rounding).
-  Marching cubes no longer runs trimesh's vertex merge, which never merged anything (Lewiner's output already
-  shares its vertices) and was about 60% of meshing time; the exported bytes are unchanged. On an Apple-silicon
-  Mac, for a four-object scene with a gyroid lattice (`Examples/Benchmark/bench_grid_sampling.py`): sampling
-  256³ 0.38 s → 0.016 s, 512³ 4.2 s → 0.10 s; `mesh_scene` 256³ 1.13 s → 0.27 s, 512³ 5.9 s → 1.4 s;
-  `SceneVoxelizer` at 256 1.35 s → 0.20 s. Suite `scene_sampling` (S8).
-
-## 0.5.0 (proposed, 8 December 2026)
+## 0.5.0 (9 December 2026)
 
 A minor release, and the first to be published on PyPI (`pip install fluidform`). Lattices become production
 data: large and fine meshes export in blocks, as 3MF and as exact STEP; build records make an export
@@ -287,6 +277,18 @@ Open Image Denoise. Vulkan and Direct3D 12 are tested in CI, the minimum depende
   everywhere the foot loads it. `--pressure grid.csv` grades the sole from a measured pressure-plate grid,
   fitted with the shader's Gaussians, and `--render` draws the medial half cut heel to toe on a dark backdrop.
   Checks S10-S12 of the `midsole` suite.
+- **Faster grid sampling and meshing.** `scene_sampling.sample_grid` on the GPU no longer uploads a point per
+  cell or reads each object's distances back to take the union in NumPy: `wgsl_run.sample_grid_union` works out
+  each cell's point in the shader and keeps the running union and owner id on the GPU, reading back only the
+  result. The values are bit for bit the old path's on Metal (the point is one `fma`, a single rounding).
+  Marching cubes no longer runs trimesh's vertex merge, which never merged anything (Lewiner's output already
+  shares its vertices) and was about 60% of meshing time; the exported bytes are unchanged. On an Apple-silicon
+  Mac, for a four-object scene with a gyroid lattice (`Examples/Benchmark/bench_grid_sampling.py`): sampling
+  256³ 0.38 s → 0.016 s, 512³ 4.2 s → 0.10 s; `mesh_scene` 256³ 1.13 s → 0.27 s, 512³ 5.9 s → 1.4 s;
+  `SceneVoxelizer` at 256 1.35 s → 0.20 s. Suite `scene_sampling` (S8).
+- **Experimental modules.** `fluidform.physics` and `fluidform.denoise` are marked experimental: their APIs
+  may change between minor releases, and they may move to separate packages, with the old imports kept
+  working, with a deprecation warning, for at least one release.
 
 ## 0.4.2 (30 November 2026)
 

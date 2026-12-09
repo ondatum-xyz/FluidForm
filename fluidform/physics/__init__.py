@@ -23,6 +23,10 @@
     result.print_summary()
 
 Units throughout: mm, N, MPa. Everything runs on the CPU (NumPy and SciPy).
+
+Experimental: this module's API may change between minor releases, and it may move
+to a separate package. If it moves, the old import keeps working, with a deprecation
+warning, for at least one release.
 """
 
 from .materials import (

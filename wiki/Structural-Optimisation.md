@@ -10,6 +10,11 @@
 
 All three work on a voxel grid of the part. They run on the CPU with NumPy and SciPy, so they need no GPU. Units are mm, N and MPa throughout.
 
+!!! warning "Experimental"
+    `fluidform.physics` is experimental: its API may change between minor releases, and it may move to a
+    separate package. If it moves, the old import keeps working, with a deprecation warning, for at
+    least one release. Changes are listed in the changelog.
+
 ## Materials and load cases
 
 A part's mechanical material sits beside its visual one:
