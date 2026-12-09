@@ -902,6 +902,12 @@ SUITES: list[dict] = [
         "desc":    "Medical imaging volumes as SDFs: NIfTI-1 and DICOM read built in (explicit/implicit VR, sequences skipped, slice order, flipped axes, HU, uneven spacing), anisotropic PixelSpacing, gantry-tilted/sheared stacks resampled, mixed orientations refused, ImportError naming the medical extra, crop/resample/smooth, ScanObject within half a voxel of a CT phantom's exact distance and a lower bound on the distance to its own surface, keep_largest/fill_holes/band, orientation, lattice CSG, the CT vertebra example",
         "timeout": 300,
     },
+    {
+        "name":    "library_boundary",
+        "file":    "test_library_boundary.py",
+        "desc":    "Core never imports a domain library: building, sampling, STL export and saving in a fresh interpreter leave fluidform.medical/physics/flow unloaded; static check of every core module's imports (only extensions.py may, inside a function); lazy names and old imports still reach the libraries; the extension hook (Build tab's Structure section from physics, scene-file object types, a broken extension warns)",
+        "timeout": 300,
+    },
 ]
 
 # ---------------------------------------------------------------------------
