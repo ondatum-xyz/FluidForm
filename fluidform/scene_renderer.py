@@ -767,6 +767,13 @@ class Scene:
         self.light_env_scale = 1.0
         self.exposure = 1.0
 
+        # The shadow catcher: with a transparent background (render_image(alpha=True)),
+        # an invisible floor at y = shadow_catcher_height (None: the bottom of the scene's
+        # box) shows the shadow the scene casts on it, as alpha, scaled by the strength.
+        self.shadow_catcher = False
+        self.shadow_catcher_height = None
+        self.shadow_catcher_strength = 1.0
+
         self.current_theme = theme
         self.set_theme(theme)
         # Note: set_theme() above already populates all 3 lights from the
@@ -2163,6 +2170,35 @@ class Scene:
         self.light_env_scale = float(max(scale, 0.0))
         self._view_dirty = True
 
+    def set_studio_environment(self, preset="product", rotation=0.0, exposure=1.0, **kw):
+        """Light the scene with a procedural photographic studio (``fluidform.studio``):
+        softboxes over a dim gradient, installed as the HDRI (``hdri_image``) with no file.
+        ``preset`` is "product", "dramatic" or "soft"; ``rotation`` turns the studio about
+        +y in degrees; ``exposure`` scales it (``hdri_exposure``). ``softboxes``,
+        ``ceiling``, ``horizon`` and ``floor`` are passed to
+        :func:`fluidform.studio.studio_environment`. ``clear_hdri()`` removes it.
+
+        The path tracer reads the environment where a bounced ray escapes only while the
+        skylight is on, so this turns the skylight on with no light of its own (intensity
+        0): the studio is the fill. ``set_skylight`` can add a flat fill on top."""
+        from .studio import studio_environment
+        self.skylight_enabled = 1
+        self.skylight_intensity = 0.0
+        self.hdri_image = studio_environment(preset, rotation=rotation,
+                                             size=(self._HDRI_W, self._HDRI_H), **kw)
+        self.hdri_exposure = float(exposure)
+        self.hdri_enabled = 1
+        self._hdri_loaded = True
+        self._view_dirty = True
+
+    def _shadow_catcher_height(self) -> float:
+        """Where the shadow catcher's floor is: ``shadow_catcher_height``, or the bottom
+        of the scene's box (0 for an empty scene)."""
+        if self.shadow_catcher_height is not None:
+            return float(self.shadow_catcher_height)
+        self._update_bounds()
+        return 0.0 if self.scene_aabb is None else float(self.scene_aabb[0][1])
+
     def set_exposure(self, exposure):
         """Multiplier on the radiance before the tonemap (WGSL renderer); 1.0 is neutral."""
         self.exposure = float(max(exposure, 0.0))
@@ -2456,8 +2492,13 @@ class Scene:
         return self._viewer.idle and not self.camera.is_over_ui
 
     def render_image(self, samples=64, res=None, camera=None, bounces=None, seed=0, backend=None,
-                     denoise=False):
+                     denoise=False, alpha=False):
         """Path-trace the scene to an image: float32 (H, W, 3) in [0, 1], top row first.
+        ``alpha`` renders the background transparent and returns (H, W, 4) with straight
+        alpha: 1 on the scene, 0 where the camera sees past it, and, with
+        ``shadow_catcher`` on, the shadow the scene casts on the floor. Glass is opaque in
+        alpha and shows the environment (an HDRI or ``set_studio_environment``) through
+        itself.
 
         Works on a headless Scene (no window needed). ``camera`` is a ``Camera`` or
         ``(pos, target)`` (default: the scene's camera); ``res`` (W, H) defaults to the
@@ -2498,15 +2539,24 @@ class Scene:
         ws, mats, lights, env = wgsl_inputs(self)
         img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
                             max_bounces=bounces, seed=int(seed), low=self.render_mode == "low",
-                            denoise=quality)
+                            denoise=quality, alpha=bool(alpha))
         return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
 
-    def save_image(self, path, **kw):
-        """``render_image(**kw)`` saved as an 8-bit image (PNG, JPEG, ... by extension).
-        Returns the float image."""
+    def save_image(self, path, quality=None, **kw):
+        """``render_image(**kw)`` saved as an 8-bit image (PNG, JPEG, WebP, ... by extension).
+        With ``alpha=True`` the file keeps the transparent background: PNG and WebP hold it;
+        JPEG can't, so it raises ``ValueError``. ``quality`` (1 to 100) is passed to Pillow
+        for lossy formats (JPEG, WebP; WebP keeps the alpha exact). Returns the float image."""
         from PIL import Image
+        ext = os.path.splitext(str(path))[1].lower()
+        if kw.get("alpha") and ext in (".jpg", ".jpeg"):
+            raise ValueError("JPEG has no alpha channel: save a transparent render as .png or .webp")
         img = self.render_image(**kw)
-        Image.fromarray((np.clip(img, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)).save(path)
+        pixels = (np.clip(img, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+        opts = {} if quality is None else {"quality": int(quality)}
+        if ext == ".webp" and img.shape[-1] == 4:
+            opts["exact"] = True             # keep the colour under transparent pixels as rendered
+        Image.fromarray(pixels, "RGBA" if img.shape[-1] == 4 else "RGB").save(path, **opts)
         return img
 
     # ── Printability / Overhang ───────────────────────────────────────────────

@@ -106,5 +106,6 @@ nav:
       - api/finishes.md
       - api/physics.md
       - api/textures.md
+      - api/studio.md
       - api/denoise.md
       - api/runtime.md

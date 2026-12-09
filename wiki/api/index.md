@@ -6,8 +6,8 @@ Everything below imports straight from the package:
 from fluidform import Scene, Box, Gyroid, MaterialsLibrary
 ```
 
-Three modules are imported on their own: `fluidform.physics`, `fluidform.textures`
-and `fluidform.denoise`, and build records come from `fluidform.build_record`.
+Four modules are imported on their own: `fluidform.physics`, `fluidform.textures`,
+`fluidform.studio` and `fluidform.denoise`, and build records come from `fluidform.build_record`.
 
 Generated from the docstrings. The [manual](../index.md) explains how the pieces fit together.
 
@@ -23,5 +23,6 @@ Generated from the docstrings. The [manual](../index.md) explains how the pieces
 | [Production finishes](finishes.md) | Render-only production surfaces and production limits. |
 | [Structural optimisation](physics.md) | `fluidform.physics` (experimental): FEA, stress-graded lattices, topology optimisation. |
 | [Surface textures](textures.md) | `fluidform.textures`: height maps for `displace()`. |
+| [Studio environment](studio.md) | `fluidform.studio`: a procedural studio to light renders, with no HDRI file. |
 | [Denoising](denoise.md) | `fluidform.denoise` (experimental): Open Image Denoise for path-traced renders. |
 | [Runtime](runtime.md) | Initialisation and logging. |

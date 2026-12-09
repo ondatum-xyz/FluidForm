@@ -194,6 +194,11 @@ class Environment:
     # the radiance before the tonemap.
     light_env_scale: float = 1.0
     exposure: float = 1.0
+    # The shadow catcher (Scene.shadow_catcher): an invisible floor at y = catcher_height
+    # that shows only the shadow the scene casts on it, as alpha (PathSession(alpha=True)).
+    shadow_catcher: bool = False
+    catcher_height: float = 0.0
+    catcher_strength: float = 1.0
 
 
 @dataclass
@@ -294,7 +299,7 @@ class Editor:
         return v or self.field is not None or any(s.state and s.visuals & 7 for s in self.slices)
 
 
-CFG_LEN = 160     # floats in C
+CFG_LEN = 168     # floats in C (C[160..163]: transparent background and the shadow catcher, see _PATH_MAIN)
 MAT_ROWS = 5      # material rows per object (MAT)
 
 
@@ -2024,7 +2029,7 @@ _PRINT_BINDINGS = """\
 # normal (xyz, 0). Glass and other specular surfaces count as albedo 1 (Open Image
 # Denoise's convention); a miss reads the backdrop's colour, clamped to 1, and no normal.
 _AOV_STORE = ("AUX[2u * idx] = AUX[2u * idx] + vec4<f32>(alb0, 1.0);\n"
-              "        AUX[2u * idx + 1u] = AUX[2u * idx + 1u] + vec4<f32>(nrm0, 0.0);")
+              "        AUX[2u * idx + 1u] = AUX[2u * idx + 1u] + vec4<f32>(nrm0, cov0);")
 _AOV_BINDINGS = """\
 @group(0) @binding(15) var<storage, read_write> AUX: array<vec4<f32>>;
 """
@@ -2107,6 +2112,53 @@ fn cosine_hemisphere(n: vec3<f32>) -> vec3<f32> {{
     let tg = normalize(cross(n, up));
     let bt = cross(n, tg);
     return normalize(st * cos(phi) * tg + st * sin(phi) * bt + ct * n);
+}}
+
+// The shadow catcher (C[161] on): where the camera ray ``rd`` from ``ro`` meets the
+// invisible floor y = C[162], the share of the light the floor would get that the scene
+// blocks, times C[163]. Each light is weighed by the luminance it brings to an upward
+// face and tested with one shadow ray; the sky by its luminance straight up, tested with
+// one cosine-distributed ray. 0 where the ray doesn't reach the floor.
+fn catcher_alpha(ro: vec3<f32>, rd: vec3<f32>) -> f32 {{
+    if (C[161] < 0.5 || rd.y > -1e-6) {{ return 0.0; }}
+    let t = (C[162] - ro.y) / rd.y;
+    if (t <= 0.0) {{ return 0.0; }}
+    let p = ro + rd * t;
+    let n = vec3<f32>(0.0, 1.0, 0.0);
+    let q = p + n * SHADOW_BIAS;
+    let lum = vec3<f32>(0.2126, 0.7152, 0.0722);
+    var total = 0.0;
+    var seen = 0.0;
+    let n_lights = u32(env(3u).x);
+    for (var l = 0u; l < n_lights; l = l + 1u) {{
+        let lp = env(5u + 3u * l);
+        var radiance = env(6u + 3u * l).xyz;
+        var l_dir = vec3<f32>(0.0, 1.0, 0.0);
+        var reach = C[18];
+        if (lp.w > 0.5) {{
+            l_dir = normalize(lp.xyz);
+        }} else {{
+            l_dir = normalize(lp.xyz - p);
+            radiance = radiance / max(dot(lp.xyz - p, lp.xyz - p), 0.0001);
+            reach = length(lp.xyz - p);
+        }}
+        let w = dot(radiance, lum) * max(l_dir.y, 0.0);
+        if (w > 0.0) {{
+            total = total + w;
+            seen = seen + w * shadow(q, l_dir, reach);
+        }}
+    }}
+    let bg0 = env(0u);
+    var sky = ambient_env(n, bg0.xyz, env(1u).xyz, bg0.w) * env(4u).x;
+    if (SKY_MAP && env(3u).y > 0.5) {{ sky = sample_hdri(n) * env(3u).z; }}
+    if (env(1u).w > 0.5) {{ sky = sky + env(2u).xyz; }}
+    let ws = dot(sky, lum);
+    if (ws > 0.0) {{
+        total = total + ws;
+        seen = seen + ws * shadow(q, cosine_hemisphere(n), C[18]);
+    }}
+    if (total <= 0.0) {{ return 0.0; }}
+    return clamp(C[163] * (1.0 - seen / total), 0.0, 1.0);
 }}
 
 // A direction scattered from ``d`` by the Henyey-Greenstein phase function of g
@@ -2260,6 +2312,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var tint0 = vec4<f32>(0.0);
     var alb0 = vec3<f32>(0.0);
     var nrm0 = vec3<f32>(0.0);
+    // the camera ray's coverage, for a transparent background (C[160]): 1 on the scene,
+    // the shadow catcher's alpha on the floor, 0 elsewhere (summed in AUX with the guides)
+    var cov0 = 1.0;
+    let clear_bg = C[160] > 0.5;
     var ro = cam;
     let max_b = u32(C[28]);
     let sky_on = env(1u).w > 0.5;
@@ -2317,6 +2373,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             if (r.y >= 0.0) {{ thr = thr * exp(-med_a * seg); }}
         }}
         if (r.y < 0.0) {{
+            if (clear_bg && bounce == 0u) {{
+                // a transparent background: the miss adds no colour; the floor's shadow is alpha
+                cov0 = catcher_alpha(ro, rd);
+                terminated = true;
+                break;
+            }}
             if (AOV && bounce == 0u) {{ alb0 = min(background(rd), vec3<f32>(1.0)); }}
             if (see_bg && (bounce == 0u || sky_on)) {{ color = color + thr * background(rd); }}
             else if (!see_bg && sky_on) {{ color = color + thr * light_background(rd); }}

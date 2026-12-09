@@ -6,6 +6,20 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+### Transparent backgrounds and a procedural studio
+
+- `Scene.render_image(alpha=True)` returns RGBA with the background transparent: alpha is
+  each pixel's coverage, the colour straight (not premultiplied). `save_image` writes it to
+  PNG and WebP (`quality=` for WebP and JPEG) and refuses JPEG.
+- `Scene.shadow_catcher`: an invisible floor (`shadow_catcher_height`, default the bottom of
+  the scene's box) that shows only the shadow the scene casts, as alpha, scaled by
+  `shadow_catcher_strength`. Parts sit on the page instead of floating.
+- `Scene.set_studio_environment()` and `fluidform.studio`: softboxes over a gradient,
+  computed in NumPy and installed as the HDRI, in three presets (`product`, `dramatic`,
+  `soft`) or from your own `Softbox` list. Studio lighting with no HDRI file.
+- The renderer's configuration grew from 160 to 168 floats (`wgsl_scene.CFG_LEN`); the
+  denoiser guide's normal sum carries the coverage in its fourth component.
+
 ## 0.5.0 (9 December 2026)
 
 A minor release, and the first to be published on PyPI (`pip install fluidform`). Lattices become production
