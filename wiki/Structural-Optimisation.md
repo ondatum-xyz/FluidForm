@@ -20,8 +20,10 @@ All three work on a voxel grid of the part. They run on the CPU with NumPy and S
 A part's mechanical material sits beside its visual one:
 
 ```python
+from fluidform import Box
 from fluidform.physics import PLA, SS316L, list_materials
 
+part = Box(center=(0, 0, 0), bounds=(40, 10, 8))   # a bar 80 x 20 x 16 mm, faces at x = -40 and +40
 part.mechanical = PLA          # E 3500 MPa, nu 0.36, yield 50 MPa, 1.24 g/cm3
 print(list_materials())
 ```
