@@ -118,6 +118,11 @@ Numbers and assumptions
                 Ergun (Chem. Eng. Prog. 48 (1952) 89). Sensitivity:
                 `thermal_report(h_scale=0.5, dp_scale=2)`. The core is taken as
                 pure counterflow, ignoring header mixing.
+    CFD check   OpenFOAM on a section of the core (--openfoam, 0.125 mm wall
+                cells): UA 29% above the model and pressure drop 36-46%
+                above it, so the model is conservative on duty and optimistic
+                on pumping power; see the manual's Flow and Thermal
+                Validation page.
     baseline    tubes: Hausen's thermally developing laminar Nu (or Gnielinski
                 above Re 2300), Darcy 64/Re (Churchill otherwise); shell:
                 Kern's method (h and baffle-crossing pressure drop). 316L
@@ -137,6 +142,9 @@ Run:
     python Examples/Advanced/example_heat_exchanger.py            # interactive
     python Examples/Advanced/example_heat_exchanger.py --report   # the comparison
     python Examples/Advanced/example_heat_exchanger.py --render out.png [--quick]   # cut on its axis
+    python Examples/Advanced/example_heat_exchanger.py --openfoam DIR [--run]   # CFD cases of a core section
+    python Examples/Advanced/example_heat_exchanger.py --cfd-report DIR   # CFD against the model
+    python Examples/Advanced/example_heat_exchanger.py --cfd-report Examples/Advanced/cfd_reference
 
 `main.py` at the repo root re-exports this module.
 """
@@ -1503,6 +1511,172 @@ def _print_report(d, r):
           f"{r['ua_per_l']:.1f}x per litre of envelope")
 
 
+# ── CFD validation (OpenFOAM) ────────────────────────────────────────────────
+# The porous-medium model above rests on two correlations. These cases check
+# them against flow solutions of a piece of the core: the counterflow
+# section's gyroid (same cell, same wall level), 2 x 2 cells across, its side
+# faces slip (a cut through a larger lattice). Two cases, written by
+# fluidform.openfoam:
+#
+#   flow  the hot labyrinth alone, 3 cells long between open plenums, walls
+#         isothermal, temperature a passive scalar (simpleFoam): checks Ergun's
+#         pressure drop and Wakao-Kaguei's h on their own;
+#   cht   both labyrinths and the wall between them, 4 cells long, hot in at
+#         one end and cold at the other (chtMultiRegionSimpleFoam): checks the
+#         UA the model builds from them, wall conduction included.
+#
+# Both run at the duty's superficial velocity. Stations half a cell (flow) or
+# one cell (cht) in from each end leave the entry and exit out of the
+# comparison, and span a whole number of cells.
+
+CFD_CELLS_ACROSS = 2
+CFD_FLOW_CELLS = 3
+CFD_CHT_CELLS = 4
+CFD_PLENUM = 5.0          # mm, the flow case's open plenums
+
+
+def _section_field(d: Design):
+    """The section's partition field, f(points mm) -> gyroid value."""
+    return lambda p: _gyroid(np, p[:, 0], p[:, 1], p[:, 2], d.freq)
+
+
+def _section_sdf(d: Design, side: str):
+    """A distance-like function (mm) of one region of the section, negative
+    inside it: ``hot`` (field < -level), ``cold`` (field > level) or
+    ``solid`` (everything but the hot labyrinth). The field's gradient is at
+    most about 1.5 x freq near the level sets, so dividing by that keeps it
+    from overstating the distance."""
+    g, t, k = _section_field(d), d.level, 1.0 / (1.5 * d.freq)
+    if side == "hot":
+        return lambda p: (g(p) + t) * k
+    if side == "cold":
+        return lambda p: (t - g(p)) * k
+    if side == "solid":
+        return lambda p: (-t - g(p)) * k
+    raise ValueError(side)
+
+
+def section_geometry(d: Design | None = None, h: float = 0.05):
+    """Porosity, wetted area per volume (1/m) of each labyrinth, and the
+    wall's thickness (mm), measured on one cell of the section's field as
+    `measure_core` measures the core (coarea for the areas)."""
+    d = d or design()
+    ax = (np.arange(int(round(d.cell / h))) + 0.5) * h
+    X, Y, Z = np.meshgrid(ax, ax, ax, indexing="ij")
+    v = _gyroid(np, X, Y, Z, d.freq)
+    grad = np.sqrt(sum(g * g for g in np.gradient(v, h)))
+    vol, e = v.size * h ** 3, 0.02
+    area = {s: grad[np.abs(v - lev) < e].sum() * h ** 3 / (2 * e) for s, lev in (("hot", -d.level), ("cold", d.level))}
+    wall = (np.abs(v) <= d.level).sum() * h ** 3
+    return dict(eps_hot=float((v < -d.level).mean()), eps_cold=float((v > d.level).mean()),
+                av_hot=area["hot"] / vol * 1e3, av_cold=area["cold"] / vol * 1e3,
+                wall_t=float(wall / (0.5 * (area["hot"] + area["cold"]))))
+
+
+def _duty_velocity(d: Design, meas=None):
+    """The hot side's superficial velocity at the duty, m/s."""
+    meas = meas or measure_core(d)
+    return DUTY["q_lpm"] / 60000.0 / (meas["v_core"] / meas["length"])
+
+
+def export_cfd(directory, d: Design | None = None, processors=8, velocity=None, refine=2):
+    """Write the two OpenFOAM cases into ``directory``/flow and /cht.
+    Returns their paths."""
+    from pathlib import Path
+    from fluidform import openfoam as of
+    d = d or design()
+    us = velocity or _duty_velocity(d)
+    w = CFD_CELLS_ACROSS * d.cell
+    fl = Water()
+    fluid = of.Fluid("water", fl.rho, fl.mu, fl.k, fl.cp)
+    root = Path(directory)
+    x0 = CFD_PLENUM
+    x1 = x0 + CFD_FLOW_CELLS * d.cell
+    flow_solid = _section_sdf(d, "solid")
+    solid = lambda p: np.maximum(flow_solid(p), np.maximum(x0 - p[:, 0], p[:, 0] - x1))
+    note = dict(example="example_heat_exchanger", cell=d.cell, level=d.level)
+    flow = of.export_flow_case(root / "flow", solid, ((0, 0, 0), (x1 + CFD_PLENUM, w, w)), us,
+                               fluid=fluid, cell=0.5, refine=refine, planes=(x0 + 0.5 * d.cell, x1 - 0.5 * d.cell),
+                               processors=processors, notes=note | dict(section=[x0, x1]))
+    length = CFD_CHT_CELLS * d.cell
+    cht = of.export_cht_case(root / "cht", _section_sdf(d, "hot"), _section_sdf(d, "cold"),
+                             ((0, 0, 0), (length, w, w)), us, t_hot=DUTY["t_hot"], t_cold=DUTY["t_cold"],
+                             fluid=fluid, wall=of.Solid("AlSi10Mg", RHO_PRINT, K_PRINT, 900.0),
+                             cell=0.5, refine=refine, planes=(d.cell, length - d.cell),
+                             processors=processors, notes=note)
+    return flow, cht
+
+
+def cfd_report(directory, d: Design | None = None, verbose=True):
+    """The solved cases against the model's correlations, on the section's
+    own porosity and area. Returns a dict of (cfd, model) pairs."""
+    from pathlib import Path
+    from fluidform import openfoam as of
+    d = d or design()
+    root = Path(directory)
+    geo = section_geometry(d)
+    fl = Water()
+    out = {}
+    fr = of.read_flow_results(root / "flow")
+    meta = __import__("json").loads((root / "flow" / "fluidform_case.json").read_text())
+    us = meta["velocity"]
+    s = fr["stretches"][0]
+    length = (s["x1"] - s["x0"]) * 1e-3
+    cross = (CFD_CELLS_ACROSS * d.cell * 1e-3) ** 2
+    v_core = cross * length
+    h_m, dp_m, re_p = _gyroid_side(us * cross, geo["eps_hot"], geo["av_hot"] * v_core, v_core, length, fl)
+    m_cp = fl.rho * us * cross * fl.cp
+    h_cfd = m_cp * s["ntu"] / (geo["av_hot"] * v_core)
+    out["flow"] = dict(re_p=re_p, dp=(s["dp"], dp_m), h=(h_cfd, h_m), ntu=(s["ntu"], h_m * geo["av_hot"] * v_core / m_cp),
+                       dp_sd=fr["planes"][0]["p_sd"], iterations=fr["iterations"])
+    if (root / "cht" / "postProcessing").is_dir():
+        cr = of.read_cht_results(root / "cht")
+        st = cr["stretches"][0]
+        length = (st["x1"] - st["x0"]) * 1e-3
+        v_core = cross * length
+        hh, dph, _ = _gyroid_side(us * cross, geo["eps_hot"], geo["av_hot"] * v_core, v_core, length, fl)
+        hc, dpc, _ = _gyroid_side(us * cross, geo["eps_cold"], geo["av_cold"] * v_core, v_core, length, fl)
+        a_h, a_c = geo["av_hot"] * v_core, geo["av_cold"] * v_core
+        r_wall = geo["wall_t"] * 1e-3 / (K_PRINT * 0.5 * (a_h + a_c))
+        ua_m = 1.0 / (1.0 / (hh * a_h) + 1.0 / (hc * a_c) + r_wall)
+        out["cht"] = dict(ua=(st["ua"], ua_m), q=(st["q"], None), q_balance=(st["q_hot"], st["q_cold"]),
+                          dp_hot=(st["dp_hot"], dph), dp_cold=(st["dp_cold"], dpc),
+                          r_wall_share=r_wall * ua_m, iterations=cr["iterations"])
+        if "h_mean" in cr["hot"] and "h_mean" in cr["cold"]:
+            # Each side's own h against its wetted wall (whole length, wall at
+            # its mean temperature): with the wall carrying heat to another
+            # flow rather than held at one temperature, it falls below the
+            # isothermal-wall h of the flow case, and that is the UA gap.
+            out["cht"]["h_hot"] = (cr["hot"]["h_mean"], hh)
+            out["cht"]["h_cold"] = (cr["cold"]["h_mean"], hc)
+    if verbose:
+        _print_cfd(d, geo, out)
+    return out
+
+
+def _print_cfd(d, geo, r):
+    f = r["flow"]
+    print("\nCFD (OpenFOAM) against the porous-medium model, on a section of the core")
+    print(f"  section: gyroid cell {d.cell:g} mm, wall level {d.level:g}; porosity {geo['eps_hot']:.3f}, "
+          f"a_v {geo['av_hot']:.0f} 1/m, wall {geo['wall_t']:.2f} mm; Re_p {f['re_p']:.0f}")
+    row = lambda name, pair, unit, fmt: print(
+        f"  {name:<34}{pair[0]:>{9}{fmt}} {pair[1]:>{9}{fmt}} {unit:<6}{100 * (pair[0] / pair[1] - 1):+6.0f}%")
+    print(f"  {'':<34}{'CFD':>9} {'model':>9}")
+    row("hot side alone: pressure drop", f["dp"], "Pa", ".1f")
+    row("hot side alone: h (Wakao-Kaguei)", f["h"], "W/m2K", ".0f")
+    if "cht" in r:
+        c = r["cht"]
+        row("both sides: UA over two cells", c["ua"], "W/K", ".3f")
+        if "h_hot" in c:
+            row("both sides: hot h, conjugate wall", c["h_hot"], "W/m2K", ".0f")
+            row("both sides: cold h, conjugate wall", c["h_cold"], "W/m2K", ".0f")
+        row("both sides: hot pressure drop", c["dp_hot"], "Pa", ".1f")
+        row("both sides: cold pressure drop", c["dp_cold"], "Pa", ".1f")
+        qh, qc = c["q_balance"]
+        print(f"  heat balance: hot gives {qh:.2f} W, cold takes {qc:.2f} W; wall "
+              f"{100 * c['r_wall_share']:.0f}% of the model's resistance")
+
+
 # ── Scene ────────────────────────────────────────────────────────────────────
 
 def build_heat_exchanger_scene(*, name="Gyroid Heat Exchanger", res=(1280, 720), theme="Classic",
@@ -1543,6 +1717,18 @@ def render(path, quick=False):
 if __name__ == "__main__":
     if "--report" in sys.argv:
         thermal_report()
+    elif "--openfoam" in sys.argv:
+        cases = export_cfd(sys.argv[sys.argv.index("--openfoam") + 1])
+        for case in cases:
+            print(f"  wrote {case}")
+        if "--run" in sys.argv:
+            from fluidform import openfoam
+            for case in cases:
+                print(f"  running {case} in Docker ({openfoam.IMAGE})")
+                openfoam.run_case(case)
+            cfd_report(sys.argv[sys.argv.index("--openfoam") + 1])
+    elif "--cfd-report" in sys.argv:
+        cfd_report(sys.argv[sys.argv.index("--cfd-report") + 1])
     elif "--render" in sys.argv:
         render(sys.argv[sys.argv.index("--render") + 1], quick="--quick" in sys.argv)
     else:
