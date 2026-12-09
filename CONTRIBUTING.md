@@ -27,7 +27,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e .
 ```
 
-Python 3.10 to 3.14. Building geometry, evaluating it and exporting meshes
+Python 3.11 to 3.14. Building geometry, evaluating it and exporting meshes
 need only NumPy; the window and `Scene.render_image` need a GPU that
 [wgpu](https://github.com/pygfx/wgpu-py) can drive.
 

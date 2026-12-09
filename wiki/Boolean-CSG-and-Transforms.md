@@ -104,6 +104,8 @@ rock.surface_roughen(scale=0.8, magnitude=0.4, octaves=5)
 
 `Examples/Basic/example_noise.py` compares settings side by side.
 
+For a designed texture rather than noise, such as a knurl, tiles or lettering, see [Surface Textures](Surface-Textures.md).
+
 ## Warps: twist, bend, shear
 
 A warp deforms the whole shape. All three pivot about the object's own `center` and use the world axes, so a warped object can sit anywhere. An object with no `center` attribute is warped about the world origin.

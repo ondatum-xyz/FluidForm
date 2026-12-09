@@ -7,7 +7,9 @@ the docstrings. These checks need neither MkDocs nor a GPU:
 
 D1  Every page in wiki/ is in the site's nav, and every nav entry exists
 D2  The API reference documents every public name (fluidform.__all__) once,
-    from the module that defines it
+    from the module that defines it, and every public class and function of
+    the modules imported on their own (fluidform.physics, textures, denoise,
+    build_record)
 D3  Every public class and function has a docstring
 D4  Links between manual pages point at pages that exist, as .md links
 
@@ -19,6 +21,8 @@ Run:
     python Tests/test_docs_site.py
 """
 
+import importlib
+import inspect
 import os
 import re
 import shutil
@@ -69,9 +73,18 @@ def _api_targets():
     return found
 
 
+# Modules whose API is imported from the module, not from ``fluidform``.
+SUBMODULES = ("fluidform.physics", "fluidform.textures", "fluidform.denoise", "fluidform.build_record")
+
+
+def _submodule_of(target):
+    return next((m for m in SUBMODULES if target.startswith(m + ".")), None)
+
+
 def test_api_covers_all():
     print("\nD2  The API reference covers the public API")
-    targets = _api_targets()
+    every = _api_targets()
+    targets = [t for t in every if _submodule_of(t) is None]
     names = [t.rsplit(".", 1)[1] for t in targets]
     public = sorted(n for n in fluidform.__all__ if n != "__version__")
     _assert(sorted(names) == public, "every name in fluidform.__all__ has an entry",
@@ -82,6 +95,28 @@ def test_api_covers_all():
              if t.rsplit(".", 1)[1] in fluidform._EXPORTS
              and t != f"fluidform.{fluidform._EXPORTS[t.rsplit('.', 1)[1]]}.{t.rsplit('.', 1)[1]}"]
     _assert(not wrong, "each entry points at the module that defines it", str(wrong) if wrong else "")
+
+    for mod_name in SUBMODULES:
+        mod = importlib.import_module(mod_name)
+        documented = {}
+        for t in every:
+            if _submodule_of(t) == mod_name:
+                documented.setdefault(t.rsplit(".", 1)[1], []).append(t)
+        # Constants (the physics materials) are described in prose; classes and functions get entries.
+        public = sorted(n for n in mod.__all__
+                        if inspect.isclass(getattr(mod, n)) or inspect.isfunction(getattr(mod, n)))
+        bare = [n for n in public if not (getattr(mod, n).__doc__ or "").strip()]
+        _assert(not bare, f"{mod_name}: every public class and function has a docstring", str(bare) if bare else "")
+        missing = sorted(set(public) - set(documented))
+        extra = sorted(set(documented) - set(mod.__all__))
+        twice = sorted(n for n, ts in documented.items() if len(ts) > 1)
+        unresolved = [t for ts in documented.values() for t in ts
+                      if getattr(importlib.import_module(t.rsplit(".", 1)[0]), t.rsplit(".", 1)[1], None)
+                      is not getattr(mod, t.rsplit(".", 1)[1])]
+        ok = not (missing or extra or twice or unresolved)
+        _assert(ok, f"{mod_name}: every public class and function has one entry",
+                f"{len(public)} names" if ok else
+                f"missing {missing}, extra {extra}, twice {twice}, wrong module {unresolved}")
 
 
 def test_docstrings():

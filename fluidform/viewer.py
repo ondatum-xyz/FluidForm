@@ -384,6 +384,7 @@ class Viewer:
         self.presenter = Presenter(self.device, getattr(window, "format", "rgba8unorm"))
         self.sync = None
         self.idle = False
+        self._denoise_warned = False
         self._view_t = -1.0
         self._passes_key = (None, None, None)
         self._size_want = (tuple(scene.res), 0.0)
@@ -498,9 +499,41 @@ class Viewer:
         if self.session.low != low:                                   # Scene.render_mode
             self.session.low = low
             self.session.mark_scene_dirty()
+        self._follow_denoise()
         changed = self.session.frame(cam.pos, cam.target, moving=cam.is_moving, over_ui=cam.is_over_ui)
         sc._rt_frame_count = self.session.samples_per_pixel
         self.idle = not changed and not cam.is_moving
+
+    def _follow_denoise(self):
+        """``Scene.rt_denoise`` (the Render tab's toggle): the first time it is on, a session
+        that also gathers the denoiser's guides (a new path kernel); then the session denoises
+        as it refines. Without Open Image Denoise it stays off, with one warning."""
+        sc = self.scene
+        want = sc.rt_denoise
+        quality = ("high" if want is True else want) if want else None
+        if quality is not None:
+            from . import denoise as dn
+            why = (None if quality in dn.QUALITIES else f"rt_denoise must be True, False or one of {dn.QUALITIES}")
+            if why is None and not dn.available():
+                why = f"rt_denoise is on but {dn._INSTALL}"
+            if why is not None:
+                if not self._denoise_warned:
+                    log.warning(f"[FluidForm] {why}")
+                    self._denoise_warned = True
+                quality = None
+        if quality is not None and self.session.denoise_error is not None:
+            # an OIDN failure in an earlier frame: say so once and switch the toggle off
+            log.warning(f"[FluidForm] denoising stopped: {self.session.denoise_error}")
+            sc.rt_denoise = False
+            self.session.denoise_error = None
+            quality = None
+        if quality is not None and not self.session.aov:
+            self.sync.session_kw["aov"] = True
+            cam = self.session._cam
+            self.sync._rebuild()
+            if cam is not None:
+                self.session.set_camera(*cam)
+        self.session.set_denoising(quality)
 
     def show(self):
         """``Scene.show``: the panel and HUD into the overlay, then the frame on screen."""

@@ -1,10 +1,10 @@
 # FluidForm
 
 <p align="center">
-  <img width="49%" alt="FluidForm — gyroid TPMS heat exchanger with hot and cold fluid labyrinths, a glass wall and a cut-away housing, light theme" src="Renders/Light.png" />
-  <img width="49%" alt="FluidForm — gyroid TPMS heat exchanger with hot and cold fluid labyrinths, a glass wall and a cut-away housing, dark theme" src="Renders/Dark.png" />
+  <img width="49%" alt="FluidForm — gyroid TPMS heat exchanger with hot and cold fluid labyrinths, a glass wall and a cut-away housing, light theme" src="https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/Light.png" />
+  <img width="49%" alt="FluidForm — gyroid TPMS heat exchanger with hot and cold fluid labyrinths, a glass wall and a cut-away housing, dark theme" src="https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/Dark.png" />
 </p>
-<p align="center"><em>The scene above is <a href="Examples/Advanced/example_heat_exchanger.py">example_heat_exchanger.py</a> (also runnable as <code>python main.py</code>), a graded-gyroid counterflow heat exchanger, path traced in FluidForm's Light and Dark themes via <a href="Renders/generate_renders.py">Renders/generate_renders.py</a>.</em></p>
+<p align="center"><em>The scene above is <a href="https://github.com/ondatum-xyz/FluidForm/blob/main/Examples/Advanced/example_heat_exchanger.py">example_heat_exchanger.py</a> (also runnable as <code>python main.py</code>), a graded-gyroid counterflow heat exchanger, path traced in FluidForm's Light and Dark themes via <a href="https://github.com/ondatum-xyz/FluidForm/blob/main/Renders/generate_renders.py">Renders/generate_renders.py</a>.</em></p>
 
 **GPU-accelerated implicit geometry for 3D printing and visualisation.**
 
@@ -26,22 +26,24 @@ It's built for two audiences at once: engineers who need precise, printable latt
 ## Installation
 
 ```bash
+pip install fluidform
+```
+
+That is from PyPI, from 0.5.0 on; until 0.5.0 is published there, install a tag: `pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.2"`.
+
+To work on FluidForm itself, or to run the examples (they are in the repository, not the package):
+
+```bash
 git clone https://github.com/ondatum-xyz/FluidForm.git
 cd FluidForm
 pip install -e .
 ```
 
-To use a tagged version from another project without cloning:
+It is alpha software: the API can change between minor versions, and the [changelog](https://github.com/ondatum-xyz/FluidForm/blob/main/Docs/CHANGELOG.md) records what did.
 
-```bash
-pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.2"
-```
+**Requirements:** Python 3.11–3.14 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/STEP export run on NumPy and need no GPU.
 
-FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) is the plan for getting there. It is alpha software: the API can change between minor versions, and [Docs/CHANGELOG.md](Docs/CHANGELOG.md) records what did.
-
-**Requirements:** Python 3.10–3.14 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/STEP export run on NumPy and need no GPU.
-
-**What's tested where:** CI runs the test suite on macOS (Python 3.10 at the minimum dependency versions, Python 3.14 at the latest) and an install-and-export smoke test on Python 3.10 and 3.14. The GPU path (wgpu) is tested on Metal on a self-hosted Mac; Vulkan and DirectX 12 are untested. Reports from those platforms are welcome.
+**What's tested where:** CI runs the test suite on macOS (Python 3.11 at the minimum dependency versions, Python 3.14 at the latest) and an install-and-export smoke test on Python 3.11 and 3.14. The GPU path (wgpu) is tested on Metal on a self-hosted Mac, and on Vulkan and Direct3D 12 through the software adapters (lavapipe, WARP) of GitHub's hosted runners. Reports from real Vulkan and Direct3D 12 GPUs are welcome.
 
 ---
 
@@ -74,7 +76,7 @@ the top-level names instead.
 python main.py
 ```
 
-For everything else (the full primitive and lattice catalogue, materials, mesh import/export, fields, fluid simulation, the controls panel, and 35+ runnable examples) see **the [documentation](https://fluidform.xyz/)**: the manual and the API reference (source in [`wiki/`](wiki/index.md)).
+For everything else (the full primitive and lattice catalogue, materials, mesh import/export, fields, fluid simulation, the controls panel, and 35+ runnable examples) see **the [documentation](https://fluidform.xyz/)**: the manual and the API reference (source in [`wiki/`](https://github.com/ondatum-xyz/FluidForm/tree/main/wiki)).
 
 ---
 
@@ -90,20 +92,21 @@ For everything else (the full primitive and lattice catalogue, materials, mesh i
 | **Rendering** | GPU sphere tracing with BVH acceleration in a progressive multi-bounce path tracer (WGSL on wgpu) |
 | **UI** | Built-in controls panel (rendering, lighting, slicing, per-object, materials, fields, fluid) with typed numeric entry and live readouts — no code changes needed to tweak a scene |
 
-See the [documentation](https://fluidform.xyz/) for a full tour and the [API reference](https://fluidform.xyz/api/), or jump straight to [Examples](Examples/README.md) for 35+ runnable scenes.
+See the [documentation](https://fluidform.xyz/) for a full tour and the [API reference](https://fluidform.xyz/api/), or jump straight to [Examples](https://github.com/ondatum-xyz/FluidForm/blob/main/Examples/README.md) for 35+ runnable scenes.
 
 ## Advanced examples
 
 <p align="center">
-  <img width="100%" alt="Nine path-traced parts, each cut away: a gyroid heat exchanger, a graded lattice midsole, a coral fuel-gas injector, a routed hydraulic manifold, a micromixer chip, a conformal-cooled core insert, a printed gearbox housing, a sand mould opened round its casting, and a SCARA arm link" src="Renders/advanced_examples.jpg" />
+  <img width="100%" alt="Twelve path-traced parts, each cut away: a gyroid heat exchanger, a graded lattice midsole, a coral fuel-gas injector, a routed hydraulic manifold, a micromixer chip, a conformal-cooled core insert, a printed gearbox housing, a sand mould opened round its casting, a SCARA arm link, a graded bone scaffold and lattice cage, a lattice cold plate, and a vertebra from a CT scan with a gyroid core" src="https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/advanced_examples.jpg" />
 </p>
 
-Nine parts in [Examples/Advanced](Examples/Advanced), each designed against the conventional way to make it, with a
+Twelve parts in [Examples/Advanced](https://github.com/ondatum-xyz/FluidForm/tree/main/Examples/Advanced), each designed against the conventional way to make it, with a
 report whose headline the tests check: a heat exchanger with more heat transfer for its ports and footprint, a midsole graded
 from a pressure map, a fuel injector that mixes in less length, a manifold whose channels are routed by a solver, a
 micromixer chip, a mould insert cooled by a conformal spiral, a gearbox housing lighter than a cast one, a sand mould
-for a part known only from a scan, and an arm link printed as a closed bone. Each runs headless with `--render PATH`;
-[Renders/generate_advanced_gallery.py](Renders/generate_advanced_gallery.py) renders all nine and tiles this sheet.
+for a part known only from a scan, an arm link printed as a closed bone, a bone scaffold and implant cage whose pores are
+measured, a cold plate with a thermal report, and a vertebra taken from a CT scan. Each runs headless with `--render PATH`;
+[Renders/generate_advanced_gallery.py](https://github.com/ondatum-xyz/FluidForm/blob/main/Renders/generate_advanced_gallery.py) renders them all and tiles this sheet.
 
 ---
 
@@ -121,7 +124,7 @@ for a part known only from a scan, and an arm link printed as a closed bone. Eac
 | `G` | Toggle reference objects |
 | `ESC` | Quit |
 
-The **Controls panel** (`show_controls=True`) exposes rendering quality, lighting, slicing, per-object toggles, and more live — see [Controls Panel](wiki/Controls-Panel.md) in the manual.
+The **Controls panel** (`show_controls=True`) exposes rendering quality, lighting, slicing, per-object toggles, and more live — see [Controls Panel](https://fluidform.xyz/Controls-Panel/) in the manual.
 
 ---
 
@@ -137,20 +140,20 @@ The **Controls panel** (`show_controls=True`) exposes rendering quality, lightin
 - **Startup.** The WGSL renderer compiles its shaders in a second or two
   when a scene first renders; there's no kernel cache to warm.
 - **Custom shapes.** Write your own SDF as a `CustomSDF` (WGSL plus a NumPy
-  twin); see [Docs/DIRECT_SDF_TO_IR.md](Docs/DIRECT_SDF_TO_IR.md).
+  twin); see [Docs/DIRECT_SDF_TO_IR.md](https://github.com/ondatum-xyz/FluidForm/blob/main/Docs/DIRECT_SDF_TO_IR.md).
 
 ---
 
 ## Contributing
 
-Bug reports, and reports from Vulkan and Direct3D 12 machines, are the most
-useful thing right now. [CONTRIBUTING.md](CONTRIBUTING.md) covers setting up,
+Bug reports, and reports from Vulkan and Direct3D 12 GPUs, are the most
+useful thing right now. [CONTRIBUTING.md](https://github.com/ondatum-xyz/FluidForm/blob/main/CONTRIBUTING.md) covers setting up,
 running the tests and what a pull request needs;
-[SECURITY.md](SECURITY.md) covers reporting a vulnerability privately.
+[SECURITY.md](https://github.com/ondatum-xyz/FluidForm/blob/main/SECURITY.md) covers reporting a vulnerability privately.
 
 ---
 
 ## License
 
-Apache License 2.0; see [LICENSE](LICENSE). The bundled IBM Plex fonts are
-under the SIL Open Font License ([OFL.txt](fluidform/assets/Fonts/OFL.txt)).
+Apache License 2.0; see [LICENSE](https://github.com/ondatum-xyz/FluidForm/blob/main/LICENSE). The bundled IBM Plex fonts are
+under the SIL Open Font License ([OFL.txt](https://github.com/ondatum-xyz/FluidForm/blob/main/fluidform/assets/Fonts/OFL.txt)).

@@ -15,7 +15,7 @@ import logging
 import sys
 import warnings
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"
 
 logging.getLogger("fluidform").addHandler(logging.NullHandler())
 
@@ -43,6 +43,8 @@ _EXPORTS = {
     # Meshes, fluids, fields
     "MeshObject": "mesh_object", "FluidSystem": "fluid_system", "PointCloud": "point_cloud",
     "PointCloudField": "field",
+    # Medical imaging volumes
+    **{n: "medical" for n in ("ImageVolume", "ScanObject", "read_dicom", "read_nifti", "write_nifti")},
     # Generative geometry
     "PipeNetworkBuilder": "pipe_network",
     "FractalManifold": "fractal_manifold", "FractalTreeSpec": "fractal_manifold",
@@ -50,10 +52,18 @@ _EXPORTS = {
     **{n: "evolving_section" for n in (
         "EvolvingSection", "SectionStrip", "SplittingSection", "MazeSection",
         "DiscSplittingSection", "TransitionSection", "ChainSection", "FingeringSection")},
+    # Production finishes (render only)
+    **{n: "finishes" for n in (
+        "FDMFinish", "PowderBedFinish", "ResinFinish", "MachinedFinish", "ProductionFinish")},
+    # Production limits: checks and optimising for a method
+    **{n: "production" for n in (
+        "ProductionReport", "ProductionOptimisation", "check_production", "optimise_for_production")},
     # Export and analysis
     "MarchingCubes": "marching_cubes", "SceneVoxelizer": "voxelizer",
     "PrintabilityAnalyser": "printability", "PrintabilityReport": "printability",
     "FeatureSizeChecker": "printability", "FeatureSizeReport": "printability",
+    "analyse_lattice": "lattice_metrics", "LatticeReport": "lattice_metrics",
+    "SizeStats": "lattice_metrics",
     # Runtime
     "init": "_runtime", "enable_console_logging": "_runtime",
 }

@@ -674,6 +674,114 @@ class Roughen(Node):
     PARAMS = (("scale", 1), ("magnitude", 1), ("octaves", 1))
 
 
+@dataclass(frozen=True, repr=False)
+class Finish(Node):
+    """A production method's surface, drawn by the renderer only
+    (``fluidform.finishes``): never part of ``obj.to_ir()``, so exports keep the
+    designed zero set. ``method`` (STATIC) is "fdm", "powder", "resin" or "cnc".
+
+    ``h = dot(p, axis) - origin`` is the height along the build axis. The layered
+    methods take the child at each layer's mid-height plane, extruded through the
+    layer (stair steps on slopes), plus ``seam * 4 t^2`` (``t`` the position in
+    the layer, -0.5..0.5: a groove at each layer line). "fdm" adds ridges of
+    height ``ridge`` and pitch ``width`` on exposed top and bottom skins:
+    ``perimeters`` concentric loops inside the outline, then a raster at
+    ``angle`` (radians), turned 90 degrees on alternate layers. "powder" adds
+    3-octave value noise of frequency ``rough_scale`` and height ``rough``, times
+    ``1 + downskin`` on faces turned down. "cnc" is not layered: ball-end
+    scallops of stepover ``width`` from a tool of radius ``ridge``, cut along
+    ``angle`` on faces turned toward ``axis``.
+
+    The field is continuous and Lipschitz (``analysis.lipschitz``), so the
+    tracer can step on it: the child is divided by ``child_lip`` (its own
+    Lipschitz bound, at least 1; ``finishes`` fills it in), the layers are
+    joined so the field has no jump at layer planes or band edges, the ridges
+    and grain fade out at the edges of the regions they belong to, and the
+    normals that weight them are taken over a wide tetrahedron with a floored
+    length (``numpy_eval.finish_tap``)."""
+    child: Node
+    method: str = "fdm"
+    axis: tuple = (0.0, 1.0, 0.0)
+    origin: float = 0.0
+    layer: float = 0.2
+    seam: float = 0.0
+    ridge: float = 0.0
+    width: float = 0.45
+    perimeters: float = 2.0
+    angle: float = 0.785398
+    rough: float = 0.0
+    rough_scale: float = 10.0
+    downskin: float = 0.0
+    child_lip: float = 1.0
+    CHILDREN = ("child",)
+    STATIC = ("method",)
+    PARAMS = (("axis", 3), ("origin", 1), ("layer", 1), ("seam", 1), ("ridge", 1), ("width", 1),
+              ("perimeters", 1), ("angle", 1), ("rough", 1), ("rough_scale", 1), ("downskin", 1),
+              ("child_lip", 1))
+
+    METHODS: ClassVar[tuple[str, ...]] = ("fdm", "powder", "resin", "cnc")
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.method not in self.METHODS:
+            raise ValueError(f"Finish.method must be one of {self.METHODS}, got {self.method!r}")
+
+
+@dataclass(frozen=True, repr=False)
+class Displace(Node):
+    """``GeometryObject.displace``: the child's surface moved along its normal by
+    ``depth`` times a height map (``fluidform.textures``), so the texture is part
+    of the shape. ``height`` (STATIC) is the map as a ``grids.Volume`` ``(nu, nv, 1)``,
+    bilinear, wrapped when ``repeat`` (STATIC) is 1, else zero outside one tile.
+
+    ``q = R (p - center)`` (``rot`` holds R's rows) is the pattern's frame and
+    ``size`` a tile's width and height in mm. ``mapping`` (STATIC):
+
+    - "planar": tile coordinates ``q.xy / size + 0.5``, weighted by
+      ``clamp(n . R[2], 0, 1)``: faces turned toward the frame's z.
+    - "triplanar": the three axis projections of ``q / size``, weighted by
+      ``|n_i|^sharp`` (``n`` in the frame), normalised.
+    - "cylindrical": around the frame's z: ``u = atan2(q.y, q.x) / 2 pi`` times
+      ``round(2 pi radius / size.x)`` tiles (``2 pi radius / size.x`` unrounded
+      for a map placed once, so it keeps its width, faded to zero over ``tap``
+      of arc toward the seam behind it), ``v = q.z / size.y``, weighted by
+      ``clamp(n . r_hat, 0, 1)`` and faded in from 0.5 to 0.75 of ``radius``.
+
+    ``n`` is the child's normal from a tetrahedral difference of step ``tap``,
+    divided by ``max(|g|, 0.5)``. Within ``band`` of the child's surface the value
+    is ``g = (d - depth H) / lip``, with ``lip`` a bound on that expression's
+    gradient (``GeometryObject.displace`` computes it). The surface moves at most
+    ``|depth|``, so ``d - max(depth, 0)`` (``d + max(-depth, 0)`` inside) is a
+    lower bound too: the node is the larger of the two where ``g >= 0`` (the
+    smaller where it is negative), and that shifted child alone farther out.
+    With ``band = tap = 4 |depth|`` and ``lip >= 5/3`` the two agree at the
+    band's edge, so the field is continuous and 1-Lipschitz."""
+    child: Node
+    height: object
+    center: tuple = (0.0, 0.0, 0.0)
+    rot: tuple = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    size: tuple = (1.0, 1.0)
+    depth: float = 0.1
+    sharp: float = 4.0
+    radius: float = 1.0
+    tap: float = 0.4
+    band: float = 0.4
+    lip: float = 1.0
+    mapping: str = "triplanar"
+    repeat: int = 1
+    CHILDREN = ("child",)
+    STATIC = ("height", "mapping", "repeat")
+    PARAMS = (("center", 3), ("rot", 9), ("size", 2), ("depth", 1), ("sharp", 1), ("radius", 1), ("tap", 1),
+              ("band", 1), ("lip", 1))
+
+    MAPPINGS: ClassVar[tuple[str, ...]] = ("planar", "triplanar", "cylindrical")
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.mapping not in self.MAPPINGS:
+            raise ValueError(f"Displace.mapping must be one of {self.MAPPINGS}, got {self.mapping!r}")
+
+
 # --- Distance operations ---
 
 @dataclass(frozen=True, repr=False)

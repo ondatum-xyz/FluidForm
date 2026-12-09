@@ -65,6 +65,7 @@ The camera does not move while the pointer is over the panel.
 | Render Quality | Look | Full or Low. Sets `scene.render_mode`; see [Rendering](Rendering-Modes.md#low-resolution-mode). |
 | | Samples | Read-out of the samples per pixel so far. |
 | | Bounces | 1 to 8. Sets `scene.rt_max_bounces`. Hidden while the look is Low. |
+| | Denoise | Sets `scene.rt_denoise`; see [Denoising](Rendering-Modes.md#denoising). Without the `denoise` extra, a note with the install line takes its place. Hidden while the look is Low. |
 | OOB & Visibility | Mode: Clip / Red / On | How geometry outside the build volume is drawn. Clip hides it, Red tints it, On draws it normally. Same as the `B` key. |
 | | Show BBox | Build volume outline. No effect without a build volume. |
 | | Show Floor | Build plate. No effect without a build volume. |

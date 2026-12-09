@@ -1,19 +1,32 @@
 """Structural optimisation (issue #114): making printed parts stronger and lighter.
 
-S1, this package so far: mechanical materials and load cases on a voxel
-grid. The voxel finite-element solver (S2) and what builds on it follow;
-see Docs/ROADMAP.md -> Structural Optimisation.
+- ``materials``: mechanical materials (``PLA``, ``SS316L``, ... ; ``obj.mechanical``).
+- ``loads``: load cases on a voxel grid (``LoadCase``, ``FixedSupport``, ``Force``,
+  ``Pressure``, ``Gravity``).
+- ``fea``: linear-elastic finite elements on the voxel grid (``analyse``, ``solve``):
+  displacement, von Mises stress, safety factor, compliance.
+- ``lattice``: stress-graded lattices (``grade_lattice``): a TPMS infill sized
+  from place to place so its walls stay a safety factor below yield.
+- ``topology``: topology optimisation (``optimise_topology``): the stiffest part
+  in a design space for a given amount of material, optionally printable
+  without supports.
+- ``view``: a stress overlay (``show_stress``): an analysis drawn on the part.
 
-    from fluidform.physics import PLA, LoadCase, FixedSupport, Force, VoxelGrid
+    from fluidform.physics import PLA, LoadCase, FixedSupport, Force, analyse
 
     part.mechanical = PLA
     case = LoadCase("bracket").add(
         FixedSupport(bolt_face_region),
         Force(hook_region, (0.0, -200.0, 0.0)),     # N
     )
-    loads = case.rasterise(VoxelGrid.from_voxelizer(vox, scene.objects))
+    result = analyse(part, case)
+    result.print_summary()
 
-Units throughout: mm, N, MPa.
+Units throughout: mm, N, MPa. Everything runs on the CPU (NumPy and SciPy).
+
+Experimental: this module's API may change between minor releases, and it may move
+to a separate package. If it moves, the old import keeps working, with a deprecation
+warning, for at least one release.
 """
 
 from .materials import (
@@ -25,6 +38,10 @@ from .materials import (
 from .loads import (
     VoxelGrid, LoadCase, FixedSupport, Force, Pressure, Gravity, RasterisedLoads, region_distance,
 )
+from .fea import FEAResult, analyse, solve, voxelise
+from .lattice import GradedLattice, LatticeFit, fit_lattice, grade_lattice, lattice_fit
+from .topology import TopologyResult, optimise_topology
+from .view import clear_stress, field_at, show_stress, stress_ramp
 
 __all__ = [
     "G_MM_S2", "LIBRARY", "EOS_LIBRARY", "MechanicalMaterial", "get_material", "list_materials",
@@ -32,5 +49,8 @@ __all__ = [
     "EOS_ALSI10MG_AS_BUILT_Z", "EOS_ALSI10MG_AS_BUILT_XY", "EOS_ALSI10MG_T6_Z", "EOS_ALSI10MG_T6_XY",
     "EOS_ALSI10MG_STRESS_RELIEVED",
     "VoxelGrid", "LoadCase", "FixedSupport", "Force", "Pressure", "Gravity", "RasterisedLoads",
-    "region_distance",
+    "region_distance", "FEAResult", "analyse", "solve", "voxelise",
+    "GradedLattice", "LatticeFit", "fit_lattice", "grade_lattice", "lattice_fit",
+    "TopologyResult", "optimise_topology",
+    "show_stress", "clear_stress", "field_at", "stress_ramp",
 ]

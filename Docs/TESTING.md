@@ -57,9 +57,10 @@ Benchmarks and profiling scripts are not suites: they live in `Tests/bench/` (ru
 
 | Workflow | Runs on | When | What |
 |---|---|---|---|
-| `ci.yml` | self-hosted Mac (`ci`); GitHub-hosted `macos-latest` for fork PRs | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS × py3.10/3.14 (`Tests/ci_smoke.py`); suites on py3.10 at minimum dependency versions and py3.14 at the latest (py3.14 only on pushes to `main`; skipped on draft PRs), skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
+| `ci.yml` | self-hosted Mac (`ci`); GitHub-hosted `macos-latest` for fork PRs | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS × py3.11/3.14 (`Tests/ci_smoke.py`); suites on py3.11 at minimum dependency versions and py3.14 at the latest (py3.14 only on pushes to `main`; skipped on draft PRs), skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
 | `weekly.yml` | self-hosted Mac (`ci`) | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
 | `gpu-metal.yml` | self-hosted Mac (`metal`) | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
+| `gpu-software.yml` | GitHub-hosted `ubuntu-24.04` and `windows-2022` | every PR (drafts and forks too), pushes to `main`, 03:00 UTC Sundays, manual | the wgpu suites (`python Tests/gpu_adapter_check.py --suites`: tagged `gpu`/`needs_gpu` or named `wgsl_*`/`wgpu_*`, less `slow`, `macos`, `timing`) on Vulkan through Mesa's lavapipe and on Direct3D 12 through WARP, both software adapters; `WGPU_BACKEND_TYPE` picks the backend and `Tests/gpu_adapter_check.py` checks it first |
 
 **Fork pull requests never run on the self-hosted Mac.** Every self-hosted job in `ci.yml` is limited to this
 repository's own branches, and the `fork` job runs the build and the suites for forks on a GitHub-hosted runner
@@ -72,6 +73,23 @@ Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
 A suite that only fails without a GPU gets `needs_gpu`; one that should run
 on the real GPU (Metal) gets `gpu` so the Metal job runs it there.
 
+The software-adapter job checks the two backends the Metal job can't reach:
+naga's translation of the WGSL to SPIR-V (Vulkan) and HLSL (Direct3D 12), each
+backend's limits, buffer layouts and read-back. It runs no vendor driver, so
+it says nothing about NVIDIA, AMD or Intel hardware, or about speed. To run it
+by hand on a Linux machine: `sudo apt install mesa-vulkan-drivers`, then
+`WGPU_BACKEND_TYPE=Vulkan python Tests/gpu_adapter_check.py Vulkan`.
+
+On Windows the HLSL is compiled by DXC from the runner's Windows SDK
+(`wgsl_run._find_dxc`): under FXC, wgpu's default, several shaders lost the
+WARP device outright. The golden images run with
+`FLUIDFORM_GOLDEN_PIXEL_SLACK=0.001` (0.1% of pixels may pass the per-pixel
+limit, each by at most `FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX`, default 0.25; the
+mean error is held as usual), because the goldens are Metal's. `wgsl_hdri`'s
+sky check is likewise looser (99% of pixels to 2e-3, all to 0.1) only on a
+software adapter (`adapter_type` `CPU`); Metal is held to 2e-3 everywhere. The
+`gpu_backends` suite checks these and the DXC warning without a GPU.
+
 ### Running CI locally
 
 `Tests/ci_local.sh` runs the same jobs on your machine, for when GitHub
@@ -79,15 +97,21 @@ Actions can't (or before pushing):
 
 ```bash
 Tests/ci_local.sh                # package build/checks, then the suites with CI's skip tags
-Tests/ci_local.sh --min --gpu    # also the minimum-versions run and gpu-metal.yml (Metal suites + goldens)
+Tests/ci_local.sh --min --gpu    # also the minimum-versions run (Python 3.11) and gpu-metal.yml (Metal suites + goldens)
 Tests/ci_local.sh --head         # test the last commit in a throwaway worktree
 Tests/ci_local.sh -- sdf_ir      # only suites matching sdf_ir
 ```
 
 Each job gets its own venv under `~/.cache/fluidform-ci/local` (override with
 `FF_CI_DIR`), with one log per job in `logs/`.
-Not covered: the wheel smoke jobs, and Python 3.14 (it defaults
-to the 3.10 framework build; `--python` picks another interpreter).
+The package and tests jobs use the 3.14 framework build, like CI's
+latest-dependencies leg (`--python` picks another interpreter). `--min` runs
+CI's minimum-versions leg on Python 3.11, the `python_requires` floor, as
+`ci.yml` does: the lower-bound pins have no wheels for 3.14. It takes
+`--min-python PATH` or `$FF_MIN_PYTHON`, else the 3.11 framework build,
+`python3.11` on `PATH` or uv's 3.11, and stops with a message if there is none
+(`uv python install 3.11`). Not covered: the wheel smoke jobs, and Python
+3.11 unless you pass `--min`.
 
 ### Self-hosted runners
 
@@ -113,8 +137,8 @@ can take hours. Each runner takes one job at a time. To set one up (use
 4. Run the workflow once by hand (**Actions → GPU (Metal, self-hosted) →
    Run workflow**); its first step fails unless the runner can reach the GPU.
 
-The job needs the 3.10 framework Python at
-`/Library/Frameworks/Python.framework/Versions/3.10/bin/python3` and builds a
+The job needs the 3.14 framework Python at
+`/Library/Frameworks/Python.framework/Versions/3.14/bin/python3` and builds a
 throwaway venv per run, so it never touches your own editable install. Jobs
 only run while the Mac is awake and online; queued runs wait. Golden images
 are machine-specific, which is why they run here and not on hosted runners.
