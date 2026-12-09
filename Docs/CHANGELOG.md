@@ -6,6 +6,19 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Domain libraries inside the package.** The top-level `fluidform` package is the geometry core;
+  `fluidform.medical` and `fluidform.physics` are domain libraries beside it, listed in
+  `fluidform/_libraries.py`. Core never imports a library: `import fluidform`, building, sampling and
+  exporting load neither, and the new suite `library_boundary` enforces it (in a fresh interpreter, and by
+  reading every core module's imports). `fluidform/medical.py` becomes the package `fluidform/medical/`
+  (`readers`, `volume`, `scan`), with the same public names. A new extension hook, `fluidform.extensions`,
+  is how a library plugs into core: panel sections and scene-file object types, found lazily from
+  `_libraries.py` and from the `fluidform.extensions` entry-point group for third-party code. The Build tab's
+  Structure section moves to `fluidform/physics/panel.py` and is drawn through the hook, unchanged. Every
+  0.5.0 import keeps working (`from fluidform import ScanObject`, `from fluidform.medical import ...`,
+  `import fluidform.Physics`). The manual and the API reference group the two under "Libraries"; the
+  hook and the rule are documented in Architecture.
+
 ## 0.5.0 (9 December 2026)
 
 A minor release, and the first to be published on PyPI (`pip install fluidform`). Lattices become production
