@@ -75,8 +75,8 @@ def link(p, le, ring, tube):
 
 @leaf(n.TriangularPrism, "ir_sd_triangular_prism")
 def triangular_prism(p, hx, height):
-    q = abs(p)
-    return max(q.z - height * 0.5, max(q.x * 0.866025 + p.y * 0.5, -p.y) - hx * 0.5)
+    # abs(p.x), abs(p.z) rather than abs(p): q.y is never used, and in NumPy that is a third less work
+    return max(abs(p.z) - height * 0.5, max(abs(p.x) * 0.866025 + p.y * 0.5, -p.y) - hx * 0.5)
 
 
 @leaf(n.Helix, "ir_sd_helix")
@@ -136,7 +136,7 @@ def union(d1, d2, k):
     def smooth():
         h = clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0)
         return mix(d2, d1, h) - k * h * (1.0 - h)
-    return select(min(d1, d2), smooth, k > 0.0)
+    return select(lambda: min(d1, d2), smooth, k > 0.0)
 
 
 @blend(n.Subtract, "ir_subtract")
@@ -144,7 +144,7 @@ def subtract(d1, d2, k):
     def smooth():
         h = clamp(0.5 - 0.5 * (d1 + d2) / k, 0.0, 1.0)
         return mix(d1, -d2, h) + k * h * (1.0 - h)
-    return select(max(d1, -d2), smooth, k > 0.0)
+    return select(lambda: max(d1, -d2), smooth, k > 0.0)
 
 
 @blend(n.Intersect, "ir_intersect")
@@ -152,7 +152,7 @@ def intersect(d1, d2, k):
     def smooth():
         h = clamp(0.5 - 0.5 * (d2 - d1) / k, 0.0, 1.0)
         return mix(d2, d1, h) + k * h * (1.0 - h)
-    return select(max(d1, d2), smooth, k > 0.0)
+    return select(lambda: max(d1, d2), smooth, k > 0.0)
 
 
 # --- domain operators -----------------------------------------------------------
