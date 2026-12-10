@@ -52,7 +52,51 @@ Everything is in `fluidform/`. Public names are re-exported lazily from `fluidfo
 | `printability.py` | `PrintabilityAnalyser`, `FeatureSizeChecker`. |
 | `finishes.py` | Production finishes (`FDMFinish`, `PowderBedFinish`, `ResinFinish`, `MachinedFinish`): render-only surfaces drawn as an `ir.nodes.Finish` node. |
 | `scene_io.py`, `undo_stack.py` | Scene files and undo. |
-| `physics/` | Material data and loads for the engineering examples. |
+
+### Domain libraries
+
+Domain libraries are subpackages beside the core, listed once in `fluidform/_libraries.py`:
+
+| Package | Holds |
+|---|---|
+| `medical/` | CT and MRI scans as shapes: `readers.py` (NIfTI, DICOM), `volume.py` (`ImageVolume`), `scan.py` (`ScanObject`, `volume_sdf`). |
+| `physics/` | Experimental. Mechanical materials, load cases, voxel FEA, stress-graded lattices, topology optimisation, the stress overlay, and `panel.py`, the Build tab's Structure section. |
+| `flow/` | Planned: CFD export and checks. |
+
+**The rule: core never imports a domain library. A library may import core.** Core is everything else
+under `fluidform/`. `import fluidform`, building a scene, sampling, meshing and exporting never load a
+library. `Tests/test_library_boundary.py` checks this in a fresh interpreter, and also reads every core
+module's imports, so CI fails if one names a library.
+
+Core reaches a library in two ways only:
+
+- **Lazy names.** `fluidform/__init__.py` maps `ScanObject` and the other medical names to
+  `fluidform.medical`, so `from fluidform import ScanObject` imports the library when that name is first
+  used, not before.
+- **The extension hook, `fluidform/extensions.py`.** Where core has a place a library fills, it asks the
+  registry, and the registry imports the libraries that fill that kind of place the first time one is
+  asked for. A library lists one register function in `_libraries.EXTENSIONS`, with the kinds it
+  registers. Third-party packages use the `fluidform.extensions` entry-point group the same way:
+
+    ```toml
+    [project.entry-points."fluidform.extensions"]
+    mylib = "mylib.fluidform_hooks:register"
+    ```
+
+  The register function calls:
+
+    | Call | Fills |
+    |---|---|
+    | `register_panel_section(tab, key, draw)` | A section in a controls-panel tab, `draw(gui, renderer, state)`. The Build tab draws its extension sections after Minimum Feature; `fluidform.physics` adds Structure this way, so physics is imported when the panel first draws the Build tab. |
+    | `register_object_type(name, attrs, factory)` | An object type scene files hold: `save_scene` writes `attrs`, `load_scene` rebuilds the object with `factory(attrs)` and then applies its operators, material and finish. |
+
+  A register function that raises is reported with a warning and skipped, so a broken extension can't
+  break core. `extensions.py` is the only core module that may import a library, and only inside a
+  function (it does so through `importlib`).
+
+A new library goes in `fluidform/<name>/`, is added to `LIBRARIES`, and plugs into core only through the
+hook. A library that needs a new kind of place in core adds a `register_*` call to `extensions.py` and
+the lookup where core uses it.
 
 ### `fluidform/ir/`
 

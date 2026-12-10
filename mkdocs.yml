@@ -78,13 +78,14 @@ nav:
       - Materials.md
   - Data in and out:
       - Mesh-Import-and-Export.md
-      - Medical-Imaging.md
       - Grid-Edits.md
       - Printability.md
-      - Structural-Optimisation.md
       - Fields-and-Point-Clouds.md
       - Fluid-Simulation.md
       - Scene-Files.md
+  - Libraries:
+      - Medical-Imaging.md
+      - Structural-Optimisation.md
   - Rendering:
       - Rendering-Modes.md
       - Production-Finishes.md
@@ -104,7 +105,9 @@ nav:
       - api/generative.md
       - api/export.md
       - api/finishes.md
-      - api/physics.md
       - api/textures.md
       - api/denoise.md
       - api/runtime.md
+      - Libraries:
+          - api/medical.md
+          - api/physics.md
