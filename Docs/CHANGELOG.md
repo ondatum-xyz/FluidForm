@@ -6,6 +6,19 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Domain libraries inside the package.** The top-level `fluidform` package is the geometry core;
+  `fluidform.medical` and `fluidform.physics` are domain libraries beside it, listed in
+  `fluidform/_libraries.py`. Core never imports a library: `import fluidform`, building, sampling and
+  exporting load neither, and the new suite `library_boundary` enforces it (in a fresh interpreter, and by
+  reading every core module's imports). `fluidform/medical.py` becomes the package `fluidform/medical/`
+  (`readers`, `volume`, `scan`), with the same public names. A new extension hook, `fluidform.extensions`,
+  is how a library plugs into core: panel sections and scene-file object types, found lazily from
+  `_libraries.py` and from the `fluidform.extensions` entry-point group for third-party code. The Build tab's
+  Structure section moves to `fluidform/physics/panel.py` and is drawn through the hook, unchanged. Every
+  0.5.0 import keeps working (`from fluidform import ScanObject`, `from fluidform.medical import ...`,
+  `import fluidform.Physics`). The manual and the API reference group the two under "Libraries"; the
+  hook and the rule are documented in Architecture.
+
 ### Transparent backgrounds and a procedural studio
 
 - `Scene.render_image(alpha=True)` returns RGBA with the background transparent: alpha is
@@ -17,8 +30,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
 - `Scene.set_studio_environment()` and `fluidform.studio`: softboxes over a gradient,
   computed in NumPy and installed as the HDRI, in three presets (`product`, `dramatic`,
   `soft`) or from your own `Softbox` list. Studio lighting with no HDRI file.
-- The renderer's configuration grew from 160 to 168 floats (`wgsl_scene.CFG_LEN`); the
-  denoiser guide's normal sum carries the coverage in its fourth component.
+- The renderer's configuration grew from 160 to 168 floats (`wgsl_scene.CFG_LEN`); in an
+  alpha render the denoiser guide's normal sum carries the coverage in its fourth component.
+  The transparent-background code is compiled only into alpha pipelines.
 
 ## 0.5.0 (9 December 2026)
 
