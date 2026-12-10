@@ -18,6 +18,8 @@ import re
 
 import numpy as np
 
+from . import formula as F
+from . import formulas  # noqa: F401  (registers the traced formulas)
 from . import nodes as n
 
 #: Declared by the host module; the emitted functions read their PARAMs here.
@@ -165,43 +167,6 @@ fn ir_ls_split_p(sp: vec3<f32>) -> f32 {
          - 0.4 * (c2.x + c2.y + c2.z);
 }
 
-// The 2D box distance the cylinder-like solids share.
-fn ir_box2(dx: f32, dy: f32) -> f32 {
-    return min(max(dx, dy), 0.0) + length(vec2<f32>(max(dx, 0.0), max(dy, 0.0)));
-}
-
-fn ir_sd_torus(p: vec3<f32>, major: f32, minor: f32) -> f32 {
-    return length(vec2<f32>(length(p.xz) - major, p.y)) - minor;
-}
-
-fn ir_sd_cylinder(p: vec3<f32>, radius: f32, height: f32) -> f32 {
-    return ir_box2(length(p.xz) - radius, abs(p.y) - height * 0.5);
-}
-
-fn ir_sd_pipe(p: vec3<f32>, height: f32, radius: f32, thickness: f32) -> f32 {
-    return ir_box2(abs(length(p.xz) - radius) - thickness * 0.5, abs(p.y) - height * 0.5);
-}
-
-fn ir_sd_rounded_box(p: vec3<f32>, half: vec3<f32>, radius: f32) -> f32 {
-    let q = abs(p) - half + radius;
-    return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - radius;
-}
-
-fn ir_sd_ellipsoid(p: vec3<f32>, r: vec3<f32>) -> f32 {
-    let k0 = length(p / r);
-    let k1 = length(p / (r * r));
-    return k0 * (k0 - 1.0) / k1;
-}
-
-fn ir_sd_helix(p: vec3<f32>, radius: f32, height: f32, pitch: f32, thickness: f32) -> f32 {
-    let two_pi = 6.283185307179586;
-    let angle = atan2(p.z, p.x);
-    let k = floor(p.y / pitch - angle / two_pi + 0.5);
-    let y_dist = p.y - (angle + k * two_pi) * pitch / two_pi;
-    let d_helix = length(vec2<f32>(length(p.xz) - radius, y_dist)) - thickness;
-    return max(d_helix, abs(p.y) - height * 0.5);
-}
-
 fn ir_thread_radial(p: vec3<f32>, major_r: f32, pitch: f32, taper: f32, depth: f32) -> f32 {
     let two_pi = 6.283185307179586;
     var phi = atan2(p.z, p.x) - (two_pi / pitch) * p.y;
@@ -215,15 +180,6 @@ fn ir_sd_thread_external(p: vec3<f32>, major_r: f32, half_len: f32, pitch: f32, 
 
 fn ir_sd_thread_internal(p: vec3<f32>, major_r: f32, half_len: f32, pitch: f32, taper: f32, depth: f32) -> f32 {
     return max(-ir_thread_radial(p, major_r, pitch, taper, depth), abs(p.y) - half_len);
-}
-
-fn ir_sd_rounded_cylinder(p: vec3<f32>, ra: f32, rb: f32, height: f32) -> f32 {
-    return ir_box2(length(p.xz) - ra + rb, abs(p.y) - height * 0.5 + rb) - rb;
-}
-
-fn ir_sd_link(p: vec3<f32>, le: f32, ring: f32, tube: f32) -> f32 {
-    let qy = max(abs(p.y) - le, 0.0);
-    return length(vec2<f32>(length(vec2<f32>(p.x, qy)) - ring, p.z)) - tube;
 }
 
 fn ir_sd_round_cone(p: vec3<f32>, r1: f32, r2: f32, h: f32) -> f32 {
@@ -326,11 +282,6 @@ fn ir_sd_octahedron(p: vec3<f32>, s: f32) -> f32 {
     return dist;
 }
 
-fn ir_sd_triangular_prism(p: vec3<f32>, hx: f32, height: f32) -> f32 {
-    let q = abs(p);
-    return max(q.z - height * 0.5, max(q.x * 0.866025 + p.y * 0.5, -p.y) - hx * 0.5);
-}
-
 fn ir_sd_cut_sphere(p: vec3<f32>, r: f32, h: f32) -> f32 {
     let w = sqrt(r * r - h * h);
     let qx = length(p.xz);
@@ -345,64 +296,6 @@ fn ir_sd_cut_sphere(p: vec3<f32>, r: f32, h: f32) -> f32 {
         result = sqrt((qx - w) * (qx - w) + (qy - h) * (qy - h));
     }
     return result;
-}
-
-fn ir_sd_cut_hollow_sphere(p: vec3<f32>, r: f32, h: f32, t: f32) -> f32 {
-    let w = sqrt(r * r - h * h);
-    let qx = length(p.xz);
-    let qy = p.y;
-    var result = 0.0;
-    if (h * qx < w * qy) {
-        let dx = qx - w;
-        let dy = qy - h;
-        result = sqrt(dx * dx + dy * dy) - t;
-    } else {
-        result = abs(sqrt(qx * qx + qy * qy) - r) - t;
-    }
-    return result;
-}
-
-fn ir_sd_solid_angle(p: vec3<f32>, ra: f32, ang: f32) -> f32 {
-    let cx = sin(ang);
-    let cy = cos(ang);
-    let qx = length(p.xz);
-    let qy = p.y;
-    let l = sqrt(qx * qx + qy * qy) - ra;
-    let dot_qc = clamp(qx * cx + qy * cy, 0.0, ra);
-    let mx = qx - cx * dot_qc;
-    let my = qy - cy * dot_qc;
-    let m = sqrt(mx * mx + my * my);
-    let sgn = select(-1.0, 1.0, (cy * qx - cx * qy) > 0.0);
-    return max(l, m * sgn);
-}
-
-fn ir_sd_death_star(p: vec3<f32>, ra: f32, rb: f32, d: f32) -> f32 {
-    let a = (ra * ra - rb * rb + d * d) / (2.0 * d);
-    let b = sqrt(max(ra * ra - a * a, 0.0));
-    let px = p.x;
-    let py = length(p.yz);
-    var dist = 0.0;
-    if (px * b - py * a > d * max(b - py, 0.0)) {
-        dist = sqrt((px - a) * (px - a) + (py - b) * (py - b));
-    } else {
-        let d1 = sqrt(px * px + py * py) - ra;
-        let d2 = sqrt((px - d) * (px - d) + py * py) - rb;
-        dist = max(d1, -d2);
-    }
-    return dist;
-}
-
-fn ir_sd_vesica(p: vec3<f32>, r: f32, d: f32) -> f32 {
-    let b = sqrt(max(r * r - d * d, 0.0));
-    let qx = length(p.xz);
-    let qy = p.y;
-    var dist = 0.0;
-    if ((qy - b) * d > qx * b) {
-        dist = sqrt(qx * qx + (qy - b) * (qy - b));
-    } else {
-        dist = sqrt((qx + d) * (qx + d) + qy * qy) - r;
-    }
-    return dist;
 }
 """
 
@@ -472,40 +365,7 @@ fn ir_soft_abs(x: f32, e: f32) -> f32 {
 fn ir_round(x: f32) -> f32 {
     return select(1.0, -1.0, x < 0.0) * floor(abs(x) + 0.5);
 }
-
-fn ir_rotate(v: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
-    let uv = cross(q.xyz, v);
-    let uuv = cross(q.xyz, uv);
-    return v + 2.0 * (q.w * uv + uuv);
-}
-
-fn ir_union(d1: f32, d2: f32, k: f32) -> f32 {
-    var res = min(d1, d2);
-    if (k > 0.0) {
-        let h = clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0);
-        res = mix(d2, d1, h) - k * h * (1.0 - h);
-    }
-    return res;
-}
-
-fn ir_subtract(d1: f32, d2: f32, k: f32) -> f32 {
-    var res = max(d1, -d2);
-    if (k > 0.0) {
-        let h = clamp(0.5 - 0.5 * (d1 + d2) / k, 0.0, 1.0);
-        res = mix(d1, -d2, h) + k * h * (1.0 - h);
-    }
-    return res;
-}
-
-fn ir_intersect(d1: f32, d2: f32, k: f32) -> f32 {
-    var res = max(d1, d2);
-    if (k > 0.0) {
-        let h = clamp(0.5 - 0.5 * (d2 - d1) / k, 0.0, 1.0);
-        res = mix(d2, d1, h) + k * h * (1.0 - h);
-    }
-    return res;
-}
-""" + HELPERS
+""" + HELPERS + "\n// Generated from fluidform.ir.formulas (formula.wgsl_library)\n" + F.wgsl_library()
 
 _AXIS = "xyz"
 
@@ -639,6 +499,13 @@ def _index_params(body: str, o: int) -> str | None:
 
 def _vec3(o: int) -> str:
     return f"vec3<f32>({_p(o)}, {_p(o + 1)}, {_p(o + 2)})"
+
+
+def _vecn(o: int, size: int) -> str:
+    """A PARAM of ``size`` slots as a WGSL value (f32 or vecN<f32>)."""
+    if size == 1:
+        return _p(o)
+    return f"vec{size}<f32>({', '.join(_p(o + i) for i in range(size))})"
 
 
 def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
@@ -880,19 +747,20 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
     if t in _PRIMITIVE:
         args, k = [], o
         for _, size in node.PARAMS:
-            args.append(_p(k) if size == 1 else _vec3(k))
+            args.append(_vecn(k, size))
             k += size
         fn = _PRIMITIVE[t]
         if t is n.Thread and not node.external:
             fn = "ir_sd_thread_internal"
         out.append(f"{sig} {{ return {fn}(p, {', '.join(args)}); }}\n")
         return name, k
-    if t is n.Transform:
-        child, end = _emit(node.child, o + 7, counter, out, prefix)
-        out.append(f"{sig} {{\n"
-                   f"    let q_inv = vec4<f32>(-{_p(o + 3)}, -{_p(o + 4)}, -{_p(o + 5)}, {_p(o + 6)});\n"
-                   f"    return {child}(ir_rotate(p - {_vec3(o)}, q_inv), b);\n"
-                   f"}}\n")
+    if t in F.MAPS:
+        args, k = [], o
+        for _, size in node.PARAMS:
+            args.append(_vecn(k, size))
+            k += size
+        child, end = _emit(node.child, k, counter, out, prefix)
+        out.append(f"{sig} {{ return {child}({F.MAPS[t].name}(p, {', '.join(args)}), b); }}\n")
         return name, end
     if t in (n.FieldThickness, n.FieldBlend):
         kids = []
@@ -1189,18 +1057,14 @@ _LEVEL_SET = {
 }
 
 _PRIMITIVE = {
-    n.Torus: "ir_sd_torus", n.Cylinder: "ir_sd_cylinder", n.Pipe: "ir_sd_pipe",
-    n.RoundedBox: "ir_sd_rounded_box", n.Ellipsoid: "ir_sd_ellipsoid",
-    n.Helix: "ir_sd_helix", n.Thread: "ir_sd_thread_external",
-    n.RoundedCylinder: "ir_sd_rounded_cylinder", n.Link: "ir_sd_link",
+    n.Thread: "ir_sd_thread_external",
     n.RoundCone: "ir_sd_round_cone", n.Cone: "ir_sd_cone", n.Pyramid: "ir_sd_pyramid",
     n.HexPrism: "ir_sd_hex_prism", n.Octahedron: "ir_sd_octahedron",
-    n.TriangularPrism: "ir_sd_triangular_prism", n.CutSphere: "ir_sd_cut_sphere",
-    n.CutHollowSphere: "ir_sd_cut_hollow_sphere", n.SolidAngle: "ir_sd_solid_angle",
-    n.DeathStar: "ir_sd_death_star", n.Vesica: "ir_sd_vesica",
+    n.CutSphere: "ir_sd_cut_sphere",
 }
+_PRIMITIVE.update({t: f.name for t, f in F.LEAVES.items()})   # traced (fluidform.ir.formulas)
 
-_BLEND = {n.Union: "ir_union", n.Subtract: "ir_subtract", n.Intersect: "ir_intersect"}
+_BLEND = {t: f.name for t, f in F.BLENDS.items()}   # traced (fluidform.ir.formulas)
 
 
 def _emit_displace(node, o, counter, out, prefix, name, sig):

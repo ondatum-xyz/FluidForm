@@ -99,6 +99,13 @@ SUITES: list[dict] = [
         "timeout": 120,
     },
     {
+        "name":    "formula",
+        "file":    "test_formula.py",
+        "desc":    "One definition per SDF formula (ir.formula, ir.formulas): the traced vocabulary on NumPy and symbolic values, Python if/and/or on a traced value raises, every converted node NumPy vs WGSL (wgpu), a generated-text snapshot",
+        "timeout": 120,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "sdf_ir_nodes",
         "file":    "test_sdf_ir_nodes.py",
         "desc":    "SDF IR: closed-form primitives and lattices as IR nodes, vs frozen reference values (the pre-step-5 SDFs) and the field-backed shapes on NumPy/WGSL, operators vs the old closures, sampled bounds and Lipschitz, user hooks raise",
