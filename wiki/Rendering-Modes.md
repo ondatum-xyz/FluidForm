@@ -10,12 +10,12 @@ FluidForm has one renderer: a progressive path tracer written in WGSL and run th
 |---|---|
 | A GPU that wgpu can open | Metal, Vulkan or Direct3D 12. Metal (Apple Silicon) is tested on hardware; Vulkan and Direct3D 12 on software adapters (see [Installation](Installation.md)). |
 | `wgpu` | Needed for every render, windowed or headless. |
-| `rendercanvas` and `glfw` | Needed for the window only. `pip install 'fluidform[wgpu]'` installs all three. |
+| `rendercanvas` and `glfw` | Needed for the window only. All three install with FluidForm. |
 | Storage buffers | The path tracer binds 10 storage buffers, and the SDF cache is a 64 MiB buffer. FluidForm asks the adapter for its own limits, so a device with a low limit fails when the renderer is created. |
 
 The only backend is `"wgsl"`. `Scene(backend="taichi")` raises `ValueError`.
 
-Geometry code that does not render needs no GPU: `obj.evaluate()`, the grid bakes, the printability checks and the STL and STEP exports run in NumPy.
+Geometry code that does not render needs no GPU: `obj.evaluate()`, the grid bakes, the printability checks and the STL and STEP exports run in NumPy. With an adapter, their grid sampling runs on the GPU instead (see [Performance](Performance.md#meshing-and-export)).
 
 ## A first render
 

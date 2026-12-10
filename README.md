@@ -8,7 +8,7 @@
 
 **GPU-accelerated implicit geometry for 3D printing and visualisation.**
 
-FluidForm is a Python library for building solid geometry out of math instead of triangles. Every shape — a box, a Gyroid lattice, an imported STL — is represented as a Signed Distance Field (SDF) and evaluated in real time on the GPU. Combine primitives, TPMS infills, and meshes with boolean CSG, then watch the result update live in a progressive GPU path tracer with physically-based materials. Rendering is a WGSL path tracer on [wgpu](https://github.com/pygfx/wgpu-py); everything else (evaluating, baking, meshing, exporting) runs on NumPy. Headless, `scene.render_image()` / `scene.save_image(path)` path-trace an image.
+FluidForm is a Python library for building solid geometry out of math instead of triangles. Every shape — a box, a Gyroid lattice, an imported STL — is represented as a Signed Distance Field (SDF) and evaluated in real time on the GPU. Combine primitives, TPMS infills, and meshes with boolean CSG, then watch the result update live in a progressive GPU path tracer with physically-based materials. Rendering is a WGSL path tracer on [wgpu](https://github.com/pygfx/wgpu-py); everything else (evaluating, baking, meshing, exporting) runs on NumPy, and samples its grids on the GPU when there is one. Headless, `scene.render_image()` / `scene.save_image(path)` path-trace an image.
 
 It's built for two audiences at once: engineers who need precise, printable lattice infill and CSG for additive manufacturing, and anyone who wants an interactive, code-first alternative to a mesh modeller.
 
@@ -29,7 +29,7 @@ It's built for two audiences at once: engineers who need precise, printable latt
 pip install fluidform
 ```
 
-That is from PyPI, from 0.5.0 on; until 0.5.0 is published there, install a tag: `pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.2"`.
+That installs the latest release from [PyPI](https://pypi.org/project/fluidform/). The manual is at [fluidform.xyz](https://fluidform.xyz/).
 
 To work on FluidForm itself, or to run the examples (they are in the repository, not the package):
 
@@ -41,7 +41,7 @@ pip install -e .
 
 It is alpha software: the API can change between minor versions, and the [changelog](https://github.com/ondatum-xyz/FluidForm/blob/main/Docs/CHANGELOG.md) records what did.
 
-**Requirements:** Python 3.11–3.14 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/STEP export run on NumPy and need no GPU.
+**Requirements:** Python 3.11–3.14 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/3MF/STEP export run on NumPy and need no GPU; with one, their grid sampling runs on it.
 
 **What's tested where:** CI runs the test suite on macOS (Python 3.11 at the minimum dependency versions, Python 3.14 at the latest) and an install-and-export smoke test on Python 3.11 and 3.14. The GPU path (wgpu) is tested on Metal on a self-hosted Mac, and on Vulkan and Direct3D 12 through the software adapters (lavapipe, WARP) of GitHub's hosted runners. Reports from real Vulkan and Direct3D 12 GPUs are welcome.
 

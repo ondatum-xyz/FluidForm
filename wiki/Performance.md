@@ -124,6 +124,24 @@ print(draft.shape, final.shape)
 
 `Docs/SDF_IR.md` gives 0.1 to 1.2 s for 256 samples at 256 x 256 on Metal, across its test scenes.
 
+## Meshing and export
+
+Exports, the voxeliser, the printability checks and `analyse_lattice` all start by sampling the scene's distance on a grid (`scene_sampling.sample_grid`). With a wgpu adapter and a grid of 200,000 samples or more, that runs on the GPU: each GPU thread works out its own sample's position, every object is folded into the union there, and only the finished grid comes back. The values are bit for bit the NumPy path's on Metal (other backends may differ in the last bit). Without an adapter the same grid is sampled in NumPy, in chunks of about a million points.
+
+Marching cubes then runs on the CPU (scikit-image). Past 256 cells along an axis the mesh is built in blocks ([Mesh Import & Export](Mesh-Import-and-Export.md)), so memory follows the block, not the part.
+
+Measured on an Apple-silicon Mac (Metal) for four objects, one of them a gyroid-filled box, with `Examples/Benchmark/bench_grid_sampling.py`:
+
+| Grid (longest axis) | Samples | Sampling on the GPU | `mesh_scene` (sampling + marching cubes) |
+|---|---|---|---|
+| 128 | 0.8 M | 0.003 s | 0.06 s |
+| 256 | 6.2 M | 0.016 s | 0.27 s |
+| 512 | 49.5 M | 0.10 s | 1.4 s |
+
+So with a GPU, marching cubes is most of an export's time, and it grows with the cube of `resolution`: doubling it costs about eight times as long. `voxel=` sets the spacing in mm instead. `tolerance=` simplification adds its own time on top, which grows with the triangle count. Sampling in NumPy takes about 0.4 s at 256 and 4 s at 512 for the same scene, so without a GPU the sampling is the larger share.
+
+Run the script on your own machine; `--backend numpy` times the NumPy sampling path for comparison.
+
 ## Tips
 
 | Symptom | Try |
@@ -133,6 +151,7 @@ print(draft.shape, final.shape)
 | Slow with a bare lattice | Intersect the lattice with a solid so that it has a bounding box. |
 | Slow with many overlapping custom shapes | `sdf_cache=True`. |
 | A pause on every edit | You are changing structure. Keep the objects and change their parameters. |
+| Slow export | Without a GPU, sampling dominates: lower `resolution` or pass `voxel=`. With one, marching cubes dominates; it grows with the cube of the resolution. |
 | Slow start | Work done before the first frame is the script's own: mesh import, grid bakes, printability reports. Lower `MeshObject(grid_res=...)` or skip the reports. |
 | Slow stills | Lower `res` and `samples` while composing; raise them for the final image. |
 
