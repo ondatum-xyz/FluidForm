@@ -4,7 +4,8 @@
   T1  studio_environment: shape, finite, row 0 straight up, a softbox lands where the
       renderer samples its direction, rotation turns it, bad arguments raise (no GPU)
   T2  render_image(alpha=True): (H, W, 4); alpha 1 on the part and 0 past it; the part's
-      colour matches the opaque render's; the background adds no colour
+      colour matches the opaque render's; the background adds no colour; the same with the
+      SDF cache
   T3  the shadow catcher: alpha under the part on the floor, none far from it, none with
       the catcher off; the height defaults to the bottom of the scene's box
   T4  set_studio_environment installs an HDRI that lights the part and turns the skylight
@@ -95,6 +96,11 @@ def test_alpha():
     assert np.abs(centre[:3] - _px(rgb, 0.5, 0.45)).max() < 0.02, "the part's colour is unchanged"
     # the opaque render shows the green background where the alpha one is clear
     assert _px(rgb, 0.02, 0.02)[1] > 0.3
+    # the same through the baked grid (sdf_cache), the largest path kernel
+    cached = _scene(sdf_cache=True, shadow_catcher=True)
+    img = cached.render_image(samples=8, seed=1, alpha=True)
+    assert np.isfinite(img).all()
+    assert _px(img, 0.5, 0.45)[3] > 0.99 and _px(img, 0.02, 0.02)[3] < 0.15
 
 
 def test_shadow_catcher():

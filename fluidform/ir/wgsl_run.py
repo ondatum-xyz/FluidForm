@@ -972,14 +972,14 @@ class PathSession:
 
     def _pipe(self, kind):
         flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint, self._printing,
-                  self.aov)
+                  self.aov, self.alpha)
                  if kind == "path" else (self._printing,) if kind == "tonemap" else ())
         key = (kind, *flags)
         if key not in self._pipes:
             if kind == "path":
                 src = self._ws.emit_scene(self.scene.layout, "path", cuts=flags[0], overlays=flags[1],
                                           hdri=flags[2], paint=flags[3], paint_tex=flags[4], printing=flags[5],
-                                          aov=flags[6])
+                                          aov=flags[6], alpha=flags[7])
             elif kind == "tiles":
                 src = self._ws.emit_scene(self.scene.layout, "tiles")
             elif kind == "tonemap":
