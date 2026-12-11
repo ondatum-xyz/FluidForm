@@ -295,7 +295,8 @@ mould for a polypropylene tray, printed in maraging steel 1.2709, against the
 machined H13 insert it replaces (two baffled wells fed by drillings). One
 teardrop channel spirals up the drafted walls, round the top fillet and in
 across the top 7 mm under the moulding surface, then drops down the axis to
-the outlet; the interior is a graded gyroid under a 50 deg roof with powder
+the outlet. The core is solid: the report shows that hollowing its interior
+would change nothing in cooling, so a lattice there isn't worth its powder
 drains. The interfaces are real: G1/8 ports, M8 tapped holes from the back,
 Ø8 H7 dowels and Ø3 H7 ejector holes, all printed undersize and finished to
 size (`machined=False` gives the part as printed). It prints without support:
@@ -303,9 +304,11 @@ no face overhangs more than 45 deg, no islands, no sealed pockets. `--report`
 runs the comparison: a 3D finite-difference conduction model at 1 mm, with
 Dittus-Boelter water films, Churchill friction and the standard cooling-time
 formula. Result: 3.7x less surface temperature spread under the plastic
-(9.6 K vs 35.6 K) and a 1.33x shorter cycle (15.4 s vs 20.5 s), at 1.8 bar.
-`--render out.png` path-traces it headless and `--stl` exports the print.
-Quarter-section cutaway. Every part is a `CustomSDF` (WGSL plus NumPy).
+(9.6 K vs 35.7 K) and a 1.33x shorter cycle (15.4 s vs 20.5 s), at 1.8 bar.
+`--map out.png` adds the picture: both moulding surfaces laid flat, side by
+side, on one temperature scale. `--render out.png` path-traces the channel
+through the smoky steel, cut on the core's axis, and `--stl` exports the
+print. Every part is a `CustomSDF` (WGSL plus NumPy).
 `Tests/test_conformal_cooling.py`. Startup: about 6 s.
 
 ### `Advanced/example_mechanical_assembly.py`
