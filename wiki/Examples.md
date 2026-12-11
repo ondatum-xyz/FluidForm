@@ -84,7 +84,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | Script | Part |
 |---|---|
 | `example_heat_exchanger.py` | A gyroid counterflow heat exchanger for a water loop. |
-| `example_midsole.py` | A running-shoe midsole with a lattice graded from a pressure map. |
+| `example_midsole.py` | A right-foot running-shoe midsole (heel cup, arch, rocker) whose TPU lattice is graded from a pressure map: at the same mass its heel carries 2.5x the load of a uniform lattice before it bottoms out. |
 | `example_coral_vent.py` | A 64-point fuel-gas injector whose channel divides like coral. |
 | `example_manifold.py` | A hydraulic valve manifold with solver-routed channels. |
 | `example_micromixer.py` | A micromixer chip with two interleaved planar trees. |
@@ -102,9 +102,9 @@ Command line arguments:
 |---|---|---|
 | `example_heat_exchanger.py` | `--report` | Print the comparison and exit. |
 | | `--render PATH`, `--quick` | Write an image of the half-section. |
-| `example_midsole.py` | `--cut` | Cut the lateral half away. |
+| `example_midsole.py` | `--cut` | Cut the sole lengthwise along the line of pressure peaks. |
 | | `--compare` | Print the comparison with uniform lattices and EVA. |
-| | `--render PATH`, `--quick` | Write an image of the cut sole. |
+| | `--render PATH`, `--quick` | Write an image of the cut sole, its cut face tinted by solid fraction. |
 | | `--pressure CSV` | Grade from a measured pressure-plate grid. |
 | `example_coral_vent.py` | `--sections` | Also show cross-section strips. |
 | | `--render PATH`, `--quick`, `--samples N` | Write an image of the head cut lengthwise. |

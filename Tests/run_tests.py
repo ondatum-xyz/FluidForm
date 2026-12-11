@@ -782,7 +782,7 @@ SUITES: list[dict] = [
     {
         "name":    "midsole",
         "file":    "test_midsole.py",
-        "desc":    "Graded lattice midsole example (CustomSDF): WGSL/NumPy parity, solid fraction drawn = asked, grading from the pressure map, printable struts, 1-Lipschitz, bounds, skins and open sides, footprint, cut, the comparison with uniform lattices and EVA, a measured pressure CSV, the --render setup",
+        "desc":    "Graded lattice midsole example (CustomSDF): WGSL/NumPy parity, solid fraction drawn = asked, grading from the pressure map, printable struts, 1-Lipschitz, bounds, skins and open sides, right-foot footprint, heel cup and arch, rocker, the cut along the pressure peaks, the comparison with uniform lattices and EVA, the docstring's numbers, a measured pressure CSV, the --render setup",
         "timeout": 120,  # ~4 s
     },
     {

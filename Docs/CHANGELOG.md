@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The midsole looks like one, and its comparison is fairer.** `Examples/Advanced/example_midsole.py` is reshaped
+  as a right-foot midsole about US men's 9 (272 x 107 mm): a heel cup with a 10 mm rim, a medial arch wall, a
+  rocker (14 mm toe spring, bevelled heel) and an outline that curves in at the arch. The old sole was mirrored (a
+  left foot in the renderer's right-handed frame); medial is now +x, for the built-in map and for `--pressure`
+  grids. `compare()` no longer lets a column compress past densification (the old "3.6x the peak strain" came
+  from strains above 1): a bottomed-out column stops there, and the headline is the load each heel carries before
+  it bottoms out, 2.5x the uniform lattice's at the same mass (1.9x the runner's peak against 0.75x). It also
+  reports the heel's sink and the energy stored at heel strike (1.8x EVA's at the same peak compression). `--cut`
+  and `--render` cut the sole along the line of pressure peaks (a live parameter, the same shader) and the render
+  tints the cut face by solid fraction through `get_material`; the TPU is dark blue, roughness 0.6. The `midsole`
+  suite (S1-S15) checks the footprint, heel cup, rocker, cut, comparison, the docstring's numbers and the render.
 - **Domain libraries inside the package.** The top-level `fluidform` package is the geometry core;
   `fluidform.medical` and `fluidform.physics` are domain libraries beside it, listed in
   `fluidform/_libraries.py`. Core never imports a library: `import fluidform`, building, sampling and

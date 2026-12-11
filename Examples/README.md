@@ -216,18 +216,24 @@ smaller: about 1.7x per litre. Rounded port values: check the standards.
 12 s (mostly the closed-cell scan).
 
 ### `Advanced/example_midsole.py`
-**Graded Lattice Midsole** — a running-shoe midsole (right foot, about US
-men's 9) whose core is one strut gyroid, graded from a plantar pressure map:
-each point gets the solid fraction that compresses by the same strain under
-its own peak pressure (E/E_s ~ phi^2), so the heel and the ball of the foot
-have thick struts and the arch thin ones, never below a printable 1.3 mm.
-Heel-to-toe drop, toe spring, a raised rim and arch support; a footbed skin
-on top, an outsole skin underneath, the lattice open round the sides. The
-whole sole is one `CustomSDF` (WGSL plus NumPy) whose numbers are live, so a
-heavier runner or a softer target strain redraws without recompiling.
-`--cut` cuts away the lateral half to show the grading in section. The
-pressure map is illustrative (Gaussians shaped like published maps); swap in
-a real scan.
+**Graded Lattice Midsole** — a printed TPU running-shoe midsole for a right
+foot, about US men's 9 (272 mm long, 107 mm across the ball), shaped like a
+real one: a heel cup with a 10 mm rim, a medial arch wall, an 8 mm drop, a
+rocker (14 mm toe spring, bevelled heel) and an outline that curves in at the
+arch. Its core is one strut gyroid, graded from a plantar pressure map: each
+point gets the solid fraction that compresses by the same 30 % under its own
+peak pressure (E/E_s ~ phi^2), so the struts are thick under the heel and the
+ball and thin under the arch, never below a printable 1.3 mm. Against a
+uniform lattice of the same mass, the graded heel carries 2.5x the load
+before it bottoms out (the uniform one bottoms out under the runner's peak);
+a uniform lattice that doesn't is 1.5x the mass; EVA tuned to the same peak
+compression is lighter but sinks 3.9x unevenly. `--compare` prints the
+table, `--cut` cuts the sole along the line of pressure peaks, `--render` a
+path-traced picture of that cut with its face tinted by solid fraction, and
+`--pressure grid.csv` grades from a measured pressure plate. One `CustomSDF`
+(WGSL plus NumPy) whose numbers, the cut among them, are live parameters.
+The built-in pressure map is illustrative (Gaussians shaped like published
+maps). `Tests/test_midsole.py`.
 
 ### `Advanced/example_coral_vent.py`
 **Coral Injector**: a 64-point fuel-gas injector and premix head for a 40 kW
