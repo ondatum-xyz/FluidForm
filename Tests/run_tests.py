@@ -768,18 +768,6 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
-        "name":    "porous_implant",
-        "file":    "test_porous_implant.py",
-        "desc":    "Porous implant design studies (issue #314): each scaffold zone and the cage at its target porosity; pore size, printable struts, rim denser than core (analyse_lattice); every pore open, no closed pockets; cage walls solid, window open top to bottom, tool hole empty; the cut; the scene",
-        "timeout": 300,
-    },
-    {
-        "name":    "cold_plate",
-        "file":    "test_cold_plate.py",
-        "desc":    "Lattice cold plate (issue #313): each gyroid zone at its target porosity, thicker walls over the die; struts and powder-removal pores pass; the reduced-order model (fin efficiency, coolant floor, Ergun growth with flow, Shah & London parallel-plate limit); plenums open, port bores through, base solid, zones meet at the hot-spot radius, the cut takes the lid off; the scene",
-        "timeout": 300,
-    },
-    {
         "name":    "midsole",
         "file":    "test_midsole.py",
         "desc":    "Graded lattice midsole example (CustomSDF): WGSL/NumPy parity, solid fraction drawn = asked, grading from the pressure map, printable struts, 1-Lipschitz, bounds, skins and open sides, footprint, cut, the comparison with uniform lattices and EVA, a measured pressure CSV, the --render setup",
@@ -799,18 +787,6 @@ SUITES: list[dict] = [
         "timeout": 1800,
     },
     {
-        "name":    "example_scan_to_casting",
-        "file":    "test_example_scan_to_casting.py",
-        "desc":    "Scanned bunny to an A356 casting through a binder-jet sand mould (CustomSDF reading the imported bunny, on WGSL): NumPy = WGSL, bounds, measured Lipschitz; cavity, datum face with its stock, one metal body, filter seat; mould drains, sand walls, keys; under 0.5 m/s into the cavity vs a top-poured baseline over 2x faster, riser feeds 1.2x its need; --render opened mould",
-        "timeout": 300,
-    },
-    {
-        "name":    "example_mechanical_assembly",
-        "file":    "test_example_mechanical_assembly.py",
-        "desc":    "Printed gearbox housing example: every part NumPy = WGSL, bounded and Lipschitz; gears mesh unshifted-undercut-free; no overlaps, split faces match, cap screws through clearance into blind taps; catalogue interfaces with machining stock; no overhang past 45 deg, no islands, no wall under 2 mm, no sealed pockets; >= 2x lighter at the same rated power than the finned cast-iron housing, with the gears and bearing seats in limits; --render full look",
-        "timeout": 900,
-    },
-    {
         "name":    "conformal_cooling",
         "file":    "test_conformal_cooling.py",
         "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL): parts NumPy = WGSL and empty outside bounds; one water volume port to port, spiral at depth, MIN_WEB steel to other voids; parts apart, fittings and dowels seated; machined holes printed undersize; no face over 45 deg, no islands, no sealed pockets; >=2x less surface spread than a baffled H13 insert; Lipschitz within declared",
@@ -826,12 +802,6 @@ SUITES: list[dict] = [
         "name":    "example_pipe_fittings",
         "file":    "test_example_pipe_fittings.py",
         "desc":    "Basic pipe fittings example (CustomSDF, on WGSL): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the spool, coil, duct and nozzle; no overlaps; the engineering checks",
-        "timeout": 300,
-    },
-    {
-        "name":    "example_am_showcase",
-        "file":    "test_example_am_showcase.py",
-        "desc":    "AM showcase (printed SCARA arm link, a hollow bone; CustomSDF on WGSL): S1 NumPy = WGSL, S2 H7 bores and machining stock, S3 drilled holes and reference clearance, S4 overhang <= 45 deg, S5 every layer supported, S6 shaft walls, web and hub tubes, S7 no sealed pockets (cable ports drain the cells), S8 beam model vs closed form, against a link milled from plate sized to the same stiffness: mass a tie, >= 10x the twist if its I-section may warp, lower peak stress, S9 Lipschitz, S10 mounting, cutaway, references and bounds",
         "timeout": 300,
     },
     {

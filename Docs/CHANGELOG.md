@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
+  (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
+  being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
+  was 1.6x lighter, under the 2x rule), `cold_plate` (a flat version of the heat exchanger's lattice),
+  `mechanical_assembly`, `porous_implant` and `scan_to_casting`. `example_ct_vertebra.py` moves to
+  `Examples/Features/` as the medical library's demo.
 - **Domain libraries inside the package.** The top-level `fluidform` package is the geometry core;
   `fluidform.medical` and `fluidform.physics` are domain libraries beside it, listed in
   `fluidform/_libraries.py`. Core never imports a library: `import fluidform`, building, sampling and

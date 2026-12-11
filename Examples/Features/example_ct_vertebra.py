@@ -1,6 +1,6 @@
 """
-Advanced: A Vertebra from a CT Scan, Printed with a Lattice Core
-================================================================
+A Vertebra from a CT Scan, Printed with a Lattice Core
+======================================================
 From a hospital scan to a printable anatomical model, without a mesh in
 between. A CT series (DICOM) is read as a volume of Hounsfield units, one
 lumbar vertebra is cropped out of it, and a bone threshold turns it into a
@@ -49,12 +49,12 @@ for patient-specific implants. For regulated work, segment in a certified
 tool and keep FluidForm for the geometry that follows.
 
 Run:
-    python Examples/Advanced/example_ct_vertebra.py                # interactive
-    python Examples/Advanced/example_ct_vertebra.py --report       # volumes, no window
-    python Examples/Advanced/example_ct_vertebra.py --export DIR   # STL of the model and the bone
-    python Examples/Advanced/example_ct_vertebra.py --render out.png [--quick]
-    python Examples/Advanced/example_ct_vertebra.py --phantom ...  # a synthetic CT, no download
-    python Examples/Advanced/example_ct_vertebra.py --dicom DIR --roi X0 Y0 Z0 X1 Y1 Z1 ...  # your own scan
+    python Examples/Features/example_ct_vertebra.py                # interactive
+    python Examples/Features/example_ct_vertebra.py --report       # volumes, no window
+    python Examples/Features/example_ct_vertebra.py --export DIR   # STL of the model and the bone
+    python Examples/Features/example_ct_vertebra.py --render out.png [--quick]
+    python Examples/Features/example_ct_vertebra.py --phantom ...  # a synthetic CT, no download
+    python Examples/Features/example_ct_vertebra.py --dicom DIR --roi X0 Y0 Z0 X1 Y1 Z1 ...  # your own scan
 """
 
 from __future__ import annotations

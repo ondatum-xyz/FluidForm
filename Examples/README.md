@@ -308,107 +308,6 @@ formula. Result: 3.7x less surface temperature spread under the plastic
 Quarter-section cutaway. Every part is a `CustomSDF` (WGSL plus NumPy).
 `Tests/test_conformal_cooling.py`. Startup: about 6 s.
 
-### `Advanced/example_mechanical_assembly.py`
-**Printed Gearbox Housing**: a 14:34, m3 spur-gear reducer (1450 rpm in) whose
-housing is printed in AlSi10Mg instead of cast in grey iron. The cast baseline
-(`--cast`) is a plain 6 mm-wall box. The printed housing has a 3 mm skin and
-30 mm cooling fins on the walls and lid, trimmed back around the bearing bosses.
-It has an oil gutter feeding the bearings, a sump that drains flush to an
-M16x1.5 plug, and lugs for M8 cap screws (ISO 4762) going into blind tapped
-holes. Bearing seats, taps and the plug print undersize with 0.5 mm stock to
-machine out. Every bore has a teardrop crown, and every face is within 45 deg
-of vertical: it prints without support, without islands or walls under 2 mm,
-and with no sealed pockets. Interfaces (62xx bearings, ISO 273 clearance, tap
-drills) come from abridged tables: check the standard before cutting metal.
-`--report` compares the two housings around the same gears and bearings. The
-printed one is 2.7x lighter (1.91 vs 5.16 kg) at the same rated power (5.3 kW,
-where the 6204 input bearing's life limits both). It sheds 2.4x the heat, a
-thermal rating of 13.4 kW against 5.3, which bigger bearings would turn into
-power; the cast baseline has no fins, so a finned casting would close part of
-that gap. The heat balance follows ISO/TR 14179, using Churchill-Chu and
-Bar-Cohen-Rohsenow convection with fin efficiency. Gears are rated to ISO 6336
-and seat deflection is held under half the ISO 1328 class 7 helix tolerance.
-The report also says plainly that past 5.4 kW the 6204 input bearing, not the
-housing, is the limit. `--render out.png` writes a path-traced image. Every
-part is a `CustomSDF` (WGSL plus NumPy).
-
-### `Advanced/example_scan_to_casting.py`
-**From a Scan to a Casting**: a part with no drawings, from a scan, to an A356
-casting through a binder-jetted sand mould. The Stanford Bunny's STL, itself a
-3D scan, is imported as an SDF. Its base is faced 1 mm in to a flat datum face,
-with 2 mm of machining stock under it on the casting. The cavity is grown 1.3%
-for shrinkage. Metal goes through a Bernoulli-tapered sprue, a 50 mm ceramic
-foam filter and a bottom-gated runner, and enters the cavity at 0.40 m/s. That
-is under Campbell's 0.5 m/s; a conventional top-poured block mould gives
-1.54 m/s (3.9x). The bunny is poured upside down. A blind, dome-topped riser
-(45 mm, Chvorinov-sized) in an insulating sleeve stands on the stock over the
-thickest section. It holds 1.3x the feed metal the casting needs, and comes
-off when the datum face is machined. The render shows the mould opened: the
-cope turned over beside the drag, both cut through the gating, and the casting
-lifted out. Every part is one `CustomSDF` reading the bunny's distance (WGSL
-plus NumPy). `--export [--res N]` writes the drag and cope as STL, and
-`--render out.png [--quick]` path-traces the opened mould.
-
-### `Advanced/example_am_showcase.py`
-**Printed SCARA Arm Link (Additive-Manufacturing Showcase)** — the inner
-link of a SCARA arm, printed in AlSi10Mg (LPBF) to replace one built from
-6061-T6 stock (two hub rings and a 50 x 30 x 3 tube), with the same
-interfaces: axes 200 mm apart, 56 mm deep, 42 H7 and 32 H7 pilot bores with
-8 and 6 M4 holes, both actuator flanges on one face. It is a hollow bone: a
-thin-walled shaft (2.1 to 1.9 mm, split by a web into two cells) that necks
-into both hubs, swells and slims between them, and runs into slim hub tubes
-through large blends. The cables run inside, through ports into the cells;
-nothing goes through the walls, so it keeps a tube's twist stiffness. It
-prints standing on end with no support (every face within 45 deg: teardrop
-keels under the hubs, bores printed with a pointed roof and bored, holes
-drilled after; every layer supported; the ports drain every cell). A
-Timoshenko cantilever integrated over sections sampled from the SDF (Bredt
-torsion, panel buckling, VDI 2230 head pressure) reports 475 g against
-753 g (1.6x lighter), 1.02x the sag, 1.07x the twist and 1.31x the
-in-plane stiffness (`--report`). `--printed` shows the as-built part with
-the overhang overlay; `--render PATH` path-traces it headless. Three
-`CustomSDF` objects (WGSL plus NumPy): the link, and the actuators and
-cable bundle as unprinted references.
-
-### `Advanced/example_porous_implant.py`
-**Porous Implant Design Studies**: two Ti-6Al-4V lattice parts of the kind
-printed for bone ingrowth. A 10 x 12 mm **graded scaffold** of skeletal
-gyroid, three radial zones stepping from 50% porosity at the rim to 66% in
-the core; and a 26 x 10 x 11 mm (10 mm tall) **interbody cage**, a solid frame with a
-tool hole round a lattice core open top and bottom. Each zone's thickness is
-solved for its target porosity, then `analyse_lattice` measures it: pores
-0.74-0.91 mm and struts 0.34-0.46 mm (median), every pore open, no closed
-pockets, against typical published targets (porosity 50-80%, pores
-0.3-1.0 mm, struts at least 0.3 mm). `--report` prints the table and the
-checks; `--cut` shows the scaffold's grading in section. **Design studies,
-not medical devices**: nothing here is tested, cleaned, sterilised or
-cleared.
-
-### `Advanced/example_cold_plate.py`
-**Lattice Cold Plate**: a 60 x 60 x 8 mm copper liquid cold plate for a
-300 W package on a 40 x 40 mm die. Water crosses a 4 mm skeletal-gyroid
-cavity from one plenum to the other. The gyroid ties base to lid, but only
-the base is heated, so each wall is one fin of the cavity's full height fed
-from the base, with an adiabatic tip at the lid. It is graded towards the
-hot spot: 58% porosity in a 28 mm disc at the centre of the die, 66%
-outside, each zone measured with `analyse_lattice` (porosity, wetted area
-per volume, struts 0.31-0.38 mm, pores 0.79-0.84 mm). `--report` models the
-lattice as a porous medium (Wakao & Kaguei heat transfer, Ergun pressure
-drop, porous-fin efficiency, effectiveness-NTU) against a skived-fin plate
-in the same envelope (Shah & London ducts), counting the wetted floor for
-both and the unheated lid for neither. At the same 1 L/min the lattice gives
-about 9% lower thermal resistance (0.0204 against 0.0224 K/W) at about 2.2
-times the pressure drop; at the same pressure drop the skived plate, taking
-about 2.2 L/min, wins (0.017 K/W). So the lattice suits a loop whose flow is
-fixed and whose pressure is cheap, and the skived plate a pump-limited one.
-The water's own heat capacity sets most of the resistance of both.
-Reduced-order estimates for comparing designs, not a validation (issue #308
-tracks CFD). `--stl PATH` writes an STL with a build record beside it;
-`--3mf PATH` writes the plate at print resolution (0.1 mm grid simplified
-to 0.01 mm: 1.5 million triangles, 16 MB).
-
----
-
 ## Features — single-subsystem demos
 
 ### `Features/example_field_infill.py`
@@ -504,6 +403,15 @@ Startup: about 10 s.
 with hexagons on every face, raised lettering on a plate and a ball with
 engraved cells. `--render PATH [--quick]` saves a picture; `--stl PATH`
 exports the knob. See the manual's Surface Textures page.
+
+### `Features/example_ct_vertebra.py`
+**CT scan to a print model** — `fluidform.medical` reads an open CT series
+(CC0, downloaded once, 24.7 MB) as Hounsfield units, crops one lumbar
+vertebra and thresholds it into an SDF (`ScanObject`); the model is a 1 mm
+solid skin round a gyroid core. `--phantom` uses a synthetic CT instead of
+the download; `--report`, `--export DIR` and `--render PATH [--quick]` run
+without a window; `--dicom DIR --roi ...` takes your own scan. See the
+manual's Medical Imaging page.
 
 ---
 
