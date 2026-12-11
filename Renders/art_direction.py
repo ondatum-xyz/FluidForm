@@ -41,6 +41,7 @@ OIL = Material(color=(0.96, 0.56, 0.12), alpha=1.0, metallic=0.0, roughness=0.3,
 SAMPLE = Material(color=(0.96, 0.52, 0.10), alpha=1.0, metallic=0.0, roughness=0.25, ior=1.5)
 REAGENT = Material(color=(0.08, 0.62, 0.68), alpha=1.0, metallic=0.0, roughness=0.25, ior=1.5)
 MIXED = Material(color=(0.55, 0.60, 0.40), alpha=1.0, metallic=0.0, roughness=0.25, ior=1.5)
+TPU_BLUE = Material(color=(0.10, 0.20, 0.36), alpha=1.0, metallic=0.0, roughness=0.6, ior=1.5)
 BONE = Material(color=(0.90, 0.86, 0.77), alpha=1.0, metallic=0.0, roughness=0.6, ior=1.5)
 CHIP = Material(color=(0.07, 0.08, 0.08), alpha=1.0, metallic=0.0, roughness=0.45, ior=1.5)
 
@@ -48,7 +49,7 @@ DIRECTIONS = {
     "am_showcase": dict(
         shows="The arm link's printed cable channel: the bundle runs inside the link from one actuator to the next.",
         yaw=30, pitch=24,
-        materials={"Arm link": L.anodised_graphite, "Shoulder and elbow actuators": L.smoked_glass,
+        materials={"Arm link": L.anodised_aluminium, "Shoulder and elbow actuators": L.smoked_glass,
                    "Cable bundle": CABLE}),
     "cold_plate": dict(
         shows="The graded lattice under the lid: dense over the die, open at the edges.",
@@ -83,7 +84,8 @@ DIRECTIONS = {
         materials={"ISO 4401-03 two-station manifold": L.studio_glass, "Flow volume": OIL}),
     "mechanical_assembly": dict(
         shows="The gear mesh inside the printed housing, the front-right quarter cut away.",
-        yaw=40, pitch=26,
+        # low and square to the cut, so the mesh, not the fins on top, fills the frame
+        yaw=48, pitch=10, fill=0.85,
         materials={"Housing": L.anodised_aluminium, "Lid": L.anodised_aluminium, "Pinion": L.brass,
                    "Wheel": L.anodised_graphite, "Shafts": L.stainless_steel, "Keys": L.black_anodized,
                    "Bearings": L.platinum, "Fasteners": L.black_anodized}),
@@ -94,7 +96,7 @@ DIRECTIONS = {
     "midsole": dict(
         shows="The lattice's density following the foot's pressure, in the cut-open sole.",
         yaw=70, pitch=22, fill=0.8,
-        materials={"Midsole": L.pa12_white}),
+        materials={"Midsole": TPU_BLUE}),
     "porous_implant": dict(
         shows="Two porous implants, cut open: the scaffold's graded pores and the cage's lattice.",
         yaw=35, pitch=30,
@@ -102,8 +104,10 @@ DIRECTIONS = {
                    "Scaffold rim": L.blasted_titanium, "Cage frame": L.blasted_titanium,
                    "Cage lattice": L.blasted_titanium}),
     "scan_to_casting": dict(
-        shows="The printed sand mould opened on the casting poured in it, gating and riser attached.",
-        yaw=35, pitch=28,
+        shows="The printed sand mould opened: the cope's cavity, the drag, and the casting lifted out between.",
+        # the example stands the cope 260 mm to the right, leaving every part small: moved in beside the drag
+        pose=lambda scene: _move(scene, "Mould cope", x=185.0),
+        yaw=30, pitch=34, fill=0.8,
         materials={"Mould drag": SAND, "Mould cope": SAND, "Casting as poured (A356)": L.anodised_aluminium}),
 }
 
@@ -114,6 +118,21 @@ def _turn_about_z(scene, degrees):
     a = math.radians(degrees)
     for o in scene.objects:
         o.orientation = (0.0, 0.0, math.sin(0.5 * a), math.cos(0.5 * a))
+
+
+def _hide(scene, *names):
+    """Leave the named objects out of the picture."""
+    for o in scene.objects:
+        if getattr(o, "name", None) in names:
+            o.enabled = False
+
+
+def _move(scene, name, x=None, y=None, z=None):
+    """Set one coordinate or more of the named object's offset."""
+    for o in scene.objects:
+        if getattr(o, "name", None) == name:
+            ox, oy, oz = (float(v) for v in o.offset)
+            o.offset = (ox if x is None else x, oy if y is None else y, oz if z is None else z)
 
 
 class _Captured(Exception):
