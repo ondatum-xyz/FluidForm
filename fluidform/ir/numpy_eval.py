@@ -11,6 +11,8 @@ import math
 
 import numpy as np
 
+from . import formula as F
+from . import formulas
 from . import nodes as n
 
 
@@ -24,11 +26,9 @@ def evaluate(node: n.Node, points) -> np.ndarray:
 
 
 def _rotate(v, q):
-    """GeometryObject.rotate_vector for a batch of vectors."""
-    qv = np.asarray(q[:3])
-    uv = np.cross(qv, v)
-    uuv = np.cross(qv, uv)
-    return v + 2.0 * (q[3] * uv + uuv)
+    """GeometryObject.rotate_vector for a batch of vectors (``formulas.rotate``)."""
+    v = np.asarray(v, dtype=np.float64)
+    return F.as_array(formulas.rotate(F.as_vec(v), F.as_vec(q)), len(v))
 
 
 def _sphere(node, p):
@@ -165,45 +165,11 @@ def _grid_lattice(node, p):
 # ``np.where`` for their branches (both sides are evaluated, so negative
 # square roots in the unused side are silenced) ---
 
-def _cyl_sdf(dx, dy):
-    """The 2D box distance both cylinder-like solids share."""
-    return np.minimum(np.maximum(dx, dy), 0.0) + np.hypot(np.maximum(dx, 0.0), np.maximum(dy, 0.0))
 
 
-def _torus(node, p):
-    return np.hypot(np.hypot(p[:, 0], p[:, 2]) - node.major, p[:, 1]) - node.minor
 
 
-def _cylinder(node, p):
-    return _cyl_sdf(np.hypot(p[:, 0], p[:, 2]) - node.radius, np.abs(p[:, 1]) - node.height * 0.5)
 
-
-def _pipe(node, p):
-    return _cyl_sdf(np.abs(np.hypot(p[:, 0], p[:, 2]) - node.radius) - node.thickness * 0.5,
-                    np.abs(p[:, 1]) - node.height * 0.5)
-
-
-def _rounded_box(node, p):
-    q = np.abs(p) - np.asarray(node.half) + node.radius
-    return (np.linalg.norm(np.maximum(q, 0.0), axis=1)
-            + np.minimum(q.max(axis=1), 0.0) - node.radius)
-
-
-def _ellipsoid(node, p):
-    r = np.asarray(node.radii)
-    k0 = np.linalg.norm(p / r, axis=1)
-    k1 = np.linalg.norm(p / (r * r), axis=1)
-    return k0 * (k0 - 1.0) / k1
-
-
-def _helix(node, p):
-    x, y, z = p[:, 0], p[:, 1], p[:, 2]
-    angle = np.arctan2(z, x)
-    val = y / node.pitch - angle / (2.0 * np.pi)
-    k = np.floor(val + 0.5)
-    y_dist = y - (angle + k * 2.0 * np.pi) * node.pitch / (2.0 * np.pi)
-    d_helix = np.hypot(np.hypot(x, z) - node.radius, y_dist) - node.thickness
-    return np.maximum(d_helix, np.abs(y) - node.height * 0.5)
 
 
 def _thread(node, p):
@@ -255,15 +221,6 @@ def _grid_sdf(node, p):
     return np.where(inside, d, outside)
 
 
-def _rounded_cylinder(node, p):
-    rb = node.rounding
-    return (_cyl_sdf(np.hypot(p[:, 0], p[:, 2]) - node.radius + rb,
-                     np.abs(p[:, 1]) - node.height * 0.5 + rb) - rb)
-
-
-def _link(node, p):
-    qy = np.maximum(np.abs(p[:, 1]) - node.length, 0.0)
-    return np.hypot(np.hypot(p[:, 0], qy) - node.ring_radius, p[:, 2]) - node.tube_radius
 
 
 def _round_cone(node, p):
@@ -328,7 +285,7 @@ def _hex_prism(node, p):
     qz = qz - 2.0 * dot_val * ky
     r = node.radius
     dx = np.hypot(qx - np.clip(qx, -kz * r, kz * r), qz - r) * np.where(qz - r > 0.0, 1.0, -1.0)
-    return _cyl_sdf(dx, np.abs(p[:, 1]) - node.height * 0.5)
+    return formulas.box2(dx, np.abs(p[:, 1]) - node.height * 0.5)
 
 
 def _octahedron(node, p):
@@ -346,11 +303,6 @@ def _octahedron(node, p):
                                       m * 0.57735027)))
 
 
-def _triangular_prism(node, p):
-    hx, hy = node.base_radius, node.height * 0.5
-    q = np.abs(p)
-    return np.maximum(q[:, 2] - hy, np.maximum(q[:, 0] * 0.866025 + p[:, 1] * 0.5, -p[:, 1]) - hx * 0.5)
-
 
 def _cut_sphere(node, p):
     r, h = node.radius, node.cut_height
@@ -361,40 +313,8 @@ def _cut_sphere(node, p):
                     np.where(qx < w, h - qy, np.hypot(qx - w, qy - h)))
 
 
-def _cut_hollow_sphere(node, p):
-    r, h, t = node.radius, node.cut_height, node.thickness
-    w = np.sqrt(r * r - h * h)
-    qx, qy = np.hypot(p[:, 0], p[:, 2]), p[:, 1]
-    return np.where(h * qx < w * qy, np.hypot(qx - w, qy - h) - t,
-                    np.abs(np.hypot(qx, qy) - r) - t)
 
 
-def _solid_angle(node, p):
-    ra = node.radius
-    cx, cy = np.sin(node.half_angle), np.cos(node.half_angle)
-    qx, qy = np.hypot(p[:, 0], p[:, 2]), p[:, 1]
-    l = np.hypot(qx, qy) - ra
-    dot_qc = np.clip(qx * cx + qy * cy, 0.0, ra)
-    m = np.hypot(qx - cx * dot_qc, qy - cy * dot_qc)
-    sgn = np.where(cy * qx - cx * qy > 0.0, 1.0, -1.0)
-    return np.maximum(l, m * sgn)
-
-
-def _death_star(node, p):
-    ra, rb, d = node.ra, node.rb, node.d
-    a = (ra * ra - rb * rb + d * d) / (2.0 * d)
-    b = np.sqrt(max(ra * ra - a * a, 0.0))
-    px, py = p[:, 0], np.hypot(p[:, 1], p[:, 2])
-    carved = np.maximum(np.hypot(px, py) - ra, -(np.hypot(px - d, py) - rb))
-    return np.where(px * b - py * a > d * np.maximum(b - py, 0.0),
-                    np.hypot(px - a, py - b), carved)
-
-
-def _vesica(node, p):
-    r, d = node.r, node.d
-    b = np.sqrt(max(r * r - d * d, 0.0))
-    qx, qy = np.hypot(p[:, 0], p[:, 2]), p[:, 1]
-    return np.where((qy - b) * d > qx * b, np.hypot(qx, qy - b), np.hypot(qx + d, qy) - r)
 
 
 def _field_value(node, p):
@@ -432,11 +352,6 @@ def _field_blend(node, p):
     a, b = evaluate(node.skeletal, q), evaluate(node.sheet, q)
     return a + (b - a) * t
 
-
-def _transform(node, p):
-    q = node.quat
-    q_inv = (-q[0], -q[1], -q[2], q[3])
-    return evaluate(node.child, _rotate(p - np.asarray(node.center), q_inv))
 
 
 def twist_points(p, k, axis):
@@ -725,52 +640,28 @@ def _custom(node, p):
     return d
 
 
-def _mix(x, y, h):
-    return x * (1.0 - h) + y * h
 
 
-def _union(node, p):
-    d1, d2, k = evaluate(node.a, p), evaluate(node.b, p), node.k
-    if k <= 0.0:
-        return np.minimum(d1, d2)
-    h = np.clip(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0)
-    return _mix(d2, d1, h) - k * h * (1.0 - h)
-
-
-def _subtract(node, p):
-    d1, d2, k = evaluate(node.a, p), evaluate(node.b, p), node.k
-    if k <= 0.0:
-        return np.maximum(d1, -d2)
-    h = np.clip(0.5 - 0.5 * (d1 + d2) / k, 0.0, 1.0)
-    return _mix(d1, -d2, h) + k * h * (1.0 - h)
-
-
-def _intersect(node, p):
-    d1, d2, k = evaluate(node.a, p), evaluate(node.b, p), node.k
-    if k <= 0.0:
-        return np.maximum(d1, d2)
-    h = np.clip(0.5 - 0.5 * (d2 - d1) / k, 0.0, 1.0)
-    return _mix(d2, d1, h) + k * h * (1.0 - h)
 
 
 _EVAL = {
     n.Sphere: _sphere, n.Box: _box, n.GridLattice: _grid_lattice,
-    n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
+    n.Twist: _twist, n.Shear: _shear,
     n.FieldThickness: _field_thickness, n.FieldBlend: _field_blend,
     n.Bend: _bend, n.Finish: _finish, n.Roughen: _roughen, n.Displace: _displace, n.Tile: _tile, n.PatternLinear: _pattern_linear,
     n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
     n.Shell: _shell, n.Custom: _custom,
-    n.Union: _union, n.Subtract: _subtract, n.Intersect: _intersect,
-    n.Torus: _torus, n.Cylinder: _cylinder, n.Pipe: _pipe,
-    n.RoundedBox: _rounded_box, n.Ellipsoid: _ellipsoid,
-    n.Helix: _helix, n.Thread: _thread,
-    n.RoundedCylinder: _rounded_cylinder, n.Link: _link,
+    n.Thread: _thread,
     n.RoundCone: _round_cone, n.Cone: _cone, n.Pyramid: _pyramid,
     n.HexPrism: _hex_prism, n.Octahedron: _octahedron,
-    n.TriangularPrism: _triangular_prism, n.CutSphere: _cut_sphere,
-    n.CutHollowSphere: _cut_hollow_sphere, n.SolidAngle: _solid_angle,
-    n.DeathStar: _death_star, n.Vesica: _vesica,
+    n.CutSphere: _cut_sphere,
 }
+# The traced formulas (fluidform.ir.formulas): the same functions emit the WGSL.
+_EVAL.update({t: f.numpy_leaf for t, f in F.LEAVES.items()})
+_EVAL.update({t: (lambda node, p, f=f: f(evaluate(node.a, p), evaluate(node.b, p), node.k))
+              for t, f in F.BLENDS.items()})
+_EVAL.update({t: (lambda node, p, f=f: evaluate(node.child, f.numpy_map(node, p)))
+              for t, f in F.MAPS.items()})
 _EVAL.update({t: _tpms for t in LEVEL_SETS})
 _EVAL[n.CurvilinearGyroid] = _curvilinear
 _EVAL[n.GridSDF] = _grid_sdf

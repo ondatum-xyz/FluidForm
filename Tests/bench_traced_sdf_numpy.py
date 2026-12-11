@@ -1,0 +1,48 @@
+"""Traced SDF spike (Docs/plans/traced_sdf_spike.md): NumPy evaluation time of the converted
+nodes, before vs after, in one process, alternating call by call.
+
+    git archive origin/main fluidform | tar -x -C /tmp/base && mv /tmp/base/fluidform /tmp/base/fluidform_base
+    python Tests/bench_traced_sdf_numpy.py . /tmp/base 40
+"""
+import sys, time
+sys.path.insert(0, sys.argv[1]); sys.path.insert(0, sys.argv[2])
+import numpy as np
+from fluidform.ir import nodes as nn, numpy_eval as ne
+from fluidform_base.ir import nodes as nb, numpy_eval as be
+Q = (0.0, np.sin(0.4), 0.0, np.cos(0.4))
+
+
+def cases(n):
+    return {"Torus": n.Torus(1.0, 0.3), "Cylinder": n.Cylinder(0.8, 1.5), "Pipe": n.Pipe(1.5, 0.8, 0.2),
+            "RoundedBox": n.RoundedBox((0.8, 0.5, 0.6), 0.1), "Ellipsoid": n.Ellipsoid((1.0, 0.5, 0.7)),
+            "RoundedCylinder": n.RoundedCylinder(0.8, 0.1, 1.5), "Link": n.Link(0.5, 0.6, 0.15),
+            "TriangularPrism": n.TriangularPrism(0.8, 1.2), "Helix": n.Helix(0.8, 2.0, 0.5, 0.1),
+            "SolidAngle": n.SolidAngle(1.0, 0.6), "CutHollowSphere": n.CutHollowSphere(1.0, 0.3, 0.1),
+            "DeathStar": n.DeathStar(1.0, 0.8, 0.9), "Vesica": n.Vesica(1.0, 0.6),
+            "Union (hard)": n.Union(n.Sphere(1.0), n.Sphere(0.5), 0.0),
+            "Union (smooth)": n.Union(n.Sphere(1.0), n.Sphere(0.5), 0.2),
+            "Subtract (hard)": n.Subtract(n.Sphere(1.0), n.Sphere(0.5), 0.0),
+            "Subtract (smooth)": n.Subtract(n.Sphere(1.0), n.Sphere(0.5), 0.2),
+            "Intersect (hard)": n.Intersect(n.Sphere(1.0), n.Sphere(0.5), 0.0),
+            "Intersect (smooth)": n.Intersect(n.Sphere(1.0), n.Sphere(0.5), 0.2),
+            "Transform (of a Sphere)": n.Transform(n.Sphere(1.0), (0.1, 0.2, 0.3), Q),
+            "Sphere (the operators' child, unchanged)": n.Sphere(1.0)}
+
+
+A, B = cases(nb), cases(nn)
+pts = np.random.default_rng(7).uniform(-2.0, 2.0, (2_000_000, 3))
+R = int(sys.argv[3])
+res = {}
+for k in A:
+    ta, tb = [], []
+    for _ in range(R):
+        t0 = time.perf_counter(); be.evaluate(A[k], pts); ta.append(time.perf_counter() - t0)
+        t0 = time.perf_counter(); ne.evaluate(B[k], pts); tb.append(time.perf_counter() - t0)
+    va, vb = be.evaluate(A[k], pts), ne.evaluate(B[k], pts)
+    res[k] = (min(ta), min(tb), float(np.median(ta)), float(np.median(tb)), bool(np.array_equal(va, vb, equal_nan=True)))
+print("| Node | before, best (ms) | after, best (ms) | change (best) | change (median) | bitwise equal |")
+print("|---|---:|---:|---:|---:|:-:|")
+for k, (a, b, ma, mb, eq) in res.items():
+    print(f"| {k} | {a*1e3:.1f} | {b*1e3:.1f} | {100*(b/a-1):+.1f}% | {100*(mb/ma-1):+.1f}% | {'yes' if eq else 'NO'} |")
+ta = sum(v[0] for v in res.values()); tb = sum(v[1] for v in res.values())
+print(f"| **Total** | {ta*1e3:.0f} | {tb*1e3:.0f} | {100*(tb/ta-1):+.1f}% | | |")
