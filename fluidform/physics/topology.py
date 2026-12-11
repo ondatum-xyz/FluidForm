@@ -28,6 +28,12 @@ penalisation) on the voxel grid of :mod:`.fea`:
     part = result.to_object()           # a GeometryObject: render, export, analyse
     result.fea.print_summary()          # the final design's stresses
 
+Several load cases (``case`` a list of ``LoadCase``) are optimised together:
+the objective is their weighted sum of compliances (``weights``, default 1
+each), the usual way to design one part for loads that never act at once. A
+case's weight sets how much its stiffness counts; ``case_weights`` divides
+each by its compliance on the filled space, so they count alike.
+
 The result is a shape (``to_object``), drawn from the density field's
 ``iso`` level set with a smoothed distance, so it renders, exports and
 combines like any other object. ``keep`` and ``avoid`` regions fix material
@@ -54,7 +60,7 @@ from .materials import MechanicalMaterial
 
 log = logging.getLogger(__name__)
 
-__all__ = ["optimise_topology", "TopologyResult", "TopologyProblem"]
+__all__ = ["optimise_topology", "TopologyResult", "TopologyProblem", "case_weights"]
 
 _AXES = {"+x": (0, 1), "-x": (0, -1), "+y": (1, 1), "-y": (1, -1), "+z": (2, 1), "-z": (2, -1)}
 
@@ -209,10 +215,12 @@ class TopologyProblem:
     (or a gradient check) can use the same model.
     """
 
-    def __init__(self, grid: VoxelGrid, case: LoadCase, material: MechanicalMaterial,
+    def __init__(self, grid: VoxelGrid, case, material: MechanicalMaterial,
                  volume_fraction: float, filter_radius: float, penal: float = 3.0,
                  e_min: float = 1e-6, keep: Optional[np.ndarray] = None, avoid: Optional[np.ndarray] = None,
-                 build_direction=None, solve_tol: float = 1e-5):
+                 build_direction=None, solve_tol: float = 1e-5, weights: Optional[Sequence[float]] = None):
+        """``case``: a ``LoadCase``, or a list of them, whose compliances are
+        summed with ``weights`` (default 1 each)."""
         self.grid = grid
         self.domain = grid.solid.copy()
         self.material = material
@@ -221,7 +229,10 @@ class TopologyProblem:
         self.e_min = float(e_min)
         # self-weight follows the design: each voxel weighs the material's
         # density times its own (see ``mass``)
-        self.scaled = ScaledLoads(case, grid, material)
+        self.cases = _as_cases(case)
+        self.weights = _check_weights(weights, len(self.cases))
+        self.scaled_cases = [ScaledLoads(c, grid, material) for c in self.cases]
+        self.scaled = self.scaled_cases[0]
         self.loads = self.scaled.base
         self.solve_tol = solve_tol
         self.keep = np.zeros(grid.shape, bool) if keep is None else (keep & self.domain)
@@ -233,7 +244,7 @@ class TopologyProblem:
         self.projection = _Projection(1.0)
         ba = _build_axis(build_direction)
         self.overhang = None if ba is None else _OverhangFilter(*ba)
-        self._u = None
+        self._u = [None] * len(self.cases)
 
     # -- design -> physical ---------------------------------------------------------
 
@@ -288,25 +299,38 @@ class TopologyProblem:
     # -- analysis ---------------------------------------------------------------------
 
     def evaluate(self, x, warm: bool = True):
-        """(compliance, d compliance / dx, volume, d volume / dx, physical density, FEAResult)."""
+        """(compliance, d compliance / dx, volume, d volume / dx, physical density, FEAResult).
+
+        With several load cases the compliance is their weighted sum and the
+        FEAResult the first case's; ``self.results`` and ``self.compliances``
+        (unweighted) hold every case's."""
         rho = self.physical(x)
         scale = self.stiffness(rho)
         w, dw = self.mass(rho)
-        self.loads = self.scaled.at(w)
-        res = solve(self.grid, self.loads, self.material, stiffness=scale, tol=self.solve_tol,
-                    x0=self._u if warm else None)
-        self._u = res.displacement
-        # c = f.u, dc/dscale_e = -u_e^T (E K0) u_e = -2 energy_e / scale_e; with
-        # self-weight the load depends on the design too: + 2 u . df/dw_e
-        dc_dscale = np.where(self.domain, -2.0 * res.energy / np.where(scale > 0, scale, 1.0), 0.0)
         dscale = (1.0 - self.e_min) * self.penal * np.clip(rho, 0.0, 1.0) ** (self.penal - 1.0)
-        dc_drho = dc_dscale * dscale
-        if self.scaled.per_voxel is not None:
-            dc_drho = dc_drho + 2.0 * self.scaled.work_gradient(res.displacement) * dw
+        c_total, dc_drho, results = 0.0, np.zeros(self.grid.shape), []
+        for k, (scaled, wk) in enumerate(zip(self.scaled_cases, self.weights)):
+            loads = scaled.at(w)
+            res = solve(self.grid, loads, self.material, stiffness=scale, tol=self.solve_tol,
+                        x0=self._u[k] if warm else None)
+            self._u[k] = res.displacement
+            # c = f.u, dc/dscale_e = -u_e^T (E K0) u_e = -2 energy_e / scale_e; with
+            # self-weight the load depends on the design too: + 2 u . df/dw_e
+            dc_dscale = np.where(self.domain, -2.0 * res.energy / np.where(scale > 0, scale, 1.0), 0.0)
+            g = dc_dscale * dscale
+            if scaled.per_voxel is not None:
+                g = g + 2.0 * scaled.work_gradient(res.displacement) * dw
+            dc_drho += wk * g
+            c_total += wk * res.compliance
+            results.append(res)
+            if k == 0:
+                self.loads = loads
+        self.results = results
+        self.compliances = [r.compliance for r in results]
         dc = self._back(dc_drho)
         rho_again = self.physical(x)          # re-runs the overhang filter's cache for the volume pass
         dv = self._back(np.where(self.domain, 1.0 / self.n_domain, 0.0))
-        return res.compliance, dc, self.volume(rho_again), dv, rho, res
+        return c_total, dc, self.volume(rho_again), dv, rho, results[0]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -319,8 +343,10 @@ class TopologyResult:
 
     density    : (nx, ny, nz) physical densities in [0, 1] (0 outside the space).
     grid       : the design space's ``VoxelGrid``.
-    fea        : the last solve (on the SIMP-penalised densities).
-    history    : per iteration, {"compliance", "volume", "change"}.
+    fea        : the last solve (on the SIMP-penalised densities); with
+                 several load cases, the first case's (``feas`` has them all).
+    history    : per iteration, {"compliance", "volume", "change"}; with
+                 several load cases, also "compliances" (each case's, unweighted).
     """
     density: np.ndarray
     grid: VoxelGrid
@@ -333,6 +359,9 @@ class TopologyResult:
     build_direction: object = None
     case: Optional[LoadCase] = None
     smooth_density: Optional[np.ndarray] = None   # filtered, unprojected: what the shape is drawn from
+    cases: Optional[list] = None                  # every load case
+    feas: Optional[list] = None                   # the last solve of each case
+    weights: Optional[list] = None                # each case's weight in the objective
 
     @property
     def compliance(self) -> float:
@@ -471,6 +500,50 @@ def _region_mask(region, grid: VoxelGrid) -> np.ndarray:
     return out.reshape(grid.shape)
 
 
+def _as_cases(case) -> list:
+    """A LoadCase or a sequence of them, as a non-empty list."""
+    cases = list(case) if isinstance(case, (list, tuple)) else [case]
+    if not cases:
+        raise ValueError("give at least one load case")
+    for c in cases:
+        if not isinstance(c, LoadCase):
+            raise TypeError(f"expected a LoadCase, got {type(c).__name__}")
+    return cases
+
+
+def _check_weights(weights, n) -> list:
+    if weights is None:
+        return [1.0] * n
+    w = [float(v) for v in weights]
+    if len(w) != n:
+        raise ValueError(f"{len(w)} weights for {n} load cases")
+    if any(not math.isfinite(v) or v < 0.0 for v in w) or sum(w) <= 0.0:
+        raise ValueError("weights must be finite, non-negative and not all zero")
+    return w
+
+
+def case_weights(space, cases, material: Optional[MechanicalMaterial] = None, resolution: int = 48,
+                 cell: Optional[float] = None) -> List[float]:
+    """Weights that make each load case count alike in a multi-case
+    ``optimise_topology``: 1 / (the case's compliance on ``space`` filled
+    solid, voxelised as the optimiser voxelises it). Each case's term then
+    starts near the same size, so a heavy load doesn't drown a light one."""
+    cases = _as_cases(cases)
+    if material is None:
+        objs = space if isinstance(space, (list, tuple)) else [space]
+        material = next((getattr(o, "mechanical", None) for o in objs if getattr(o, "mechanical", None)), None)
+        if material is None:
+            raise ValueError("pass material= or give the space a mechanical material")
+    grid, _, _ = voxelise(space, resolution, cell)
+    out = []
+    for c in cases:
+        res = solve(grid, ScaledLoads(c, grid, material).at(grid.solid.astype(float)), material, tol=1e-6)
+        if not res.compliance > 0.0:
+            raise ValueError(f"load case {c.name!r} does no work on the space")
+        out.append(1.0 / res.compliance)
+    return out
+
+
 def _loaded_voxels(problem_loads, grid: VoxelGrid) -> np.ndarray:
     """Solid voxels with a loaded or fixed node: kept solid so supports and loads
     always act on material."""
@@ -484,18 +557,21 @@ def _loaded_voxels(problem_loads, grid: VoxelGrid) -> np.ndarray:
     return v & grid.solid
 
 
-def optimise_topology(space, case: LoadCase, material: Optional[MechanicalMaterial] = None,
+def optimise_topology(space, case, material: Optional[MechanicalMaterial] = None,
                       volume_fraction: float = 0.3, resolution: int = 48, cell: Optional[float] = None,
                       filter_radius: Optional[float] = None, keep=None, avoid=None, keep_loaded: bool = True,
                       build_direction=None, penal: float = 3.0, iterations: int = 150, move: Optional[float] = None,
                       projection: bool = True, beta_max: float = 16.0, beta_every: int = 20,
                       tol: float = 0.01, ctol: float = 1e-3, e_min: float = 1e-4, solve_tol: float = 1e-5,
                       callback: Optional[Callable[[int, np.ndarray, dict], None]] = None,
-                      verbose: bool = False) -> TopologyResult:
+                      verbose: bool = False, weights: Optional[Sequence[float]] = None) -> TopologyResult:
     """The stiffest part inside ``space`` that uses ``volume_fraction`` of it.
 
     space           : the design space, any FluidForm object (or a list of them).
     case            : a ``LoadCase``; supports and loads act on the space's surface.
+                      Or a list of them: the design minimises their compliances'
+                      weighted sum (``weights``, default 1 each; ``case_weights``
+                      makes each case count alike).
                       ``Gravity`` weighs each voxel at the material's density
                       times its design density (see ``TopologyProblem.mass``).
     material        : default ``space.mechanical``.
@@ -535,12 +611,14 @@ def optimise_topology(space, case: LoadCase, material: Optional[MechanicalMateri
     h = float(grid.cell.min())
     radius = float(filter_radius) if filter_radius else 1.5 * h
     keep_mask = _region_mask(keep, grid)
-    loads = ScaledLoads(case, grid, material).base      # supports and surface loads (not self-weight)
+    cases = _as_cases(case)
     if keep_loaded:
-        keep_mask |= _loaded_voxels(loads, grid)
+        for c in cases:      # supports and surface loads (not self-weight)
+            keep_mask |= _loaded_voxels(ScaledLoads(c, grid, material).base, grid)
     avoid_mask = _region_mask(avoid, grid)
-    prob = TopologyProblem(grid, case, material, volume_fraction, radius, penal, e_min,
-                           keep_mask, avoid_mask, build_direction, solve_tol)
+    prob = TopologyProblem(grid, cases, material, volume_fraction, radius, penal, e_min,
+                           keep_mask, avoid_mask, build_direction, solve_tol, weights)
+    multi = len(cases) > 1
     if not projection:
         prob.projection.beta = 1e-6   # tanh(b t) / tanh(b) -> t: the identity
     if prob.keep.sum() > volume_fraction * prob.n_domain:
@@ -558,6 +636,8 @@ def optimise_topology(space, case: LoadCase, material: Optional[MechanicalMateri
         change = 1.0 if rho_prev is None else float(np.abs(rho - rho_prev)[prob.domain].max())
         rho_prev = rho
         info = {"compliance": c, "volume": v, "change": change, "beta": prob.projection.beta}
+        if multi:
+            info["compliances"] = list(prob.compliances)
         history.append(info)
         if verbose:
             print(f"  [topology] {it:3d}: compliance {c:.5g}, volume {v:.3f}, change {change:.3f}, "
@@ -584,9 +664,13 @@ def optimise_topology(space, case: LoadCase, material: Optional[MechanicalMateri
             since = 0
     # the final design's analysis
     c, _, v, _, rho, res = prob.evaluate(x)
-    history.append({"compliance": c, "volume": v, "change": 0.0})
+    last = {"compliance": c, "volume": v, "change": 0.0}
+    if multi:
+        last["compliances"] = list(prob.compliances)
+    history.append(last)
     return TopologyResult(rho, grid, material, res, history, volume_fraction, converged,
-                          time.perf_counter() - t0, build_direction, case, prob.shape_density(x))
+                          time.perf_counter() - t0, build_direction, cases[0], prob.shape_density(x),
+                          cases=cases, feas=list(prob.results), weights=list(prob.weights))
 
 
 def _oc_update(prob: TopologyProblem, x, dc, dv, move):

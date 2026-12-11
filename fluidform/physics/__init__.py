@@ -40,7 +40,7 @@ from .loads import (
 )
 from .fea import FEAResult, analyse, solve, voxelise
 from .lattice import GradedLattice, LatticeFit, fit_lattice, grade_lattice, lattice_fit
-from .topology import TopologyResult, optimise_topology
+from .topology import TopologyResult, case_weights, optimise_topology
 from .view import clear_stress, field_at, show_stress, stress_ramp
 
 __all__ = [
@@ -51,6 +51,6 @@ __all__ = [
     "VoxelGrid", "LoadCase", "FixedSupport", "Force", "Pressure", "Gravity", "RasterisedLoads",
     "region_distance", "FEAResult", "analyse", "solve", "voxelise",
     "GradedLattice", "LatticeFit", "fit_lattice", "grade_lattice", "lattice_fit",
-    "TopologyResult", "optimise_topology",
+    "TopologyResult", "optimise_topology", "case_weights",
     "show_stress", "clear_stress", "field_at", "stress_ramp",
 ]

@@ -18,6 +18,10 @@ test_issue114_s5_topology.py — Issue #114 S5: SIMP topology optimisation
    where it isn't, and analysing the shape gives the design's stiffness
 6  Gravity: self-weight follows the design's density; the run meets its volume
    and doesn't keep the whole (weighted) space solid
+7  Several load cases: the objective is the weighted sum of their
+   compliances, its gradient matches finite differences, one case in a list
+   runs as the case alone, ``case_weights`` balances the cases, and a design
+   for bending and a pull is stiffer in the pull than one for bending alone
 
 Run:
     python Tests/run_tests.py issue114_s5_topology
@@ -212,6 +216,69 @@ def test_gravity():
     check("solid and void, as without it", grey < 0.08, f"{grey:.3f} grey")
 
 
+def test_multiple_cases():
+    print("\n7  several load cases")
+    space, case = cantilever((12.0, 6.0, 1.0))
+    L = 12.0
+    up = LoadCase("up").add(case.items[0], Force(lambda p: np.maximum(np.abs(p[:, 0] - L) - 0.1, np.abs(p[:, 1]) - 0.7),
+                                                 (0, 100, 0)))
+    side = LoadCase("pull").add(case.items[0], Force(lambda p: np.abs(p[:, 0] - L) - 0.1, (60, 0, 0)))
+    grid, _, _ = voxelise(space, cell=1.0)
+    rng = np.random.default_rng(3)
+    # the summed objective's gradient, against finite differences
+    prob = TopologyProblem(grid, [case, side], PLA, 0.4, 1.6, solve_tol=1e-12, weights=[1.0, 2.5])
+    prob.projection.beta = 4.0
+    x = np.where(prob.free, rng.uniform(0.2, 0.9, grid.shape), 0.0)
+    c, dc, *_ = prob.evaluate(x, warm=False)
+    c1, c2 = prob.compliances
+    check("the objective is the weighted sum of the cases' compliances", abs(c - (c1 + 2.5 * c2)) < 1e-9 * c,
+          f"{c:.5g} = {c1:.5g} + 2.5 x {c2:.5g}")
+    worst = 0.0
+    for i in map(tuple, np.argwhere(prob.free)[rng.choice(int(prob.free.sum()), 5, replace=False)]):
+        e = 1e-5
+        xp, xm = x.copy(), x.copy()
+        xp[i] += e
+        xm[i] -= e
+        fd = (prob.evaluate(xp, warm=False)[0] - prob.evaluate(xm, warm=False)[0]) / (2 * e)
+        worst = max(worst, abs(dc[i] - fd) / (abs(dc[i]) + 1e-12))
+    check("its gradient matches finite differences", worst < 1e-4, f"worst relative error {worst:.1e}")
+    # one case in a list is the same run as the case alone
+    kw = dict(volume_fraction=0.4, cell=1.0, filter_radius=2.0, iterations=12)
+    a = optimise_topology(space, case, PLA, **kw)
+    b = optimise_topology(space, [case], PLA, **kw)
+    check("one case in a list runs exactly as the case alone",
+          np.array_equal(a.density, b.density) and a.compliance == b.compliance)
+    from fluidform.physics import case_weights
+    w = case_weights(space, [case, up], PLA, cell=1.0)
+    check("case_weights: 1 / each case's compliance on the filled space", len(w) == 2 and min(w) > 0
+          and abs(w[0] / w[1] - 1.0) < 1e-6, f"{w[0]:.4g}, {w[1]:.4g} (mirror-image loads: equal)")
+    # a design for bending and a pull together is stiffer in the pull than one for bending alone
+    kw["iterations"] = 80
+    w = case_weights(space, [case, side], PLA, cell=1.0)
+    both = optimise_topology(space, [case, side], PLA, weights=w, **kw)
+    bend = optimise_topology(space, case, PLA, **kw)
+    check("the result carries every case's last solve and history",
+          both.feas is not None and len(both.feas) == 2 and len(both.history[-1]["compliances"]) == 2)
+    loads_side = side.rasterise(bend.grid)
+    stiff = lambda r: solve(r.grid, loads_side, PLA, stiffness=np.where(r.solid(), 1.0, 1e-6), tol=1e-8).compliance
+    cs_both, cs_bend = stiff(both), stiff(bend)
+    check("designed for both, it is stiffer in the pull than the design for bending alone",
+          cs_both < 0.95 * cs_bend, f"pull compliance {cs_both:.4g} vs {cs_bend:.4g} N mm")
+    s = both.solid()
+    check("and stays mirror-symmetric", float((s != s[:, ::-1, :]).mean()) < 0.03)
+    for bad, msg in (([], "no cases"), ([case, "x"], "not a LoadCase")):
+        try:
+            optimise_topology(space, bad, PLA, volume_fraction=0.4, cell=2.0, iterations=1)
+            check(f"rejects {msg}", False)
+        except (ValueError, TypeError):
+            check(f"rejects {msg}", True)
+    try:
+        optimise_topology(space, [case, up], PLA, volume_fraction=0.4, cell=2.0, iterations=1, weights=[1.0])
+        check("rejects a weight count that doesn't match", False)
+    except ValueError:
+        check("rejects a weight count that doesn't match", True)
+
+
 if __name__ == "__main__":
     test_sensitivities()
     test_cantilever()
@@ -219,6 +286,7 @@ if __name__ == "__main__":
     test_overhang()
     test_object()
     test_gravity()
+    test_multiple_cases()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
