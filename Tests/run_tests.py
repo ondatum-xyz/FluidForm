@@ -823,6 +823,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "thrust_chamber",
+        "file":    "test_example_thrust_chamber.py",
+        "desc":    "Regen-cooled thrust chamber (CustomSDF, on WGSL): metal and coolant NumPy = WGSL, empty outside bounds, Lipschitz; one coolant volume port -> volute -> every channel -> ring -> feed holes, channels the model's size; T_HOT of hot wall; supercritical jacket sized for MEOP; printable (sizes, no face past 45 deg, no islands, no sealed pockets); c*, Bartz, Gnielinski, Churchill and the 1D march against hand-checked cases; thermal parity with a milled liner, heavier, 107 joints to none, as the docstring states; render staging",
+        "timeout": 900,
+    },
+    {
         "name":    "example_pipe_fittings",
         "file":    "test_example_pipe_fittings.py",
         "desc":    "Basic pipe fittings example (CustomSDF, on WGSL): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the spool, coil, duct and nozzle; no overlaps; the engineering checks",

@@ -94,6 +94,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_ct_vertebra.py` | A lumbar vertebra from an open CT scan, printed as a model with a solid skin and a gyroid core. Downloads the 24.7 MB CC0 scan once, or runs on a synthetic CT with `--phantom`. |
 | `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
 | `example_porous_implant.py` | A graded gyroid bone scaffold and a lattice interbody cage, checked with lattice metrology. Design studies, not medical devices. |
+| `example_thrust_chamber.py` | A 5 kN ethanol / LOX thrust chamber printed in one piece in GRCop-42, its 100 cooling channels, manifolds and flange in one part, compared with a milled liner and electroformed closeout: thermal parity, 1.44x heavier, 107 joints to none. |
 | `example_cold_plate.py` | A copper liquid cold plate with a gyroid graded towards the hot spot, compared with a skived-fin plate: lower thermal resistance at the same flow, higher at the same pressure drop. |
 
 Command line arguments:
@@ -139,6 +140,9 @@ Command line arguments:
 | | `--render PATH`, `--quick` | Write an image of the plate with the lid off. |
 | | `--stl PATH` | Write an STL with a build record beside it. |
 | | `--3mf PATH` | Write a print-resolution 3MF (0.1 mm grid, simplified to 0.01 mm) with a build record. |
+| `example_thrust_chamber.py` | `--report` | Print the axial table and the comparison with the milled build. |
+| | `--render PATH`, `--quick` | Write an image of the chamber cut lengthwise, the coolant in glass. |
+| | `--stl PATH` | Write an STL of the printed part with a build record beside it. |
 
 Each script's docstring gives the exact usage.
 

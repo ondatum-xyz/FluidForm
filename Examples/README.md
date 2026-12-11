@@ -407,6 +407,30 @@ tracks CFD). `--stl PATH` writes an STL with a build record beside it;
 `--3mf PATH` writes the plate at print resolution (0.1 mm grid simplified
 to 0.01 mm: 1.5 million triangles, 16 MB).
 
+### `Advanced/example_thrust_chamber.py`
+**Regeneratively Cooled Thrust Chamber**: a 5 kN, 20 bar ethanol / LOX
+chamber and nozzle printed in one piece in GRCop-42, nozzle down on the
+plate. All the ethanol runs through 100 channels in the wall: in at a
+tapered volute beside the exit, up the contour, out into a ring under the
+injector face and up through 12 feed holes. The injector bolts to the
+flange. Sized with an isentropic engine, an 80 % Rao bell, Bartz on the gas
+side and a 1D counterflow march (Gnielinski, Churchill, fin efficiency). The
+coolant wall reaches about 680 K, above ethanol's critical temperature, so
+the jacket runs supercritical (outlet 67.5 bar, MEOP 80 bar) and every
+pressure wall is sized for it. The baseline is how such chambers are made:
+a milled liner with one cutter width and depth solved for the same flow
+area, an electroformed nickel closeout, and welded-on rings, boss and
+flange. The result is stated plainly: thermal parity at the throat (717 K
+against 716 K); printing is 1.44x heavier (7.00 kg against 4.85 kg,
+GRCop-42's jacket being about twice as thick as nickel's); the only 2x is
+the joints, 107 bonded or welded joints (28.8 m) to none, a count, not
+physics. The docstring lists the uncertain inputs (estimated combustion
+values, Bartz in a small engine, radiation ignored, no transients or
+fatigue). It prints without support: every downward face at 50 deg,
+teardrop manifolds, no islands, no sealed pockets. `--report`, `--render`
+and `--stl`. One `CustomSDF` formula traced to WGSL.
+`Tests/test_example_thrust_chamber.py`. Startup: about 2 s.
+
 ---
 
 ## Features — single-subsystem demos

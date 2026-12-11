@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Example: a printed, regeneratively cooled thrust chamber** (`Examples/Advanced/example_thrust_chamber.py`,
+  test `Tests/test_example_thrust_chamber.py`, suite `thrust_chamber`). A 5 kN ethanol / LOX chamber and
+  nozzle in GRCop-42, its 100 channels, inlet volute, outlet ring, port boss and injector flange one part,
+  sized with Bartz and a 1D coolant march, the jacket supercritical (MEOP 80 bar) and sized for it. Against a
+  milled liner with an electroformed closeout and welded-on parts it does not reach the Advanced rule's 2x on
+  a physical metric, and says so first: thermal parity at the throat (717 K against 716 K), 1.44x heavier,
+  and 107 bonded or welded joints (28.8 m) to none, which is a count, not physics. The suite checks NumPy =
+  WGSL, Lipschitz, one connected coolant volume through every channel, the hot wall's web, the pressure
+  design, printability, the models against hand-worked cases and the docstring's numbers against the model.
+  It joins the advanced contact sheet.
+
 - **Domain libraries inside the package.** The top-level `fluidform` package is the geometry core;
   `fluidform.medical` and `fluidform.physics` are domain libraries beside it, listed in
   `fluidform/_libraries.py`. Core never imports a library: `import fluidform`, building, sampling and

@@ -40,6 +40,7 @@ EXAMPLES = [
     ("porous_implant", "Graded scaffold and lattice cage"),
     ("cold_plate", "Graded lattice cold plate"),
     ("ct_vertebra", "CT vertebra with a gyroid core"),
+    ("thrust_chamber", "Regen-cooled thrust chamber"),
 ]
 
 TILE = (640, 400)          # each render, scaled from 1600 x 1000
