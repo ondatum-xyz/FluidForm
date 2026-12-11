@@ -41,7 +41,7 @@ from pathlib import Path
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "Tests"))
-sys.path.insert(0, os.path.join(ROOT, "Examples", "Advanced"))
+sys.path.insert(0, os.path.join(ROOT, "Examples", "Features"))
 
 import numpy as np  # noqa: E402
 
