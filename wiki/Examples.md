@@ -88,6 +88,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_coral_vent.py` | A 64-point fuel-gas injector whose channel divides like coral. |
 | `example_manifold.py` | A hydraulic valve manifold with solver-routed channels. |
 | `example_micromixer.py` | A micromixer chip with two interleaved planar trees. |
+| `example_generative_bracket.py` | A topology-optimised Ti-6Al-4V engine bracket (GE's 2013 challenge), printed without support, against one milled from billet. Optimises once (about 5 minutes) and caches the result. |
 | `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
 | `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
@@ -115,6 +116,10 @@ Command line arguments:
 | `example_micromixer.py` | `--report` | Print the report. |
 | | `--render PATH`, `--quick` | Write an image; `--quick` for a faster draft. |
 | | `--stl PATH` | Write an STL. |
+| `example_generative_bracket.py` | `--report` | Print the comparison with the machined bracket. |
+| | `--render PATH`, `--quick` | Write an image of the bracket beside the glass baseline. |
+| | `--stl PATH` | Write an STL of the bracket as printed. |
+| | `--reoptimise` | Rerun the optimisation instead of reading the cache. |
 | `example_conformal_cooling.py` | `--report` | Print the report. |
 | | `--render PATH`, `--quick`, `--samples N` | Write an image of the cut insert. |
 | | `--stl PATH` | Write an STL. |

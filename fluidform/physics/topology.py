@@ -385,7 +385,8 @@ class TopologyResult:
         """The voxels at or above ``iso``."""
         return self.density >= iso
 
-    def distance(self, iso: float = 0.5, refine: Optional[int] = None, smooth: float = 0.25):
+    def distance(self, iso: float = 0.5, refine: Optional[int] = None, smooth: float = 0.25,
+                 one_piece: bool = False, printable: bool = False):
         """A signed distance field of the ``iso`` level set, sampled on the grid's
         voxel centres refined ``refine`` times: (values, origin, spacing). The
         density (``smooth_density``, the filtered field whose 0.5 level is the
@@ -396,7 +397,19 @@ class TopologyResult:
         voxels of the design grid. Raising it to about 0.75 takes out the
         voxel-scale ripples the projection leaves on the surface, but it rounds
         corners and thins walls only a few voxels thick (a normalised positive kernel keeps the field 1-Lipschitz, so it
-        never overstates the distance to the surface)."""
+        never overstates the distance to the surface).
+
+        Two clean-ups on the refined solid, before the distance transform, for
+        a part to be made: ``one_piece`` keeps only its largest connected piece
+        (the level set of a grey density can leave specks that carry nothing);
+        ``printable`` (needs the result's ``build_direction``) fills every
+        overhang the surface drawn between voxel centres still has (the
+        overhang filter supports each design voxel, but the interpolated
+        surface, and its meeting with ``keep`` regions, can dip into small
+        ceilings) with a 45 degree cone under it. Both change the shape by
+        less than a design voxel; ``printable`` only adds material. The
+        smoothing afterwards can round a crown where two 45 degree flanks meet
+        back into a short ceiling of about ``smooth`` voxels."""
         from scipy import ndimage
         g = self.grid
         # the density at the voxel centres, with two voxels of void all round so
@@ -419,24 +432,84 @@ class TopologyResult:
         origin = g.origin - pad * g.cell
         spacing = g.cell / r
         inside = fine >= iso
-        d_out = ndimage.distance_transform_edt(~inside, sampling=spacing)
-        d_in = ndimage.distance_transform_edt(inside, sampling=spacing)
+        if printable and self.build_direction is None:
+            raise ValueError("printable needs the result's build_direction")
         half = 0.5 * float(spacing.min())
-        d = np.where(inside, -(d_in - half), d_out - half)
-        if smooth > 0:
-            d = ndimage.gaussian_filter(d, smooth * r, mode="nearest")
+        for _ in range(4):
+            if one_piece:
+                inside = _largest_piece(inside)
+            if printable:
+                inside = _fill_overhangs(inside, *_build_axis(self.build_direction))
+            d_out = ndimage.distance_transform_edt(~inside, sampling=spacing)
+            d_in = ndimage.distance_transform_edt(inside, sampling=spacing)
+            d = np.where(inside, -(d_in - half), d_out - half)
+            if smooth > 0:
+                d = ndimage.gaussian_filter(d, smooth * r, mode="nearest")
+            if not one_piece:
+                break
+            # smoothing can cut a thin neck and strand what hung on it: drop
+            # those strays (and the neck) and go again
+            solid = d < 0
+            stray = solid & ~_largest_piece(solid)
+            if not stray.any():
+                break
+            inside = inside & ~ndimage.binary_dilation(stray, iterations=max(2, int(math.ceil(2 * smooth * r))))
         return d, origin, spacing
 
     def to_object(self, iso: float = 0.5, refine: Optional[int] = None, smooth: float = 0.25, name: str = "topology",
-                  **material_kw):
+                  one_piece: bool = False, printable: bool = False, **material_kw):
         """The design as a GeometryObject (a baked distance grid in world
         coordinates): render it, export it, ``analyse`` it, or combine it with
-        other shapes. ``material_kw`` (color, roughness, ...) go to the object."""
-        d, origin, spacing = self.distance(iso, refine, smooth)
+        other shapes. ``one_piece``, ``printable``: see ``distance``.
+        ``material_kw`` (color, roughness, ...) go to the object."""
+        d, origin, spacing = self.distance(iso, refine, smooth, one_piece, printable)
         obj = _topology_class()(d, origin, spacing, name=name, **material_kw)
         obj.mechanical = self.material
         obj.topology = self
         return obj
+
+
+def _largest_piece(mask: np.ndarray) -> np.ndarray:
+    """``mask`` with only its largest face-connected piece."""
+    from scipy import ndimage
+    lab, n = ndimage.label(mask)
+    if n <= 1:
+        return mask
+    sizes = np.bincount(lab.ravel())
+    sizes[0] = 0
+    return lab == int(np.argmax(sizes))
+
+
+def _fill_overhangs(mask: np.ndarray, axis: int, sign: int) -> np.ndarray:
+    """``mask`` with a 45 degree cone of solid under every overhang: from the
+    top layer down (along ``sign`` of ``axis``), each layer gains the layer
+    above it eroded by one voxel (its four side neighbours), and what is
+    still unsupported (a ridge too thin to erode) straight below, so every
+    solid voxel rests on one of the five below it."""
+    a = np.moveaxis(mask, axis, 0)
+    a = (a[::-1] if sign < 0 else a).copy()
+
+    def cross(m, erode):
+        out = m.copy()
+        for dst, src in (((slice(1, None), slice(None)), (slice(None, -1), slice(None))),
+                         ((slice(None, -1), slice(None)), (slice(1, None), slice(None))),
+                         ((slice(None), slice(1, None)), (slice(None), slice(None, -1))),
+                         ((slice(None), slice(None, -1)), (slice(None), slice(1, None)))):
+            if erode:
+                out[dst] &= m[src]
+            else:
+                out[dst] |= m[src]
+        if erode:
+            out[0, :] = out[-1, :] = False
+            out[:, 0] = out[:, -1] = False
+        return out
+
+    for k in range(a.shape[0] - 2, -1, -1):
+        up = a[k + 1]
+        a[k] |= cross(up, True)
+        a[k] |= up & ~cross(a[k], False)
+    a = a[::-1] if sign < 0 else a
+    return np.moveaxis(a, 0, axis)
 
 
 def _catmull_rom(n: int, pos: np.ndarray) -> np.ndarray:

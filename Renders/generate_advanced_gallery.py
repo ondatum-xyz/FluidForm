@@ -33,6 +33,7 @@ EXAMPLES = [
     ("coral_vent", "Coral fuel-gas injector"),
     ("manifold", "Auto-routed hydraulic manifold"),
     ("micromixer", "Multilamination micromixer"),
+    ("generative_bracket", "Generative engine bracket"),
     ("conformal_cooling", "Conformal-cooled core insert"),
     ("mechanical_assembly", "Printed gearbox housing"),
     ("scan_to_casting", "Scan to casting: the sand mould"),

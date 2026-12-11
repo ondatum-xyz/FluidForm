@@ -22,6 +22,9 @@ test_issue114_s5_topology.py — Issue #114 S5: SIMP topology optimisation
    compliances, its gradient matches finite differences, one case in a list
    runs as the case alone, ``case_weights`` balances the cases, and a design
    for bending and a pull is stiffer in the pull than one for bending alone
+8  The shape's clean-ups: ``one_piece`` keeps the largest piece,
+   ``printable`` hangs a 45° cone under each overhang (only adding), and the
+   cleaned distance stays 1-Lipschitz
 
 Run:
     python Tests/run_tests.py issue114_s5_topology
@@ -153,6 +156,7 @@ def test_overhang():
     r = optimise_topology(space, case, PLA, volume_fraction=0.4, cell=1.0, filter_radius=2.0,
                           build_direction="+y", iterations=150)
     print(f"     {r}")
+    _FREE["printed"] = r
     s = r.solid()
     n = unsupported(s)
     check("without it the cantilever has overhangs", n0 > 0.02 * r0.solid().sum(), f"{n0} voxels")
@@ -279,6 +283,47 @@ def test_multiple_cases():
         check("rejects a weight count that doesn't match", True)
 
 
+def test_clean_ups():
+    print("\n8  the shape's clean-ups: one piece, printable")
+    from scipy import ndimage
+    from fluidform.physics.topology import _fill_overhangs, _largest_piece
+    m = np.zeros((12, 12, 12), bool)
+    m[2:6, 2:6, 2:6] = True
+    m[8:10, 8:10, 8:10] = True
+    one = _largest_piece(m)
+    check("_largest_piece keeps the largest piece only", one.sum() == 64 and not one[8:10, 8:10, 8:10].any(),
+          f"{int(one.sum())} voxels")
+    # a 7 x 7 slab floating at y = 9: the fill hangs a 45 degree pyramid under it
+    f = np.zeros((11, 12, 11), bool)
+    f[2:9, 9, 2:9] = True
+    filled = _fill_overhangs(f, 1, 1)
+    check("_fill_overhangs only adds", bool((filled | f).sum() == filled.sum() and filled.sum() > f.sum()))
+    check("and leaves every voxel on one of the five below", unsupported(filled[:, 6:, :]) == 0,
+          f"{int(filled.sum() - f.sum())} voxels added")
+    widths = [int(filled[:, y, 5].sum()) for y in (9, 8, 7, 6)]
+    check("narrowing one voxel a side per layer (45°)", widths == [7, 5, 3, 1], f"{widths}")
+    flipped = _fill_overhangs(f[:, ::-1, :], 1, -1)[:, ::-1, :]
+    check("built along -y it hangs the same way, mirrored", bool((flipped == filled).all()))
+    # on a result: printable needs a build direction, and keeps the shape's distance 1-Lipschitz
+    r = _FREE.get("r")
+    if r is not None:
+        try:
+            r.distance(printable=True)
+            check("printable without a build direction is refused", False)
+        except ValueError:
+            check("printable without a build direction is refused", True)
+    p = _FREE.get("printed")
+    if p is not None:
+        v0, _, _ = p.distance()
+        v, _, sp = p.distance(one_piece=True, printable=True)
+        lip = max(float(np.abs(np.diff(v, axis=a)).max() / sp[a]) for a in range(3))
+        check("the cleaned field is 1-Lipschitz", lip <= 1.0 + 1e-6, f"{lip:.3f}")
+        n = ndimage.label(v < 0)[1]
+        check("in one piece", n == 1, f"{n}")
+        grew = float(((v < 0) & ~(v0 < 0)).mean())
+        check("changing the shape by little", grew < 0.02, f"{100 * grew:.2f}% of the samples")
+
+
 if __name__ == "__main__":
     test_sensitivities()
     test_cantilever()
@@ -287,6 +332,7 @@ if __name__ == "__main__":
     test_object()
     test_gravity()
     test_multiple_cases()
+    test_clean_ups()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
