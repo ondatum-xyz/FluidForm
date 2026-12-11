@@ -6,6 +6,22 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Example: a generative engine bracket** (`Examples/Advanced/example_generative_bracket.py`, suite
+  `example_generative_bracket`). This is the Ti-6Al-4V bracket from GE's 2013 jet-engine bracket challenge:
+  four 0.375 in bolts, a clevis for a 0.75 in pin, and the challenge's four load cases. It is
+  topology-optimised on a half model, for all four cases together, and printed without support. It is
+  compared on the same voxel FEA (1 mm) with a bracket milled from billet, with the same interfaces, that is
+  sized until its peak stress sits just under the allowable. The printed bracket is 2.1x lighter (368 g vs
+  776 g) and 1.42-2.27x stiffer in every case (1.21-2.02x on 1.5 mm voxels), and both brackets are under
+  min(F_ty, F_tu / 1.5). The interfaces and load directions are representative and documented as such. The
+  optimisation (about 5 minutes) is cached as an `.npz` in `~/.cache/fluidform`.
+- **Topology optimisation over several load cases.** `optimise_topology` and `TopologyProblem` take a list
+  of `LoadCase`s and optional `weights`. The objective is the weighted sum of the compliances, and the
+  history records each case's compliance. The new `case_weights` gives 1 / each case's compliance on the
+  filled space. `TopologyResult` carries `cases` and `weights`, and `case` is the first case.
+  `TopologyResult.distance` and `to_object` gain two clean-ups for a part to be made. `one_piece` keeps the
+  largest piece. `printable` hangs a 45 deg cone under every overhang that the interpolated surface still
+  has, adding material only.
 - **Domain libraries inside the package.** The top-level `fluidform` package is the geometry core;
   `fluidform.medical` and `fluidform.physics` are domain libraries beside it, listed in
   `fluidform/_libraries.py`. Core never imports a library: `import fluidform`, building, sampling and

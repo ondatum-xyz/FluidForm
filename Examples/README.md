@@ -289,6 +289,30 @@ the numbers, `--render` a path-traced picture and `--stl` the chip. Four
 `CustomSDF` parts.
 Startup: about 3 s.
 
+### `Advanced/example_generative_bracket.py`
+**Generative Engine Bracket**: the Ti-6Al-4V bracket from GE's 2013 jet-engine
+bracket challenge, which holds a cowling during engine service. It has four
+0.375 in bolts on a flat pad and a clevis for a 0.75 in pin, and is loaded by
+the challenge's four cases (8000 lbf up, 8500 lbf horizontal, 9500 lbf at
+42 deg, and 5000 lb in of torsion). It is topology-optimised with
+`optimise_topology` (SIMP, with an overhang filter along the build direction)
+on a half model of 3 mm voxels, for all four cases at once, each weighted by
+the baseline's compliance. Its bosses and arms are keep regions. The density
+becomes a smooth distance field that a `CustomSDF` reads and draws the exact
+interfaces on. It prints with the mounting face down and no support. The pin
+bore prints as a teardrop and the bolt holes 0.5 mm undersize; there are no
+islands and no sealed pockets. The baseline is milled from billet with the
+same interfaces, sized until its peak stress sits just under the allowable,
+and analysed by the same voxel FEA at 1 mm. Against it the printed bracket is
+2.1x lighter (368 g vs 776 g) and 1.42-2.27x stiffer in every case, with peak
+stresses under min(F_ty, F_tu / 1.5) = 598 MPa. The ratios are re-checked on
+1.5 mm voxels, because the FEA is not mesh-converged. Interfaces and load
+directions are representative, since the challenge's drawing isn't public in
+full; the docstring lists every assumption. `--report` prints the numbers,
+`--render` a path-traced picture next to the glass baseline, and `--stl` the
+part as printed. The optimisation takes about 5 minutes once and is cached
+in `~/.cache/fluidform`. Startup after that: a few seconds.
+
 ### `Advanced/example_conformal_cooling.py`
 **Conformal-Cooled Mould Core Insert** — the core insert of an injection
 mould for a polypropylene tray, printed in maraging steel 1.2709, against the

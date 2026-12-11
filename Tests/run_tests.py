@@ -746,7 +746,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue114_s5_topology",
         "file":    "test_issue114_s5_topology.py",
-        "desc":    "SIMP topology optimisation (#114 S5): sensitivities vs finite differences through the filter, projection and overhang filter; the classic cantilever converges crisp, symmetric and on volume; keep/avoid regions; the overhang filter leaves no unsupported voxel; the result as a 1-Lipschitz distance-field shape with the design's stiffness; self-weight scaled by the design density",
+        "desc":    "SIMP topology optimisation (#114 S5): sensitivities vs finite differences through the filter, projection and overhang filter; the classic cantilever converges crisp, symmetric and on volume; keep/avoid regions; the overhang filter leaves no unsupported voxel; the result as a 1-Lipschitz distance-field shape with the design's stiffness; self-weight scaled by the design density; several weighted load cases (gradient, case_weights); the shape's one-piece and printable clean-ups",
         "timeout": 900,
     },
     {
@@ -821,6 +821,12 @@ SUITES: list[dict] = [
         "file":    "test_micromixer.py",
         "desc":    "Multilamination micromixer chip (CustomSDF, on WGSL): every part NumPy = WGSL and empty outside its bounds; ports open into their own fluid (inlets on flat seats, the outlet on their axis in the bottom face); each fluid reaches all its slots, which alternate across the channel face; MIN_WALL between sample and reagent; printable sizes and slopes; no ceiling past 45 deg; no islands; no sealed pockets; over 2x shorter to 99 % mixed than a PEEK tee; stripes within 1 % of their shares; Lipschitz",
         "timeout": 600,
+    },
+    {
+        "name":    "example_generative_bracket",
+        "file":    "test_example_generative_bracket.py",
+        "desc":    "Generative Ti-6Al-4V engine bracket (topology optimisation, CustomSDF on WGSL): every part NumPy = WGSL and empty outside its bounds; the GE challenge loads on the bores; the optimiser's result and cache; bolt seats, clevis and bores present and to size; no face over 45 deg; no islands, one piece, no sealed pockets; >=2x lighter than a billet bracket, as stiff in every case, under the allowable; Lipschitz; render staging",
+        "timeout": 1500,
     },
     {
         "name":    "example_pipe_fittings",
