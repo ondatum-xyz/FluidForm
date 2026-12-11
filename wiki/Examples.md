@@ -88,7 +88,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_coral_vent.py` | A 64-point fuel-gas injector whose channel divides like coral. |
 | `example_manifold.py` | A hydraulic valve manifold with solver-routed channels. |
 | `example_micromixer.py` | A micromixer chip with two interleaved planar trees. |
-| `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
+| `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel, against a machined, baffle-cooled one: a 3.7x more even moulding surface and a 1.33x shorter cycle. |
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
 | `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
 | `example_ct_vertebra.py` | A lumbar vertebra from an open CT scan, printed as a model with a solid skin and a gyroid core. Downloads the 24.7 MB CC0 scan once, or runs on a synthetic CT with `--phantom`. |
@@ -116,7 +116,8 @@ Command line arguments:
 | | `--render PATH`, `--quick` | Write an image; `--quick` for a faster draft. |
 | | `--stl PATH` | Write an STL. |
 | `example_conformal_cooling.py` | `--report` | Print the report. |
-| | `--render PATH`, `--quick`, `--samples N` | Write an image of the cut insert. |
+| | `--map PATH` | Also write the two moulding surfaces' temperature maps, side by side, as a PNG. |
+| | `--render PATH`, `--quick`, `--samples N` | Write an image of the cooling channel, through the insert cut on its axis. |
 | | `--stl PATH` | Write an STL. |
 | `example_mechanical_assembly.py` | `--cast` | Show the cast baseline. |
 | | `--report` | Print the report. |

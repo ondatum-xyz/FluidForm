@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Conformal-cooling example: a solid core, a picture of the channel, a temperature map.** The graded
+  gyroid inside the core and its two powder drains are gone. `compare()` now solves the insert with its
+  interior left hollow, the limit any lattice approaches: it saves at most 71 cm^3 (11 % of the melt,
+  5.9 of 53 h) and moves the hottest surface by under 0.1 K, so it isn't worth the powder risk. The
+  printed insert is now 5.10 kg (4.92 with the lattice); the spread (9.6 K against 35.7 K, 3.7x), the
+  cycle (15.4 s against 20.5 s, 1.33x) and the pressure drop (1.79 bar) are unchanged. `--render`
+  shows the whole channel through smoky, nearly clear steel cut on the core's axis, with teal water and
+  no tray. `--report --map PATH` writes both moulding surfaces' temperatures, laid flat and side by side
+  on one scale. The tests check the docstring's table against `compare()`.
 - **Domain libraries inside the package.** The top-level `fluidform` package is the geometry core;
   `fluidform.medical` and `fluidform.physics` are domain libraries beside it, listed in
   `fluidform/_libraries.py`. Core never imports a library: `import fluidform`, building, sampling and

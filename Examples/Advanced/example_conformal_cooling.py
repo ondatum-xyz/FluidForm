@@ -3,86 +3,81 @@ Advanced: Conformal-Cooled Mould Core Insert
 ============================================
 The core insert of an injection mould for a polypropylene tray (2.5 mm wall),
 printed in maraging steel 1.2709 and aged, because its cooling channel can't
-be drilled: one channel spirals up the core's walls, round the top fillet and
-in across the top at a constant 7 mm under the moulding surface, then drops
-down the core's axis to the outlet. Same block, same core, same interfaces
-as the machined H13 insert it replaces, which is cooled the usual way: two
-baffles in drilled wells under the top, fed by straight drillings.
+be drilled. One Ø4.1 teardrop channel spirals six turns up the core's walls,
+round the top fillet and in across the top, 7 mm under the moulding surface
+all the way, then drops down the core's axis to the outlet. It replaces a
+machined H13 insert with the same block, core and interfaces, cooled the
+usual way: two baffles in drilled wells under the top, fed by straight
+drillings.
 
-Against that machined insert, same water, same flow (`compare()`): the
-moulding surface runs 3.7x more evenly (max minus min temperature over the
-plastic), and the cycle is 1.33x shorter, because cooling time is set by the
-hottest spot on the core:
+Against that insert, with the same water at the same flow, the moulding
+surface runs 3.7x more evenly (hottest minus coolest point under the
+plastic), and the cycle is 1.33x shorter, because the cooling time is set by
+the hottest spot on the core. `--report` prints the comparison:
 
                                  printed    machined
-    hottest surface (C)             46.6        78.6
-    coolest surface (C)             37.0        43.0
-    spread, max - min (K)            9.6        35.6
+    hottest surface (C)             46.6        78.5
+    coolest surface (C)             37.0        42.9
+    spread, max - min (K)            9.6        35.7
     cooling time (s)                10.4        15.5
     cycle time (s)                  15.4        20.5
     pressure drop (bar)             1.79         --
+    mass (kg)                       5.10        4.97
+
+and `--map PATH` draws it: both moulding surfaces side by side on one colour
+scale, laid flat (the core's top in the middle, the fillet and walls folded
+out round it). The machined core runs hot in a band round its fillet, far
+from both baffles; the printed one is even all over.
 
     * Core insert (steel)  -- the mounting block (its top is the parting
                               plane) with the drafted, rounded core rising
-                              out of it: the inside shape of the tray.
-    * Conformal circuit    -- a G1/8 inlet on +X feeds a riser up into the
-                              start of the spiral at the foot of the wall; the
-                              spiral climbs one pitch a turn and ends on the
-                              top; a connector takes it to the axis, a riser
-                              drops it to the outlet gallery and the G1/8
-                              outlet on -X. Every bore that runs flatter than
-                              45 deg has a teardrop crown that points up (the
-                              spiral's at 50 deg, for margin).
-    * Coolant (blue glass) -- the water in the circuit.
-    * Graded lattice       -- the core's interior below the cooling skin is a
-                              gyroid, dense under the skin, sparse in the
-                              middle, under a 50 deg roof (no flat ceiling to
-                              print). Two drain holes let the powder out.
+                              out of it: the inside shape of the tray. Solid.
+    * Coolant (teal)       -- the water. A G1/8 inlet on +X feeds a gallery
+                              and a riser up into the spiral's start, at the
+                              foot of the wall; the spiral climbs one pitch a
+                              turn and ends on the top, where a connector
+                              takes it to the axis and a riser drops it to
+                              the outlet gallery and the G1/8 outlet on -X.
     * Fittings & dowels    -- G1/8 hose nipples in the ports, Ø8 locating
                               dowels in the parting plane.
-    * Moulded tray         -- the moulding, shown ejected above the core.
+    * Moulded tray         -- the moulding, shown ejected above the core
+                              (in the viewer; the render leaves it out).
 
-Why the lattice (`compare()` also solves the insert with its core solid)
------------------------------------------------------------------------
-The heat goes from the plastic into the skin and straight into the spiral 7 mm
-below it; the core's interior, below the cooling skin, carries almost none of
-it. So the lattice costs nothing in cooling: the hottest surface and the cycle
-come out the same to 0.1 as a solid core's. What it buys is the steel that
-isn't melted: about half the cavity (21 of 41 cm^3), so about 1.8 h less on a
-single-laser machine and 0.17 kg less powder fused. Less solid area per layer
-over the core's height also means less heat and shrinkage locked in as the
-layers stack, so less residual stress and distortion of the core on the plate
-(not modelled here). The heat it saves warming up at start-up is negligible
-(0.1 kJ/K). A small gain, but a free one: that's why conformal inserts are
-often printed with a lattice under the skin.
+Why the core is solid
+---------------------
+The heat goes from the plastic through the skin into the spiral 7 mm below;
+the steel inside the spiral carries almost none of it. `compare()` solves the
+insert again with that interior (71 cm^3, 11 % of the melt) left hollow, the
+limit any lattice there would approach: the hottest surface and the cycle
+come out the same to 0.1. So a lattice core could save at most 11 % of the
+print (5.9 of 53 h), and buys nothing in cooling. It would cost powder drains
+in the back face, a closed core to clear of powder and check, and a skin that
+leans on a lattice against the cavity pressure. Solid steel is the better
+part.
 
 Interfaces (rounded: check the standard before cutting metal)
 -------------------------------------------------------------
     coolant ports  G1/8 (ISO 228-1, BSPP): printed Ø8.0 teardrop, drilled
                    Ø8.8 and tapped, spot face Ø15 for the sealing washer. A
                    parallel thread seals on the washer face, so the teardrop
-                   crown left above the thread does no harm (a tapered NPT
-                   thread seals on its flanks and would leak there).
+                   crown left above the thread does no harm.
     mounting       4x M8 tapped from the back face, 16 deep: printed Ø6.0,
-                   drilled Ø6.8 (tap drill), 90 deg cone ends (prints
-                   unsupported; a 118 deg drill point would not).
+                   drilled Ø6.8 (tap drill), 90 deg cone ends.
     dowels         2x Ø8 H7 in the parting plane, printed Ø7.6 and reamed.
     ejector pins   4x Ø3 H7 through the block under the tray's flange,
                    printed Ø2.6 and reamed.
     `machined=False` gives the part as printed (the STL to print);
     `machined=True` (the default) the finished insert the fittings sit in.
 
-Printable by construction (LPBF, block on the plate, core up, no supports)
---------------------------------------------------------------------------
+Printing (LPBF, block on the plate, core up, no supports)
+---------------------------------------------------------
 Outside: vertical block walls, a drafted core and an upward-facing top and
-parting plane. Inside: every horizontal or sloping bore has a 45 deg
-teardrop crown. The spiral's is 50 deg and is drawn in true (w, y) offsets
-from its path, so it points straight up round the fillet too: the 5 deg
-cover the few degrees its climb and its plan angle tilt the real ceiling. The
-risers and holes are vertical with 45 deg cone ends, the lattice cavity has a
-50 deg roof, and the gyroid is self-supporting (a minimal surface has no
-lowest points). The lattice cavity drains through two Ø5 holes in the back
-face, so no powder is sealed in.
+parting plane. Inside: every bore that runs flatter than 45 deg has a teardrop
+crown pointing up. The spiral's is 50 deg and drawn in true (w, y) offsets
+from its path, so it points straight up round the fillet too; the extra 5 deg
+cover the tilt its climb gives the real ceiling. The risers and holes are
+vertical with 45 deg cone ends. Every void opens to a face, so the powder
+drains.
 
 Numbers and assumptions (`compare()`)
 -------------------------------------
@@ -98,8 +93,7 @@ Numbers and assumptions (`compare()`)
     conduction steady, cycle-averaged, 3D finite differences (1 mm cells) on
                the real geometry: the insert's NumPy SDF, voxelised. Steel k:
                printed and aged 1.2709 20 W/m K (EOS MS1 data); H13 25 W/m K.
-               The lattice is a medium of k phi / 3 (phi its local solid
-               fraction). Untouched faces are adiabatic.
+               Untouched faces are adiabatic.
     coolant    water at 30 C, 4 L/min through each insert. Convection from
                Dittus-Boelter, Nu = 0.023 Re^0.8 Pr^0.4, on each bore's
                hydraulic diameter (teardrop 4.1 mm; drilled Ø8; baffled Ø12
@@ -112,10 +106,11 @@ Numbers and assumptions (`compare()`)
                plastic on the top: a plate of span 4.1 mm under 60 MPa cavity
                pressure bends to 0.5 p (L/t)^2 = 35 MPa, nothing against aged
                maraging steel's ~1900 MPa yield.
+    print time 12 cm^3/h melted (1.2709 at 40 um, one laser, EOS M 290 class).
 
 Run:
-    python Examples/Advanced/example_conformal_cooling.py              # viewer
-    python Examples/Advanced/example_conformal_cooling.py --report     # the comparison
+    python Examples/Advanced/example_conformal_cooling.py              # viewer (quarter cut away)
+    python Examples/Advanced/example_conformal_cooling.py --report [--map map.png]   # the comparison
     python Examples/Advanced/example_conformal_cooling.py --render out.png [--quick] [--samples N]
     python Examples/Advanced/example_conformal_cooling.py --stl insert.stl   # as printed
 """
@@ -140,18 +135,16 @@ def _mat(color, alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45) -> Material:
 
 
 TOOL_STEEL = dict(color=(0.66, 0.67, 0.70), metallic=1.0, roughness=0.28)
-# The lattice is the same steel, left as-printed (no machining), so a darker,
-# rougher finish tells it apart from the skin in the cutaway.
-AS_PRINTED = dict(color=(0.50, 0.47, 0.44), metallic=1.0, roughness=0.6)
-# Low IOR so the water doesn't scramble the channel walls seen through it.
-COOLANT = dict(color=(0.10, 0.35, 0.95), alpha=0.35, roughness=0.02, ior=1.15)
+# The render's steel: smoky and nearly clear, so the channel shows through it.
+# Low IORs so neither scrambles the channel walls seen through them.
+SMOKED_STEEL = dict(color=(0.62, 0.66, 0.72), alpha=0.22, metallic=0.2, roughness=0.05, ior=1.12)
+COOLANT = dict(color=(0.05, 0.80, 0.72), alpha=0.7, roughness=0.02, ior=1.15)
 BRASS = dict(color=(0.86, 0.66, 0.32), metallic=1.0, roughness=0.25)
 POLYPROPYLENE = dict(color=(0.95, 0.42, 0.10), roughness=0.45)
 
-_BODY, _LATTICE, _COOLANT, _HARDWARE, _MOULDING = range(5)
+_BODY, _COOLANT, _HARDWARE, _MOULDING = range(4)
 
 OVERHANG = 45.0        # deg from horizontal: the steepest overhang that prints unsupported
-ROOF_DEG = 50.0        # the lattice cavity's roof
 MIN_WEB = 2.0          # mm of steel between the water and any other void
 SQ2 = math.sqrt(2.0)
 BIG = 1e4
@@ -185,17 +178,12 @@ class InsertSpec:
     x_in: float; y_in: float               # spiral start (top of the inlet riser), on +X
     x_out: float; y_out: float             # spiral end, on the top on +X; the connector runs to the axis
     y_gal_in: float; y_gal_out: float      # gallery heights (inlet +X, outlet -X)
-    sleeve_r: float                        # solid sleeve round the outlet riser in the lattice
     # Block and features.
     A: float; Bz: float; block_r: float
     bolt_x: float; bolt_z: float; m8_r: float; m8_depth: float
     eject_x: float; eject_z: float; eject_r: float
     dowel_z: float; dowel_r: float; dowel_hole_r: float; dowel_depth: float; dowel_proud: float
     port_r: float; port_depth: float; tap_r: float; spot_r: float; spot_depth: float
-    drain_x: float; drain_z: float; drain_r: float
-    # Lattice.
-    cavity_depth: float; cavity_floor: float; roof_eave: float; roof_tan: float
-    freq: float; level_dense: float; level_sparse: float; grade_depth: float
     # Moulding.
     t: float; lip: float; lift: float
     fillet_k: float
@@ -205,7 +193,6 @@ class InsertSpec:
 
 def design_insert(core_half_x=44.0, core_half_z=30.0, core_height=36.0, draft_deg=3.0,
                   top_fillet=12.0, channel_depth=7.0, channel_r=2.05, pitch=7.35,
-                  lattice_period=6.0, lattice_dense=1.0, lattice_sparse=0.45,
                   part_wall=2.5, eject_lift=55.0, cutaway=True, machined=True) -> InsertSpec:
     H = 34.0                                   # block height = parting plane
     Ht = H + core_height
@@ -244,18 +231,12 @@ def design_insert(core_half_x=44.0, core_half_z=30.0, core_height=36.0, draft_de
     w_out = wc - (s_end - s_top)
 
     A, Bz = core_half_x + 26.0, core_half_z + 24.0
-    cavity_depth = d + r + 2.6
-    roof_tan = math.tan(math.radians(ROOF_DEG))
-    # The roof rises from the cavity wall to a ridge 3 mm under the cavity's top.
-    ridge = Ht - cavity_depth - 3.0
-    roof_eave = ridge - roof_tan * (core_half_z - cavity_depth)
     return InsertSpec(
         a=core_half_x, b=core_half_z, rc=rc, H=H, Ht=Ht,
         sin_t=sin_t, cos_t=cos_t, Rf=Rf, wc=wc, yc=yc, L1=L1,
         d=d, r=r, pitch=pitch, rho_c=rho_c, s_top=s_top, s0=s0, turns=turns, s_end=s_end,
         x_in=core_half_x + w_in, y_in=y_in, x_out=core_half_x + w_out, y_out=Ht - d,
         y_gal_in=16.0, y_gal_out=8.0,
-        sleeve_r=r + 2.5,
         A=A, Bz=Bz, block_r=6.0,
         # M8 tapped from the back: printed Ø6.0, tap drill Ø6.8.
         bolt_x=A - 10.0, bolt_z=Bz - 10.0, m8_r=3.4 if machined else 3.0, m8_depth=16.0,
@@ -267,11 +248,6 @@ def design_insert(core_half_x=44.0, core_half_z=30.0, core_height=36.0, draft_de
         dowel_depth=12.0, dowel_proud=8.0,
         # G1/8: printed Ø8.0 teardrop; tap drill Ø8.8, spot face Ø15.
         port_r=4.0, port_depth=12.0, tap_r=4.4, spot_r=7.5, spot_depth=0.5,
-        drain_x=16.0, drain_z=10.0, drain_r=2.5,
-        cavity_depth=cavity_depth, cavity_floor=H - 12.0, roof_eave=roof_eave, roof_tan=roof_tan,
-        freq=2.0 * math.pi / lattice_period,
-        level_dense=lattice_dense, level_sparse=lattice_sparse,
-        grade_depth=0.6 * core_half_z,
         t=part_wall, lip=7.0, lift=eject_lift,
         fillet_k=3.0,
         cutaway=cutaway, machined=machined,
@@ -286,10 +262,6 @@ _WGSL_BLOCKS = """
 fn PFX_smin(a: f32, c: f32, kk: f32) -> f32 {
     let h = max(kk - abs(a - c), 0.0) / kk;
     return min(a, c) - h * h * h * kk / 6.0;
-}
-fn PFX_smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
 }
 // Exact 2D SDF of a rounded rectangle (inside and out).
 fn PFX_round_rect(x: f32, z: f32, hx: f32, hz: f32, rad: f32) -> f32 {
@@ -460,12 +432,6 @@ _WGSL_PART = {
     var dowel = PFX_cyl(rad - (PFX_dowel_r - 0.05), p.y, PFX_H - PFX_dowel_depth, top);
     dowel = max(dowel, (rad + p.y - top - PFX_dowel_r + 1.0) * 0.70710678);
     d = min(d, dowel);""",
-    _LATTICE: """
-    let depth = -(pr.x + PFX_cavity_depth);
-    let level = mix(PFX_level_dense, PFX_level_sparse, PFX_smoothstep(0.0, PFX_grade_depth, depth));
-    let sp = p * PFX_freq;
-    let g = sin(sp.x) * cos(sp.y) + sin(sp.y) * cos(sp.z) + sin(sp.z) * cos(sp.x);
-    var d = max((abs(g) - level) * PFX_lat_scale, cavity - 0.2);""",
     _COOLANT: """
     var d = PFX_circuit(p, pr, PFX_r, PFX_A - PFX_port_depth) + 0.35;
     for (var i = 0; i < 2; i = i + 1) {
@@ -476,7 +442,7 @@ _WGSL_PART = {
     let block = max(PFX_round_rect(p.x, p.z, PFX_A, PFX_Bz, PFX_block_r), abs(p.y - 0.5 * PFX_H) - 0.5 * PFX_H);
     let core = max(pr.x, PFX_H - 4.0 - p.y);
     var d = PFX_smin(block, core, PFX_fillet_k);
-    var voids = min(cavity, PFX_circuit(p, pr, PFX_r, PFX_A + 1.0));
+    var voids = PFX_circuit(p, pr, PFX_r, PFX_A + 1.0);
     voids = min(voids, min(PFX_port_hole(p, 0.0), PFX_port_hole(p, 1.0)));
     let ax = abs(p.x);
     let az = abs(p.z);
@@ -484,18 +450,17 @@ _WGSL_PART = {
     let bolt = max(max(r_bolt - PFX_m8_r, (p.y + r_bolt - PFX_m8_depth - PFX_m8_r) * 0.70710678), -p.y - 1.0);
     let eject = length(vec2<f32>(ax - PFX_eject_x, az - PFX_eject_z)) - PFX_eject_r;
     let dowel = PFX_cyl(length(vec2<f32>(p.x, az - PFX_dowel_z)) - PFX_dowel_hole_r, p.y, PFX_H - PFX_dowel_depth, PFX_H + 1.0);
-    let drain = max(length(vec2<f32>(ax - PFX_drain_x, az - PFX_drain_z)) - PFX_drain_r, p.y - PFX_cavity_floor - 1.0);
-    voids = min(voids, min(min(bolt, eject), min(dowel, drain)));
+    voids = min(voids, min(min(bolt, eject), dowel));
     d = max(d, -voids);""",
 }
 
-# The body, lattice and coolant all start from the profile coordinates and the lattice cavity.
+# The body and the coolant both start from the profile coordinates.
 _WGSL_CORE = """
     let w = PFX_round_rect(p.x, p.z, PFX_a, PFX_b, PFX_rc);
-    let pr = PFX_profile(w, p.y);
-    let sleeve = length(vec2<f32>(p.x, p.z)) - PFX_sleeve_r;
-    let roof = (p.y - PFX_roof_eave - PFX_roof_tan * (-w - PFX_cavity_depth)) * PFX_roof_norm;
-    let cavity = max(max(max(pr.x + PFX_cavity_depth, PFX_cavity_floor - p.y), roof), -sleeve);"""
+    let pr = PFX_profile(w, p.y);"""
+
+# The cuts: the viewer's takes the +X/+Z quarter off, the render's the +Z half.
+_CUTS = {None: "", "quarter": "min(p.x, p.z)", "half": "p.z"}
 
 
 def _hyp(u, v):
@@ -505,11 +470,6 @@ def _hyp(u, v):
 def _smin(a, b, k):
     h = np.maximum(k - np.abs(a - b), 0.0) / k
     return np.minimum(a, b) - h * h * h * k / 6.0
-
-
-def _smoothstep(e0, e1, x):
-    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
 
 
 def _round_rect(x, z, hx, hz, rad):
@@ -571,29 +531,30 @@ def _tds(x, y, z, a, b, rad):
 # ═══════════════════════════════════════════════════════════════════════════
 
 class CoreInsertPart(CustomSDF):
-    """One part of the insert (body, lattice, coolant, hardware or moulding),
-    chosen by `part`. Every dimension is a Python float, written into the
-    part's WGSL as a constant; only the branch this object needs is in it."""
+    """One part of the insert (body, coolant, hardware or moulding), chosen by
+    `part`. Every dimension is a Python float, written into the part's WGSL as
+    a constant; only the branch this object needs is in it. `cut` takes a
+    piece off for a look inside: "quarter" (+X/+Z), "half" (+Z) or None; by
+    default the spec's `cutaway` gives the quarter."""
 
-    # Measured (Tests/test_conformal_cooling.py S10: 1.09 at worst), with a
+    # Measured (Tests/test_conformal_cooling.py S11: 1.07 at worst), with a
     # margin. Above 1 because the spiral's loop centre moves with the plan
     # angle (the climb), and the angle's gradient grows towards the axis.
-    LIPSCHITZ_BY_PART = {_BODY: 1.2, _LATTICE: 1.1, _COOLANT: 1.2, _HARDWARE: 1.1, _MOULDING: 1.1}
+    LIPSCHITZ_BY_PART = {_BODY: 1.2, _COOLANT: 1.2, _HARDWARE: 1.1, _MOULDING: 1.1}
 
-    def __init__(self, part: int, spec: InsertSpec, **kwargs):
+    def __init__(self, part: int, spec: InsertSpec, cut="default", **kwargs):
         super().__init__(**kwargs)
         self.part = part
         self.spec = spec
+        self.cut = ("quarter" if spec.cutaway else None) if cut == "default" else cut
+        if self.cut not in _CUTS:
+            raise ValueError(f"cut must be one of {list(_CUTS)}")
         self.LIPSCHITZ = self.LIPSCHITZ_BY_PART[part]
         for k, v in spec.__dict__.items():
             setattr(self, k, float(v) if not isinstance(v, bool) else (1 if v else 0))
         self.turns_i = int(spec.turns)
         self.inv_2pi = 1.0 / (2.0 * math.pi)
         self.theta = math.atan2(spec.sin_t, spec.cos_t)
-        self.roof_norm = 1.0 / math.hypot(1.0, spec.roof_tan)
-        # Gyroid gradient <= ~2 freq, plus the slope the density grade adds.
-        lip = 2.0 * spec.freq + 1.5 * (spec.level_dense - spec.level_sparse) / spec.grade_depth
-        self.lat_scale = 1.0 / lip
         s = spec
         top = s.Ht + 2.0
         if part == _MOULDING:
@@ -605,19 +566,19 @@ class CoreInsertPart(CustomSDF):
         elif part == _BODY:
             self.bounds_min = (-s.A - 1.0, -1.0, -s.Bz - 1.0)
             self.bounds_max = (s.A + 1.0, top, s.Bz + 1.0)
-        else:  # lattice / coolant live inside the block (coolant reaches the fittings)
-            ext = s.A + 24.0 if part == _COOLANT else s.a + 1.0
+        else:  # the coolant lives inside the block, and reaches the fittings
+            ext = s.A + 24.0
             self.bounds_min = (-ext, 0.0, -s.b - 1.0)
             self.bounds_max = (ext, top, s.b + 1.0)
         names = [k for k in spec.__dict__ if not isinstance(getattr(spec, k), bool)] + \
-            ["theta", "inv_2pi", "lat_scale", "roof_norm", "machined"]
+            ["theta", "inv_2pi", "machined"]
         consts = "".join(f"const PFX_{k}: f32 = {float(getattr(self, k))!r};\n" for k in names)
         self.HELPERS = (consts + f"const PFX_PI: f32 = {math.pi!r};\n"
                         + f"const PFX_SPIRAL_CAP: f32 = {SPIRAL_CAP!r};\n"
                         + f"const PFX_CROWN_S: f32 = {CROWN_S!r};\nconst PFX_CROWN_C: f32 = {CROWN_C!r};\n"
                         + f"const PFX_KC: f32 = {KC!r};\n" + _WGSL_BLOCKS)
         core = "" if part in (_MOULDING, _HARDWARE) else _WGSL_CORE
-        cut = "\n    d = max(d, min(p.x, p.z));" if self.cutaway else ""
+        cut = f"\n    d = max(d, {_CUTS[self.cut]});" if self.cut else ""
         self.WGSL = core + _WGSL_PART[part] + cut + "\n    return d;"
 
     def sdf_bounds(self):
@@ -739,25 +700,16 @@ class CoreInsertPart(CustomSDF):
         solid = np.minimum(np.minimum(shank, nut), np.minimum(tail, np.minimum(barb, barb2)))
         return np.maximum(solid, -_cyl(rad - 2.2, u, -self.port_depth - 1.0, 23.0))
 
-    def cavity(self, x, y, z, w, n):
-        """The cavity the lattice fills: the core's shape pushed `cavity_depth`
-        inside, over a floor below the parting plane, under a 50 deg hip roof
-        (no flat ceiling), with a solid sleeve left round the outlet riser."""
-        sleeve = _hyp(x, z) - self.sleeve_r
-        roof = (y - self.roof_eave - self.roof_tan * (-w - self.cavity_depth)) * self.roof_norm
-        return np.maximum(np.maximum(np.maximum(n + self.cavity_depth, self.cavity_floor - y), roof), -sleeve)
-
     def holes(self, x, y, z):
         """Mounting and service holes, folded by symmetry: M8 tapped from the
         back (90 deg cone ends), ejector-pin holes under the moulding's flange,
-        dowel holes in the parting plane, powder drains from the lattice."""
+        dowel holes in the parting plane."""
         ax, az = np.abs(x), np.abs(z)
         r_bolt = _hyp(ax - self.bolt_x, az - self.bolt_z)
         bolt = np.maximum(np.maximum(r_bolt - self.m8_r, (y + r_bolt - self.m8_depth - self.m8_r) / SQ2), -y - 1.0)
         eject = _hyp(ax - self.eject_x, az - self.eject_z) - self.eject_r
         dowel = _cyl(_hyp(x, az - self.dowel_z) - self.dowel_hole_r, y, self.H - self.dowel_depth, self.H + 1.0)
-        drain = np.maximum(_hyp(ax - self.drain_x, az - self.drain_z) - self.drain_r, y - self.cavity_floor - 1.0)
-        return np.minimum(np.minimum(bolt, eject), np.minimum(dowel, drain))
+        return np.minimum(np.minimum(bolt, eject), dowel)
 
     def envelope(self, x, y, z, n):
         """Block and core, root filleted: the insert's outside."""
@@ -787,28 +739,21 @@ class CoreInsertPart(CustomSDF):
         else:
             w = _round_rect(x, z, self.a, self.b, self.rc)
             pr = self.profile(w, y)
-            cavity = self.cavity(x, y, z, w, pr[0])
-            if self.part == _LATTICE:
-                depth = -(pr[0] + self.cavity_depth)
-                t = _smoothstep(0.0, self.grade_depth, depth)
-                level = self.level_dense * (1.0 - t) + self.level_sparse * t
-                sx, sy, sz = x * self.freq, y * self.freq, z * self.freq
-                g = np.sin(sx) * np.cos(sy) + np.sin(sy) * np.cos(sz) + np.sin(sz) * np.cos(sx)
-                # Overlap the skin slightly so the lattice is fused to it.
-                d = np.maximum((np.abs(g) - level) * self.lat_scale, cavity - 0.2)
-            elif self.part == _COOLANT:
+            if self.part == _COOLANT:
                 d = self.circuit(x, y, z, pr, self.r, self.A - self.port_depth) + 0.35
                 for i in range(2):
                     u, rad, _ = self._port_frame(x, y, z, i)
                     d = np.minimum(d, _cyl(rad - 1.9, u, -self.port_depth - 0.5, 22.5))
             else:  # body
                 d = self.envelope(x, y, z, pr[0])
-                voids = np.minimum(cavity, self.circuit(x, y, z, pr, self.r, self.A + 1.0))
+                voids = self.circuit(x, y, z, pr, self.r, self.A + 1.0)
                 voids = np.minimum(voids, np.minimum(self.port_hole(x, y, z, 0), self.port_hole(x, y, z, 1)))
                 voids = np.minimum(voids, self.holes(x, y, z))
                 d = np.maximum(d, -voids)
-        if self.cutaway:
+        if self.cut == "quarter":
             d = np.maximum(d, np.minimum(x, z))     # remove the +X/+Z quarter
+        elif self.cut == "half":
+            d = np.maximum(d, z)                    # remove the +Z half
         return d
 
 
@@ -816,44 +761,52 @@ class CoreInsertPart(CustomSDF):
 #  Builders
 # ═══════════════════════════════════════════════════════════════════════════
 
-def build_insert(**params):
-    """Build the insert's five parts. Keyword arguments go to design_insert().
-    Returns (objects, spec)."""
+def build_insert(cut="default", **params):
+    """Build the insert's four parts: body, coolant, fittings and moulding.
+    `cut` goes to every part (see CoreInsertPart); keyword arguments go to
+    design_insert(). Returns (objects, spec)."""
     spec = design_insert(**params)
     parts = [
         (_BODY, "Core insert", TOOL_STEEL, "Maraging steel 1.2709 (printed, aged)"),
-        (_LATTICE, "Graded gyroid", AS_PRINTED, "Graded lattice infill"),
         (_COOLANT, "Coolant", COOLANT, "Conformal cooling circuit"),
         (_HARDWARE, "Fittings & dowels", BRASS, "G1/8 hose nipples, Ø8 dowels"),
         (_MOULDING, "Moulded tray", POLYPROPYLENE, "Moulding (ejected)"),
     ]
     objects = []
     for part, name, mat, role in parts:
-        obj = CoreInsertPart(part, spec, name=name, info={"role": role})
+        obj = CoreInsertPart(part, spec, cut=cut, name=name, info={"role": role})
         obj.material = _mat(**mat)
         objects.append(obj)
     # Neither the water, the fittings nor the moulding is printed with the insert.
-    objects[2].printed = objects[3].printed = objects[4].printed = False
+    objects[1].printed = objects[2].printed = objects[3].printed = False
+    return objects, spec
+
+
+def render_objects(**params):
+    """The render's parts: body, coolant and fittings, all cut on the core's
+    axis (the +Z half off), the steel smoky and nearly clear. The cut opens
+    the axial return, the connector, the inlet riser and both galleries on
+    the section; the back half of the spiral shows through the steel, loop
+    by loop up the wall, round the fillet and in across the top. The tray
+    stays out of the picture: the temperature map (`--map`) tells its story."""
+    objects, spec = build_insert(cut="half", **params)
+    objects = objects[:3]
+    objects[0].material = _mat(**SMOKED_STEEL)
     return objects, spec
 
 
 def render(path, quick=False, samples=None, **params):
-    """A headless path-traced picture: the insert with its front quarter cut
-    away, so the spiral's water, the graded lattice and the moulded tray
-    lifted off it all show, on a dark backdrop."""
+    """A headless path-traced picture of the cooling channel: the insert cut
+    on its axis, the teal water inside the smoky steel, on a dark backdrop."""
     res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
-    objects, s = build_insert(**params)
-    # Polished tool steel reads near white under the sky at its catalogue
-    # albedo: a shade darker here, so the cut face and the lattice separate.
-    objects[0].material = _mat(**dict(TOOL_STEEL, color=(0.50, 0.52, 0.55)))
-    top = s.Ht + s.t + s.lift
-    camera = Camera(pos=(2.4 * s.A, 1.15 * top, 3.3 * s.Bz), target=(0.0, 0.45 * top, 0.0))
+    objects, s = render_objects(**params)
+    camera = Camera(pos=(0.55 * s.A, 2.0 * s.Ht, 2.2 * s.Bz), target=(0.0, 0.5 * s.Ht, -0.25 * s.b))
     scene = Scene(name="Conformal-Cooled Core Insert", res=res, camera=camera, objects=objects, headless=True,
                   build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False, rt_enabled=False)
     scene.show_bbox = False
     scene.show_floor = False
     scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
-    scene.set_sun_lighting(direction=(0.5, 0.8, 0.6), color=(1.0, 0.97, 0.92), intensity=3.0)
+    scene.set_sun_lighting(direction=(0.4, 0.8, 0.6), color=(1.0, 0.97, 0.92), intensity=3.0)
     scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
     scene.save_image(path, samples=samples or spp, bounces=6)
     print(f"  wrote {path}")
@@ -875,18 +828,18 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, **params) -
 
 
 def export_stl(path, step=0.4, **params):
-    """Mesh the printed part (body and lattice, as printed, no cutaway) at
-    `step` mm by marching cubes and write an STL."""
+    """Mesh the printed part (as printed, no cutaway) at `step` mm by
+    marching cubes and write an STL."""
     import trimesh
     from skimage import measure
     objs, _ = build_insert(cutaway=False, machined=False, **params)
-    body, lattice = objs[0], objs[1]
+    body = objs[0]
     lo, hi = map(np.asarray, body.sdf_bounds())
     lo, hi = lo - 2 * step, hi + 2 * step
     shape = np.ceil((hi - lo) / step).astype(int) + 1
     axes = [lo[a] + step * np.arange(shape[a]) for a in range(3)]
     P = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
-    d = np.concatenate([np.minimum(body.evaluate(P[i:i + 1_000_000]), lattice.evaluate(P[i:i + 1_000_000]))
+    d = np.concatenate([body.evaluate(P[i:i + 1_000_000])
                         for i in range(0, len(P), 1_000_000)]).astype(np.float32).reshape(shape)
     verts, faces, _, _ = measure.marching_cubes(d, 0.0, spacing=(step,) * 3)
     mesh = trimesh.Trimesh(verts + lo, faces[:, ::-1])
@@ -944,6 +897,7 @@ K_H13 = 25.0           # W/m K, H13 / 1.2344
 RHO_MARAGING, RHO_H13 = 8.0, 7.8                     # g/cm^3
 C_STEEL = 450.0        # J/kg K, both steels
 BUILD_RATE = 12.0      # cm^3/h melted, 1.2709 at 40 um on a single-laser machine (EOS M 290 class)
+INNER_WEB = 2.6        # mm: the core's interior starts this far inside the spiral's bore
 # Water
 T_WATER = 30.0
 FLOW_LPM = 4.0
@@ -1108,9 +1062,11 @@ def cycle(theta_max):
     return t, t + T_AUX, q_cycle / (t + T_AUX)
 
 
-def compare(spec: InsertSpec = None, cell=CELL, verbose=False):
+def compare(spec: InsertSpec = None, cell=CELL):
     """The printed insert against the machined, baffle-cooled one: surface
-    temperatures under the plastic, cooling and cycle time, hydraulics, mass."""
+    temperatures under the plastic, cooling and cycle time, hydraulics, mass.
+    Also solves the printed insert with its interior (the steel inside the
+    spiral) left hollow: the most a lattice there could change."""
     spec = spec or design_insert()
     spec = replace(spec, cutaway=False, machined=True)
     hyd = hydraulics(spec)
@@ -1124,13 +1080,10 @@ def compare(spec: InsertSpec = None, cell=CELL, verbose=False):
     w = _round_rect(x, z, spec.a, spec.b, spec.rc)
     pr = body.profile(w, y)
     steel = body.sdf_numpy(P, None) < 0
-    cav = body.cavity(x, y, z, w, pr[0]) < 0
-    depth = -(pr[0] + spec.cavity_depth)
-    level = spec.level_dense + (spec.level_sparse - spec.level_dense) * _smoothstep(0.0, spec.grade_depth, depth)
-    k_conf = np.where(steel, K_MARAGING, np.where(cav, K_MARAGING * lattice_fraction(level) / 3.0, 0.0))
     water = body.circuit(x, y, z, pr, spec.r, spec.A - spec.port_depth) < 0
-    h_conf = np.where(water & ~steel, hyd["h_conformal"], 0.0)
-    th_c = _solve(k_conf.reshape(shape), h_conf.reshape(shape), plastic & ~steel.reshape(shape), a_contact, cell)
+    h_conf = np.where(water & ~steel, hyd["h_conformal"], 0.0).reshape(shape)
+    contact = plastic & ~steel.reshape(shape)
+    th_c = _solve(np.where(steel, K_MARAGING, 0.0).reshape(shape), h_conf, contact, a_contact, cell)
     where_c = P[_solve.last_cells]
 
     st, wells, drill = drilled_fields(P, spec)
@@ -1139,61 +1092,43 @@ def compare(spec: InsertSpec = None, cell=CELL, verbose=False):
     th_d = _solve(k_dr.reshape(shape), h_dr.reshape(shape), plastic & (st >= 0).reshape(shape), a_contact, cell)
     where_d = P[_solve.last_cells]
 
-    out = {"hydraulics": hyd, "contact_cm2": a_contact * 1e4}
+    out = {"hydraulics": hyd, "contact_cm2": a_contact * 1e4, "spec": spec}
     for name, th, at in (("conformal", th_c, where_c), ("drilled", th_d, where_d)):
         tc, tcy, q = cycle(th.max())
         T = T_WATER + q * th
         out[name] = dict(hottest_at=tuple(at[np.argmax(th)]), coolest_at=tuple(at[np.argmin(th)]), T=T, at=at,
                          t_cool=tc, t_cycle=tcy, q_kw_m2=q / 1e3, T_max=float(T.max()), T_min=float(T.min()),
-                         T_mean=float(T.mean()), spread=float(T.max() - T.min()),
-                         spread_p99=float(np.percentile(T, 99.5) - np.percentile(T, 0.5)))
+                         T_mean=float(T.mean()), spread=float(T.max() - T.min()))
     # Same cycle for both, to compare spreads on equal terms: the drilled insert's.
     q = out["drilled"]["q_kw_m2"] * 1e3
     out["conformal"]["spread_at_drilled_cycle"] = float(q * (th_c.max() - th_c.min()))
     out["spread_ratio"] = out["drilled"]["spread"] / out["conformal"]["spread"]
     out["cycle_ratio"] = out["drilled"]["t_cycle"] / out["conformal"]["t_cycle"]
-    lat = cav & ~steel
-    vol_printed = (np.sum(steel) + np.sum(lattice_fraction(level[lat]))) * (cell * 1e-1) ** 3
-    out["mass_printed_kg"] = float(vol_printed * RHO_MARAGING / 1e3)
-    out["mass_drilled_kg"] = float(np.sum(st < 0) * (cell * 1e-1) ** 3 * RHO_H13 / 1e3)
-    # What the lattice buys: the same insert with the cavity printed solid.
-    k_solid = np.where(steel | cav, K_MARAGING, 0.0)
-    th_s = _solve(k_solid.reshape(shape), h_conf.reshape(shape), plastic & ~(steel | cav).reshape(shape),
-                  a_contact, cell)
-    tc_s, tcy_s, q_s = cycle(th_s.max())
-    T_s = T_WATER + q_s * th_s
-    cc = (cell * 1e-1) ** 3
-    vol_cav = float(np.sum(lat)) * cc
-    vol_lat = float(np.sum(lattice_fraction(level[lat]))) * cc
-    out["solid_core"] = dict(T_max=float(T_s.max()), T_min=float(T_s.min()), spread=float(T_s.max() - T_s.min()),
-                             t_cycle=tcy_s, mass_kg=float((np.sum(steel) + np.sum(lat)) * cc * RHO_MARAGING / 1e3))
-    out["lattice"] = dict(cavity_cm3=vol_cav, solid_cm3=vol_lat, saved_cm3=vol_cav - vol_lat,
-                          saved_h=(vol_cav - vol_lat) / BUILD_RATE,
-                          saved_kg=(vol_cav - vol_lat) * RHO_MARAGING / 1e3,
-                          heat_kj_per_k=(vol_cav - vol_lat) * RHO_MARAGING * C_STEEL / 1e6)
+    cc = (cell * 1e-1) ** 3                                  # cm^3 per cell
+    out["printed_cm3"] = float(np.sum(steel)) * cc
+    out["mass_printed_kg"] = out["printed_cm3"] * RHO_MARAGING / 1e3
+    out["mass_drilled_kg"] = float(np.sum(st < 0)) * cc * RHO_H13 / 1e3
+    out["melt_h"] = out["printed_cm3"] / BUILD_RATE
+
+    # The interior: the steel more than a web inside the spiral (and clear of
+    # the outlet riser), down to the galleries. Hollow it out, adiabatic, and
+    # solve again: a lattice there lies between this and solid steel.
+    inner = (steel & (pr[0] < -(spec.d + spec.r + INNER_WEB)) & (y > spec.H - 12.0)
+             & (_hyp(x, z) > spec.r + INNER_WEB))
+    th_h = _solve(np.where(steel & ~inner, K_MARAGING, 0.0).reshape(shape), h_conf, contact, a_contact, cell)
+    tc_h, tcy_h, q_h = cycle(th_h.max())
+    T_h = T_WATER + q_h * th_h
+    out["interior"] = dict(cm3=float(np.sum(inner)) * cc, share=float(np.sum(inner) / np.sum(steel)),
+                           melt_h=float(np.sum(inner)) * cc / BUILD_RATE,
+                           T_max_hollow=float(T_h.max()), spread_hollow=float(T_h.max() - T_h.min()),
+                           t_cycle_hollow=tcy_h)
     return out
-
-
-_PHI_CACHE = {}
-
-
-def lattice_fraction(level):
-    """Solid fraction of the gyroid sheet |g| < level (sampled once, interpolated)."""
-    if "tab" not in _PHI_CACHE:
-        rng = np.random.default_rng(0)
-        q = rng.random((400_000, 3)) * 2.0 * math.pi
-        g = np.abs(np.sin(q[:, 0]) * np.cos(q[:, 1]) + np.sin(q[:, 1]) * np.cos(q[:, 2])
-                   + np.sin(q[:, 2]) * np.cos(q[:, 0]))
-        lv = np.linspace(0.0, 1.5, 61)
-        _PHI_CACHE["tab"] = (lv, np.array([(g < l).mean() for l in lv]))
-    lv, phi = _PHI_CACHE["tab"]
-    return np.interp(level, lv, phi)
 
 
 def print_report(c=None):
     """The comparison, as a table."""
     c = c or compare()
-    h, a, b = c["hydraulics"], c["conformal"], c["drilled"]
+    h, a, b, i = c["hydraulics"], c["conformal"], c["drilled"], c["interior"]
     print("\nConformal-cooled insert vs machined H13 insert with two baffles")
     print(f"  PP tray, wall {S_WALL * 1e3:.1f} mm, contact area {c['contact_cm2']:.0f} cm^2; "
           f"water {T_WATER:.0f} C at {FLOW_LPM:.0f} L/min")
@@ -1210,18 +1145,147 @@ def print_report(c=None):
         print(f"  {name:26s}" + fmt.format(va) + fmt.format(vb))
     print(f"  => {c['spread_ratio']:.1f}x less surface temperature spread, "
           f"{c['cycle_ratio']:.2f}x shorter cycle")
-    sc, lt = c["solid_core"], c["lattice"]
-    print(f"  The lattice core against a solid one: {lt['saved_cm3']:.0f} cm^3 less steel melted "
-          f"({lt['solid_cm3']:.0f} of {lt['cavity_cm3']:.0f} cm^3, about {lt['saved_h']:.1f} h of a "
-          f"{BUILD_RATE:.0f} cm^3/h machine, {lt['saved_kg']:.2f} kg), {lt['heat_kj_per_k']:.1f} kJ/K less to "
-          f"warm at start-up; hottest surface {a['T_max']:.1f} C against {sc['T_max']:.1f} C solid, "
-          f"cycle {a['t_cycle']:.1f} s against {sc['t_cycle']:.1f} s")
     print(f"  conformal bore: Dh {h['dh_conformal'] * 1e3:.1f} mm, v {h['v_conformal']:.1f} m/s, "
           f"Re {h['re_conformal']:.0f}, h {h['h_conformal']:.0f} W/m^2K; spiral {h['spiral_m']:.2f} m, "
           f"pressure drop {h['dp_conformal_bar']:.2f} bar")
     print(f"  baffled wells: Re {h['re_well']:.0f}, h {h['h_well']:.0f} W/m^2K; "
           f"Ø8 drillings: Re {h['re_drill']:.0f}, h {h['h_drill']:.0f} W/m^2K")
+    print(f"  solid core: {c['printed_cm3']:.0f} cm^3 melted, about {c['melt_h']:.0f} h at {BUILD_RATE:.0f} cm^3/h. "
+          f"Its interior (inside the spiral) is {i['cm3']:.0f} cm^3, {100 * i['share']:.0f} % of that "
+          f"({i['melt_h']:.1f} h); left hollow, the hottest surface is {i['T_max_hollow']:.1f} C "
+          f"(solid {a['T_max']:.1f} C) and the cycle {i['t_cycle_hollow']:.1f} s")
     return c
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  The temperature map: both moulding surfaces, laid flat, on one scale
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Inferno, sampled at nine stops (cool = dark, hot = pale yellow).
+_INFERNO = np.array([(0, 0, 4), (31, 12, 72), (85, 15, 109), (136, 34, 106), (186, 54, 85),
+                     (227, 89, 51), (249, 140, 10), (249, 201, 50), (252, 255, 164)], float)
+MAP_PX = 0.5           # mm per map pixel
+MAP_ZOOM = 2           # screen pixels per map pixel
+
+
+def developed(spec: InsertSpec, at):
+    """The moulding surface laid flat, in plan: points of the core's top stay
+    where they are, and the fillet, the walls and the parting-plane flange
+    fold out round it, each point pushed out along the plan normal by its
+    distance along the surface from the top's edge. Returns (X, Z, w_dev),
+    w_dev the developed plan offset (the top's edge is at w_dev = wc)."""
+    x, y, z = at[:, 0], at[:, 1], at[:, 2]
+    w = _round_rect(x, z, spec.a, spec.b, spec.rc)
+    st, ct = spec.sin_t, spec.cos_t
+    theta = math.atan2(st, ct)
+    along = -w * st + (y - spec.H) * ct
+    ang = np.clip(np.arctan2(y - spec.yc, w - spec.wc), theta, 0.5 * math.pi)
+    s_edge = spec.L1 + spec.Rf * (0.5 * math.pi - theta)
+    s = np.where(w > 0.0, -w, np.where(along <= spec.L1, along,
+                                       np.where(w <= spec.wc, s_edge + (spec.wc - w),
+                                                spec.L1 + spec.Rf * (ang - theta))))
+    w_dev = spec.wc + (s_edge - s)
+    qx = np.sign(x) * np.maximum(np.abs(x) - (spec.a - spec.rc), 0.0)
+    norm = np.maximum(_hyp(qx, z), 1e-9)
+    return x + (w_dev - w) * qx / norm, z + (w_dev - w) * z / norm, w_dev
+
+
+def surface_maps(c):
+    """Both inserts' surface temperatures on one raster of the developed
+    surface (MAP_PX mm pixels, NaN off the surface): (grids, extent, levels),
+    levels the developed offsets of the top's edge and the parting line."""
+    from scipy.spatial import cKDTree
+    spec = c["spec"]
+    pts = {k: developed(spec, c[k]["at"]) for k in ("conformal", "drilled")}
+    wmax = max(float(p[2].max()) for p in pts.values()) + MAP_PX
+    ex, ez = spec.a + wmax, spec.b + wmax
+    gx = np.arange(-ex, ex + 1e-9, MAP_PX)
+    gz = np.arange(-ez, ez + 1e-9, MAP_PX)
+    X, Z = np.meshgrid(gx, gz)                     # rows run along +z: the map is seen from above
+    region = _round_rect(X, Z, spec.a, spec.b, spec.rc) <= wmax
+    grids = {}
+    for k, (px, pz, _) in pts.items():
+        # Folding the walls out stretches them round the ends; nearest-face
+        # lookup within 2.5 mm fills the gaps that opens between face cells.
+        dist, idx = cKDTree(np.stack([px, pz], 1)).query(np.stack([X.ravel(), Z.ravel()], 1),
+                                                          distance_upper_bound=2.5)
+        g = np.full(X.size, np.nan)
+        hit = np.isfinite(dist)
+        g[hit] = c[k]["T"][idx[hit]]
+        g = g.reshape(X.shape)
+        g[~region] = np.nan
+        grids[k] = g
+    s_edge = spec.L1 + spec.Rf * (0.5 * math.pi - math.atan2(spec.sin_t, spec.cos_t))
+    return grids, (gx, gz), (spec.wc, spec.wc + s_edge)
+
+
+def _colour(t):
+    t = np.clip(np.nan_to_num(t), 0.0, 1.0) * (len(_INFERNO) - 1)
+    i = np.minimum(t.astype(int), len(_INFERNO) - 2)
+    f = (t - i)[..., None]
+    return (_INFERNO[i] * (1 - f) + _INFERNO[i + 1] * f).astype(np.uint8)
+
+
+def write_map(c, path):
+    """A PNG of the two moulding surfaces side by side, laid flat (see
+    developed()), on one colour scale: the printed insert on the left, the
+    machined one on the right, each with its hottest point marked."""
+    from PIL import Image, ImageDraw, ImageFont
+    spec = c["spec"]
+    grids, (gx, gz), levels = surface_maps(c)
+    lo = math.floor(min(c[k]["T_min"] for k in grids) / 5.0) * 5.0
+    hi = math.ceil(max(c[k]["T_max"] for k in grids) / 5.0) * 5.0
+    font = ImageFont.load_default(size=22)
+    small = ImageFont.load_default(size=16)
+    ink, faint, paper = (25, 25, 30), (120, 120, 128), (255, 255, 255)
+    ph, pw = grids["conformal"].shape[0] * MAP_ZOOM, grids["conformal"].shape[1] * MAP_ZOOM
+    mx, top, gap, bar = 30, 96, 40, 130
+    W, H = mx + 2 * pw + gap + bar, top + ph + 70
+    img = Image.new("RGB", (W, H), paper)
+    draw = ImageDraw.Draw(img)
+    X, Z = np.meshgrid(gx, gz)
+    rr = _round_rect(X, Z, spec.a, spec.b, spec.rc)
+    lines = np.zeros(X.shape, bool)
+    for lv in levels:
+        lines |= np.abs(rr - lv) < 0.5 * MAP_PX
+    titles = {"conformal": "Printed 1.2709, conformal spiral", "drilled": "Machined H13, two baffles"}
+    for j, k in enumerate(("conformal", "drilled")):
+        g = grids[k]
+        rgb = _colour((g - lo) / (hi - lo))
+        rgb[np.isnan(g)] = paper
+        rgb[lines & ~np.isnan(g)] = (rgb[lines & ~np.isnan(g)] * 0.55 + 255 * 0.45).astype(np.uint8)
+        panel = Image.fromarray(rgb).resize((pw, ph), Image.NEAREST)
+        x0 = mx + j * (pw + gap)
+        img.paste(panel, (x0, top))
+        r = c[k]
+        draw.text((x0, 14), titles[k], fill=ink, font=font)
+        draw.text((x0, 46), f"hottest {r['T_max']:.1f} °C, coolest {r['T_min']:.1f} °C, "
+                            f"spread {r['spread']:.1f} K", fill=ink, font=small)
+        draw.text((x0, 68), f"cycle {r['t_cycle']:.1f} s", fill=ink, font=small)
+        # The hottest point, ringed.
+        hx, hz, _ = developed(spec, np.array([r["hottest_at"]]))
+        u = x0 + (hx[0] - gx[0]) / MAP_PX * MAP_ZOOM
+        v = top + (hz[0] - gz[0]) / MAP_PX * MAP_ZOOM
+        draw.ellipse((u - 9, v - 9, u + 9, v + 9), outline=(0, 200, 255), width=3)
+    # The colour bar.
+    bx, by, bh = W - bar + 30, top, ph
+    for i in range(bh):
+        draw.line((bx, by + i, bx + 22, by + i), fill=tuple(int(v) for v in _colour(np.array(1.0 - i / (bh - 1)))))
+    draw.rectangle((bx, by, bx + 22, by + bh), outline=ink)
+    for tv in np.arange(lo, hi + 1e-9, 5.0 if hi - lo <= 60 else 10.0):
+        yy = by + (hi - tv) / (hi - lo) * (bh - 1)
+        draw.line((bx + 22, yy, bx + 28, yy), fill=ink)
+        draw.text((bx + 32, yy - 8), f"{tv:.0f}", fill=ink, font=small)
+    draw.text((bx - 6, by - 26), "°C", fill=ink, font=small)
+    draw.text((mx, top + ph + 14),
+              "Moulding surface, cycle-averaged, seen from above and laid flat: the core's top inside the inner "
+              "line, the fillet and walls folded out", fill=faint, font=small)
+    draw.text((mx, top + ph + 36),
+              f"round it to the parting line, the flange outside. Water {T_WATER:.0f} °C, {FLOW_LPM:.0f} L/min in "
+              f"each; ringed: the hottest point, which sets the cooling time.", fill=faint, font=small)
+    img.save(path)
+    print(f"  wrote {path}")
+    return img
 
 
 if __name__ == "__main__":
@@ -1230,8 +1294,10 @@ if __name__ == "__main__":
     def _opt(name, default=None):
         return args[args.index(name) + 1] if name in args else default
 
-    if "--report" in args:
-        print_report()
+    if "--report" in args or "--map" in args:
+        c = print_report()
+        if "--map" in args:
+            write_map(c, _opt("--map"))
     elif "--render" in args:
         render(_opt("--render"), quick="--quick" in args,
                samples=int(_opt("--samples")) if "--samples" in args else None)
