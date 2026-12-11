@@ -769,7 +769,7 @@ class WgslScene:
 
     def path_trace(self, cam, target, materials, lights, env=None, res=(160, 100), samples=8,
                    max_bounces=3, t_max=None, seed=0, first_sample=0, low=False, volume_bounces=64,
-                   denoise=None):
+                   denoise=None, alpha=False):
         """A path-traced image, as ``Scene.render_raytrace_sample`` accumulated
         over ``samples`` samples and tone mapped: an (w, h, 3) float image in
         [0, 1], indexed [i, j]. Each pixel averages ``samples`` jittered paths
@@ -783,18 +783,19 @@ class WgslScene:
         glass medium per path, apart from ``max_bounces`` (which counts surface events), so a
         cloudy object doesn't use up the surface bounces. ``denoise`` (None, or True or a
         quality: "high", "balanced", "fast") runs Open Image Denoise over the result
-        (:meth:`PathSession.denoise`). For a live view use :class:`PathSession`."""
+        (:meth:`PathSession.denoise`). ``alpha`` renders the background transparent and
+        returns (w, h, 4) (:meth:`PathSession.rgba`). For a live view use :class:`PathSession`."""
         denoise = "high" if denoise is True else (None if denoise is False else denoise)
         sess = PathSession(self, res, materials, lights, env, max_bounces=max_bounces,
                            t_max=t_max, seed=seed, low=low, volume_bounces=volume_bounces,
-                           aov=denoise is not None)
+                           aov=denoise is not None, alpha=alpha)
         sess.set_camera(cam, target)
         sess._build_tiles()
         for k in range(samples):
             sess.sample(first_sample + k)
         if denoise is not None:
             sess.denoise(denoise)
-        return sess.image()
+        return sess.rgba() if alpha else sess.image()
 
     def session(self, res, materials, lights, env=None, **kw):
         """A progressive path tracer on this scene: see :class:`PathSession`."""
@@ -827,16 +828,22 @@ class PathSession:
     guides of :meth:`denoise`); without it the path kernel compiles without them.
     :meth:`set_denoising` makes :meth:`frame` denoise as the picture refines (at 16, 32,
     64, ... samples and once it settles) and hold the last denoised picture in between.
+    ``alpha`` renders the background transparent: a camera ray that leaves the scene adds
+    no colour, and each pixel's coverage (with the environment's shadow catcher, the
+    shadow on the floor) is summed beside the guides; :meth:`rgba` reads the picture with
+    it. It implies ``aov``.
     """
 
     def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=None,
-                 seed=0, threshold=1e-3, budget_ms=None, low=False, volume_bounces=64, aov=False):
+                 seed=0, threshold=1e-3, budget_ms=None, low=False, volume_bounces=64, aov=False,
+                 alpha=False):
         from . import progressive
         self.scene = scene
         # low: the low-resolution look (C[158]): every surface opaque, non-metallic and
         # uncoated, and each path ends at its first opaque hit (direct light and ambient)
         self.low = bool(low)
-        self.aov = bool(aov)
+        self.alpha = bool(alpha)
+        self.aov = bool(aov) or self.alpha
         self.denoising = None               # a quality: frame() denoises as it refines
         self.denoise_error = None           # why live denoising stopped (an OIDN failure)
         self._denoised_at = -1
@@ -965,14 +972,14 @@ class PathSession:
 
     def _pipe(self, kind):
         flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint, self._printing,
-                  self.aov)
+                  self.aov, self.alpha)
                  if kind == "path" else (self._printing,) if kind == "tonemap" else ())
         key = (kind, *flags)
         if key not in self._pipes:
             if kind == "path":
                 src = self._ws.emit_scene(self.scene.layout, "path", cuts=flags[0], overlays=flags[1],
                                           hdri=flags[2], paint=flags[3], paint_tex=flags[4], printing=flags[5],
-                                          aov=flags[6])
+                                          aov=flags[6], alpha=flags[7])
             elif kind == "tiles":
                 src = self._ws.emit_scene(self.scene.layout, "tiles")
             elif kind == "tonemap":
@@ -1002,6 +1009,10 @@ class PathSession:
         cfg[157] = self._env.exposure
         cfg[158] = float(self.low)
         cfg[159] = self.volume_bounces
+        env = self._env
+        cfg[160] = float(self.alpha)
+        cfg[161] = float(self.alpha and env.shadow_catcher)
+        cfg[162], cfg[163] = env.catcher_height, env.catcher_strength
         cfg[30], cfg[31], cfg[32], cfg[33], cfg[34] = sample, self.seed, stride, float(adaptive), self.threshold
         if bounces is not None:
             cfg[28] = bounces
@@ -1198,6 +1209,30 @@ class PathSession:
             self._show(1)
         d = np.frombuffer(self.device.queue.read_buffer(self.display), dtype=np.float32)
         return d.reshape(-1, 4)[:, :3].reshape(self.res[0], self.res[1], 3).copy()
+
+    def rgba(self) -> np.ndarray:
+        """The picture with its transparent background, for a session made with ``alpha``:
+        an (w, h, 4) float32 array in [0, 1], straight (not premultiplied) alpha. Alpha is
+        each pixel's coverage. The colour is the accumulation (or the denoised picture)
+        divided by it before the tonemap, as the display tone maps it (exposure, ACES,
+        gamma 2.2), so a pixel the scene half covers keeps the scene's colour. Overlays
+        and the pick tint are not drawn."""
+        if not self.alpha:
+            raise RuntimeError("rgba needs a session made with alpha=True")
+        a = self._acc()
+        count = np.maximum(a[:, 3:], 1.0)
+        aux = np.frombuffer(self.device.queue.read_buffer(self.b_aux), dtype=np.float32).reshape(-1, 2, 4)
+        cov = np.clip(aux[:, 1, 3:] / count, 0.0, 1.0)
+        if self._denoised is not None:
+            d = np.frombuffer(self.device.queue.read_buffer(self._denoised), dtype=np.float32).reshape(-1, 4)
+            rad = d[:, :3] / np.maximum(d[:, 3:], 1.0)      # laid out like the accumulation
+        else:
+            rad = a[:, :3] / count
+        col = np.where(cov > 1e-4, rad / np.maximum(cov, 1e-4), 0.0) * self._env.exposure
+        col = np.clip((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0)
+        col = np.power(col, 1.0 / 2.2)
+        out = np.concatenate([col, cov], axis=1).astype(np.float32)
+        return out.reshape(self.res[0], self.res[1], 4)
 
     @property
     def samples_per_pixel(self) -> int:

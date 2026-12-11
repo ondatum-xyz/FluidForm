@@ -74,7 +74,7 @@ def _api_targets():
 
 
 # Modules whose API is imported from the module, not from ``fluidform``.
-SUBMODULES = ("fluidform.physics", "fluidform.textures", "fluidform.denoise", "fluidform.build_record")
+SUBMODULES = ("fluidform.physics", "fluidform.textures", "fluidform.studio", "fluidform.denoise", "fluidform.build_record")
 
 
 def _submodule_of(target):

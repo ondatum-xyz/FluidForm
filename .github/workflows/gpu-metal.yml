@@ -47,7 +47,7 @@ jobs:
       # pytest 9.2.0 dies at session start on Python 3.10 (AttributeError: 'NodeId' has
       # no attribute '_str_cache'), even on an empty test: stay below it. The denoise
       # extra (Open Image Denoise) so the denoise suite runs its GPU checks here.
-      - run: pip install -q --upgrade pip && pip install -q -e ".[denoise]" "pytest<9.2"
+      - run: python -m pip install -q --upgrade pip && python -m pip install -q -e ".[denoise]" "pytest<9.2"
 
       - name: Check wgpu gets a Metal adapter
         run: |

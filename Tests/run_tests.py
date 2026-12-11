@@ -199,6 +199,13 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "studio_render",
+        "file":    "test_studio_render.py",
+        "desc":    "Transparent backgrounds and the studio: studio_environment's layout and presets; render_image(alpha=True) coverage with the part's colour kept; the shadow catcher's alpha on the floor; set_studio_environment lighting the part; PNG and WebP keep alpha, JPEG refuses it (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_march",
         "file":    "test_wgsl_march.py",
         "desc":    "WGSL sphere tracer on a roughened sphere and a close-up Box-Gyroid against a brute-force march: no ray steps through the surface, hits lie on it, no radial falloff (needs wgpu)",

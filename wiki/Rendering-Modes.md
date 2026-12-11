@@ -212,6 +212,54 @@ scene.start()
 | `scene.hdri_enabled` | `1` after loading. Set `0` to go back to the theme backdrop without unloading. |
 | `scene.clear_hdri()` | Turns the HDRI off and resets its exposure. |
 
+## Studio environment
+
+`scene.set_studio_environment()` lights the scene like a photographic studio without an HDRI file. `fluidform.studio` computes the environment map from softboxes (soft-edged rectangles of light) over a dim gradient from ceiling to floor, and installs it as the HDRI. It lights the scene, shows in reflections and through glass, and adds nothing to the repository or the package.
+
+```python
+from fluidform import Camera, Scene, Sphere
+from fluidform.studio import Softbox
+
+ball = Sphere(center=(0, 1, 0), radius=1.0, color=(0.9, 0.9, 0.92), metallic=1.0, roughness=0.15)
+scene = Scene(headless=True, res=(480, 320), objects=[ball], camera=Camera(pos=(0, 2.5, 6), target=(0, 1, 0)))
+scene.set_studio_environment("product", rotation=20.0)
+scene.render_image(samples=32)
+
+# your own softboxes: azimuth and elevation in degrees, then width and height in degrees
+scene.set_studio_environment(softboxes=[Softbox(-45, 30, 50, 40, intensity=6.0),
+                                        Softbox(150, 20, 12, 60, intensity=3.0)],
+                             ceiling=0.03, horizon=0.06, floor=0.01)
+```
+
+| Argument | Detail |
+|---|---|
+| `preset` | `"product"` (a large key, a strip fill, two rim strips and a top light; the default), `"dramatic"` (a key and a rim on a dark surround) or `"soft"` (broad and bright, almost shadowless). |
+| `rotation` | Turns the studio about +y, in degrees. |
+| `exposure` | Sets `scene.hdri_exposure`. |
+| `softboxes`, `ceiling`, `horizon`, `floor` | Replace the preset's softboxes and its gradient's radiance straight up, at the horizon and straight down. |
+
+A `Softbox` faces the origin from `azimuth` (degrees about +y, 0 along +z, 90 along +x) and `elevation` (degrees above the horizon). `width` and `height` are its size in degrees, `intensity` its radiance, and `softness` the share of its edge that fades out. The call turns the skylight on with intensity 0: the path tracer only reads the environment where a ray escapes while the skylight is on, and the studio replaces its flat fill. `scene.clear_hdri()` removes the studio.
+
+## Transparent backgrounds
+
+`render_image(alpha=True)` returns `(H, W, 4)` with the background transparent. Alpha is how much of each pixel the scene covers: 1 on the part, 0 where the camera sees past it, and fractional along edges. The colour is not premultiplied, so an edge pixel keeps the part's colour. Glass counts as covered and shows the environment through itself.
+
+`scene.shadow_catcher = True` adds an invisible floor that shows only the shadow the scene casts on it, as alpha. The part then sits on whatever it's placed over, instead of floating. The floor is at `scene.shadow_catcher_height`; the default, `None`, is the bottom of the scene's box. `scene.shadow_catcher_strength` (default 1.0) scales the shadow. The shadow weighs each light and the sky by how much light they bring to the floor, so a scene lit mostly by one light casts a crisp, dark shadow, and a studio lit from all round casts a soft one.
+
+```python
+from fluidform import Box, Camera, Scene
+
+part = Box(center=(0, 1, 0), bounds=(1, 1, 1), color=(0.8, 0.35, 0.15))
+scene = Scene(headless=True, res=(480, 320), objects=[part], camera=Camera(pos=(3, 3, 5), target=(0, 0.8, 0)))
+scene.set_studio_environment("product")
+scene.set_sun_lighting(direction=(-0.5, 0.8, 0.4), intensity=2.0)
+scene.shadow_catcher = True
+image = scene.save_image("part.webp", samples=64, alpha=True, quality=90)
+print(image.shape)                       # (320, 480, 4)
+```
+
+`save_image` writes the alpha to PNG and WebP. JPEG has no alpha channel, so asking for it raises `ValueError`. One transparent render works on light and dark pages alike, or composited onto any backdrop.
+
 ## Rendering without a window
 
 `Scene(headless=True)` creates no window. Three ways to get an image:
@@ -240,8 +288,8 @@ print(frame.shape, float(frame.max()))
 
 | Call | Returns |
 |---|---|
-| `scene.render_image(samples=64, res=None, camera=None, bounces=None, seed=0, denoise=False)` | `float32` array `(H, W, 3)` in 0 to 1, top row first. `res` is `(W, H)` and defaults to the scene's. `camera` is a `Camera` or a `(pos, target)` pair and defaults to the scene's. `bounces` defaults to `rt_max_bounces`. The same `seed` gives the same image. `denoise` is described under [Denoising](#denoising). |
-| `scene.save_image(path, **kwargs)` | Calls `render_image(**kwargs)`, saves it with Pillow, and returns the array. |
+| `scene.render_image(samples=64, res=None, camera=None, bounces=None, seed=0, denoise=False, alpha=False)` | `float32` array `(H, W, 3)` in 0 to 1, top row first. `res` is `(W, H)` and defaults to the scene's. `camera` is a `Camera` or a `(pos, target)` pair and defaults to the scene's. `bounces` defaults to `rt_max_bounces`. The same `seed` gives the same image. `denoise` is described under [Denoising](#denoising). `alpha=True` returns `(H, W, 4)` with the background transparent ([Transparent backgrounds](#transparent-backgrounds)). |
+| `scene.save_image(path, quality=None, **kwargs)` | Calls `render_image(**kwargs)`, saves it with Pillow (PNG, JPEG, WebP, ... by extension; `quality` for the lossy ones), and returns the array. |
 | `scene.precompile()` | Builds the renderer now, so the first `render()` does not pay for it. |
 | `scene.render()` | Adds one frame to the accumulation, following the schedule above. |
 | `scene.frame_image()` | What `render()` has accumulated so far, in the same format as `render_image`. |
