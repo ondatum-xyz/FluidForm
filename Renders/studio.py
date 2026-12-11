@@ -72,21 +72,28 @@ def frame(points, aspect, yaw=35.0, pitch=22.0, fill=0.72):
 
     Exact for the renderer's lens: each point is projected, the distance is the least that
     keeps every point inside the frame, and the aim is moved so their projected extent is
-    centred (three passes, as moving the aim changes the projection slightly)."""
+    centred (iterated, as moving the aim changes the projection)."""
     corners = np.asarray(points, np.float64).reshape(-1, 3)
     fwd, right, up = _basis(yaw, pitch)
     target = 0.5 * (corners.min(axis=0) + corners.max(axis=0))
     half_v = 0.5 * fill / FOCAL                 # tan of the half-angle the box may fill
     half_u = 0.5 * aspect * fill / FOCAL
-    dist = 0.0
-    for _ in range(3):
+    def fit(target):
         rel = corners - target
         x, y, z = rel @ right, rel @ up, rel @ fwd
-        # a corner at depth (dist - z) in front of the camera projects to x / (dist - z)
-        dist = float(np.max(np.maximum(z + np.abs(x) / half_u, z + np.abs(y) / half_v)))
-        depth = dist - z
+        # a point at depth (dist + z) in front of the camera projects to x / (dist + z)
+        dist = float(np.max(np.maximum(np.abs(x) / half_u - z, np.abs(y) / half_v - z)))
+        depth = dist + z
         px, py = x / depth, y / depth
-        target = target + right * (0.5 * (px.max() + px.min())) * dist + up * (0.5 * (py.max() + py.min())) * dist
+        return dist, 0.5 * (px.max() + px.min()), 0.5 * (py.max() + py.min())
+
+    for _ in range(40):
+        dist, cu, cv = fit(target)
+        if abs(cu) < 1e-4 * half_u and abs(cv) < 1e-4 * half_v:
+            break
+        # move the aim towards the projected centre (damped: the move changes the projection)
+        target = target + (right * cu + up * cv) * dist * 0.7
+    dist, _, _ = fit(target)
     return target - fwd * dist, target
 
 
