@@ -66,7 +66,7 @@ jobs:
 
       # pytest 9.2.0 dies at session start on Python 3.10; kept the same
       # everywhere for one set of pins.
-      - run: pip install -q --upgrade pip && pip install -q -e . "pytest<9.2"
+      - run: python -m pip install -q --upgrade pip && python -m pip install -q -e . "pytest<9.2"
 
       - name: Check the adapter
         id: adapter
