@@ -40,6 +40,7 @@ Usage
 import contextlib
 import dataclasses
 import math
+import os
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -600,6 +601,20 @@ class FeatureSizeReport:
         print(bar + "\n")
 
 
+def _edt(m, cell):
+    """Euclidean distance transform; the ``edt`` package (~10x faster than
+    scipy's, which also builds the feature transform) when installed."""
+    if os.environ.get("FF_EDT", "edt") == "edt":
+        try:
+            import edt as _edt_pkg
+            return _edt_pkg.edt(np.ascontiguousarray(m), anisotropy=tuple(float(c) for c in cell),
+                                black_border=False, parallel=1).astype(np.float64)
+        except ImportError:
+            pass
+    from scipy import ndimage as ndi
+    return ndi.distance_transform_edt(m, sampling=cell)
+
+
 def _thin_mask(mask: np.ndarray, cell: np.ndarray, min_size: float,
                corner_tolerance: float):
     """Voxels of ``mask`` that belong to a part thinner than ``min_size``.
@@ -622,10 +637,10 @@ def _thin_mask(mask: np.ndarray, cell: np.ndarray, min_size: float,
     # minimum, with the default padding) isn't a gap.
     pad = tuple((int(math.ceil(reach / c)) + 2,) * 2 for c in cell)
     m = np.pad(mask, pad, mode="edge")
-    edt = ndi.distance_transform_edt(m, sampling=cell)
+    edt = _edt(m, cell)
     core = edt >= r - 1e-6
     if core.any():
-        covered = ndi.distance_transform_edt(~core, sampling=cell) <= reach
+        covered = _edt(~core, cell) <= reach
     else:
         covered = np.zeros_like(m)
     sl = tuple(slice(p[0], -p[0]) for p in pad)
