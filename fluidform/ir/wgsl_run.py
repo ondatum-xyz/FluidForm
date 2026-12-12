@@ -87,10 +87,47 @@ def _use_dxc():
     return None
 
 
+def _fast_cffi_types():
+    """wgpu-py uses cffi's in-line ABI mode: each new type string it passes to
+    ``ffi.new`` (``"WGPUBufferDescriptor *"``, ...) is parsed by pycparser
+    behind a preamble re-declaring all ~440 typedefs of wgpu.h, ~10-25 ms a
+    type, ~35 types per process. Resolve the plain ``T *`` / ``T[]`` forms
+    straight from the parsed header's declarations; anything else (function
+    types) takes cffi's normal path."""
+    import os
+    if os.environ.get("FF_FAST_CFFI", "1") != "1":
+        return
+    try:
+        from cffi import model
+        from wgpu.backends.wgpu_native._ffi import ffi
+    except Exception:
+        return
+    parser = ffi._parser
+    if getattr(parser, "_ff_fast", False):
+        return
+    orig = parser.parse_type
+    decls = parser._declarations
+
+    def parse_type(cdecl):
+        s = cdecl.strip()
+        if s.endswith("*") or s.endswith("[]"):
+            ptr = s.endswith("*")
+            name = (s[:-1] if ptr else s[:-2]).strip()
+            hit = decls.get("typedef " + name)
+            if hit is not None and name.isidentifier():
+                tp, quals = hit
+                return model.PointerType(tp, quals) if ptr else model.ArrayType(tp, None)
+        return orig(cdecl)
+
+    parser.parse_type = parse_type
+    parser._ff_fast = True
+
+
 def _get_device():
     global _device
     if _device is None:
         import wgpu
+        _fast_cffi_types()
         dxc_warning = _use_dxc()
         # WGPU_BACKEND_TYPE (Metal, Vulkan, D3D12) picks the backend. A machine
         # with no GPU still gets a software adapter (lavapipe, WARP) if one is
@@ -115,7 +152,7 @@ def _get_device():
 
 _EVAL_MAIN = """
 @group(0) @binding(0) var<storage, read> P: array<f32>;
-@group(0) @binding(1) var<storage, read> pts: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> pts: array<f32>;
 @group(0) @binding(2) var<storage, read_write> out: array<f32>;
 
 {sdf}
@@ -123,7 +160,8 @@ _EVAL_MAIN = """
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let i = gid.x;
     if (i >= arrayLength(&out)) {{ return; }}
-    out[i] = ir_sdf(pts[i].xyz, 0u);
+    let j = 3u * i;
+    out[i] = ir_sdf(vec3<f32>(pts[j], pts[j + 1u], pts[j + 2u]), 0u);
 }}
 """
 
@@ -170,6 +208,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>,
 
 # Cells per grid dispatch: the distance and owner buffers hold this many (64 MiB each).
 _GRID_CHUNK = 1 << 24
+
+
+import os as _os
+_REUSE_BUFFERS = _os.environ.get("FF_REUSE_BUFFERS", "1") == "1"
+_eval_pool = {}
+
+
+def _eval_buffers(dev, wgpu, out_bytes):
+    """The shared (input, output) buffers for point evaluation, at least
+    ``out_bytes`` of output (input is 4x), grown in powers of two."""
+    cap = _eval_pool.get("cap", 0)
+    if cap < out_bytes:
+        cap = max(1 << 16, 1 << (out_bytes - 1).bit_length())
+        B = wgpu.BufferUsage
+        _eval_pool.update(cap=cap,
+                          inp=dev.create_buffer(size=4 * cap, usage=B.STORAGE | B.COPY_DST),
+                          out=dev.create_buffer(size=cap, usage=B.STORAGE | B.COPY_SRC))
+    return _eval_pool["inp"], _eval_pool["out"]
 
 
 class WgslProgram:
@@ -232,14 +288,25 @@ class WgslProgram:
         dev, wgpu = self.device, self._wgpu
         params = self.params if params is None else params
         pipe = self._pipeline()
-        buf_in = dev.create_buffer_with_data(data=inp, usage=wgpu.BufferUsage.STORAGE)
-        buf_out = dev.create_buffer(size=4 * n_out,
-                                    usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
-        group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
-            {"binding": 0, "resource": {"buffer": params}},
-            {"binding": 1, "resource": {"buffer": buf_in}},
-            {"binding": 2, "resource": {"buffer": buf_out}},
-        ])
+        if _REUSE_BUFFERS:
+            # Shared, grown-as-needed input/output buffers, bound to just this
+            # call's range (so arrayLength(&out) is n_out as before).
+            buf_in, buf_out = _eval_buffers(dev, wgpu, 4 * n_out)  # input needs 3x
+            dev.queue.write_buffer(buf_in, 0, inp)
+            group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+                {"binding": 0, "resource": {"buffer": params}},
+                {"binding": 1, "resource": {"buffer": buf_in, "offset": 0, "size": inp.nbytes}},
+                {"binding": 2, "resource": {"buffer": buf_out, "offset": 0, "size": 4 * n_out}},
+            ])
+        else:
+            buf_in = dev.create_buffer_with_data(data=inp, usage=wgpu.BufferUsage.STORAGE)
+            buf_out = dev.create_buffer(size=4 * n_out,
+                                        usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
+            group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+                {"binding": 0, "resource": {"buffer": params}},
+                {"binding": 1, "resource": {"buffer": buf_in}},
+                {"binding": 2, "resource": {"buffer": buf_out}},
+            ])
         enc = dev.create_command_encoder()
         cp = enc.begin_compute_pass()
         cp.set_pipeline(pipe)
@@ -247,7 +314,7 @@ class WgslProgram:
         cp.dispatch_workgroups((n_out + _WORKGROUP - 1) // _WORKGROUP)
         cp.end()
         dev.queue.submit([enc.finish()])
-        return np.frombuffer(dev.queue.read_buffer(buf_out), dtype=np.float32).copy()
+        return np.frombuffer(dev.queue.read_buffer(buf_out, 0, 4 * n_out), dtype=np.float32).copy()
 
     def evaluate(self, points, params=None) -> np.ndarray:
         """Signed distance at each row of ``points`` (N, 3), unguarded."""
@@ -255,10 +322,8 @@ class WgslProgram:
         # A dispatch is at most 65535 workgroups (4.19M points): go in chunks.
         out = np.empty(len(pts), np.float32)
         for a in range(0, len(pts), _EVAL_CHUNK):
-            part = pts[a:a + _EVAL_CHUNK]
-            padded = np.zeros((len(part), 4), np.float32)
-            padded[:, :3] = part
-            out[a:a + len(part)] = self._run(padded, len(part), params)
+            part = np.ascontiguousarray(pts[a:a + _EVAL_CHUNK])   # packed xyz, no vec4 padding
+            out[a:a + len(part)] = self._run(part, len(part), params)
         return out
 
     def instance(self, node: n.Node) -> "WgslInstance":
