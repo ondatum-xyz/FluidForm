@@ -37,19 +37,34 @@ jobs:
           - { name: linux-aarch64,  os: ubuntu-24.04-arm, target: aarch64 }
           - { name: macos-arm64,    os: macos-15,         target: aarch64 }
           - { name: macos-x86_64,   os: macos-15-intel,   target: x86_64 }
-          - { name: windows-x64,    os: windows-2022,     target: x64 }
+          - { name: windows-x64,    os: windows-2022,     target: x86_64 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
-      - name: Build the wheel
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b  # v1.51.0
-        with:
-          working-directory: rust
-          target: ${{ matrix.target }}
-          manylinux: auto
-          args: --release --out dist
+      # PyO3/maturin-action is not on this repository's allowed-actions list
+      # (Settings -> Actions: GitHub-owned actions plus checkout, setup-python
+      # and pypi-publish), so maturin runs directly. Linux builds inside the
+      # PyPA manylinux2014 image of the runner's own architecture (native, no
+      # QEMU); macOS and Windows build on the runner with its preinstalled Rust.
+      - name: Build the wheel (manylinux2014 container)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD":/io -w /io/rust quay.io/pypa/manylinux2014_${{ matrix.target }} bash -euc '
+            curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal
+            source $HOME/.cargo/env
+            rustc --version
+            /opt/python/cp312-cp312/bin/pip install -q "maturin>=1.7,<2"
+            /opt/python/cp312-cp312/bin/maturin build --release --out dist --compatibility manylinux2014'
+      - name: Build the wheel (host)
+        if: runner.os != 'Linux'
+        shell: bash
+        working-directory: rust
+        run: |
+          rustc --version
+          python -m pip install -q "maturin>=1.7,<2"
+          maturin build --release --out dist
       - name: List the wheel
         shell: bash
         run: ls -l rust/dist
@@ -65,12 +80,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - name: Build the sdist
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b  # v1.51.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
-          working-directory: rust
-          command: sdist
-          args: --out dist
+          python-version: "3.12"
+      - name: Build the sdist
+        working-directory: rust
+        run: python -m pip install -q "maturin>=1.7,<2" && maturin sdist --out dist
       - run: ls -l rust/dist && tar tzf rust/dist/*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
