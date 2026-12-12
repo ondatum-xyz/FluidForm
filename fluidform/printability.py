@@ -189,13 +189,18 @@ class PrintabilityAnalyser:
         f32 = np.float32
         sdf = self._sdf
         # Central-difference gradient (indices clamped at the grid's faces)
-        pad = np.pad(sdf, 1, mode="edge")
-        g = np.stack([pad[2:, 1:-1, 1:-1] - pad[:-2, 1:-1, 1:-1],
-                      pad[1:-1, 2:, 1:-1] - pad[1:-1, :-2, 1:-1],
-                      pad[1:-1, 1:-1, 2:] - pad[1:-1, 1:-1, :-2]], -1)
-        n_len = np.linalg.norm(g, axis=-1)
-        near = (sdf * sdf < self._eps_sq) & (n_len > 1e-6)
-        dot = (g / np.where(n_len > 1e-6, n_len, f32(1.0))[..., None]) @ np.asarray(build_dir, f32)
+        cache = getattr(self, "_grad_cache", None)
+        if cache is None:
+            pad = np.pad(sdf, 1, mode="edge")
+            g = np.stack([pad[2:, 1:-1, 1:-1] - pad[:-2, 1:-1, 1:-1],
+                          pad[1:-1, 2:, 1:-1] - pad[1:-1, :-2, 1:-1],
+                          pad[1:-1, 1:-1, 2:] - pad[1:-1, 1:-1, :-2]], -1)
+            n_len = np.linalg.norm(g, axis=-1)
+            near = (sdf * sdf < self._eps_sq) & (n_len > 1e-6)
+            gn = g / np.where(n_len > 1e-6, n_len, f32(1.0))[..., None]
+            cache = self._grad_cache = (near, gn)
+        near, gn = cache
+        dot = gn @ np.asarray(build_dir, f32)
         sin_t = f32(math.sin(threshold))
         over = near & (dot < -sin_t)
         state = np.zeros(sdf.shape, np.int32)
@@ -230,7 +235,7 @@ class PrintabilityAnalyser:
     _BED_FLAT_TOL_CELLS = 0.5
 
     def analyse(self, build_direction=None, printed_only: bool = False,
-                drop_to_bed: bool = False) -> PrintabilityReport:
+                drop_to_bed: bool = False, _resample: bool = True) -> PrintabilityReport:
         """
         Voxelise the scene SDF and classify surface normals.
 
@@ -268,8 +273,12 @@ class PrintabilityAnalyser:
         self._threshold = float(self._bv.self_supporting_angle)
 
         scene = self._scene
-        with scene.printed_only() if printed_only else contextlib.nullcontext():
-            self._sample_sdf(scene, bd)
+        if _resample or not hasattr(self, "_grad_cache"):
+            # The sampled SDF (and its gradient) doesn't depend on the build
+            # direction, so optimize_orientation samples once and reuses it.
+            with scene.printed_only() if printed_only else contextlib.nullcontext():
+                self._sample_sdf(scene, bd)
+            self._grad_cache = None
 
         # Classify surface normals
         self._classify(bd, float(self._threshold))
@@ -390,7 +399,8 @@ class PrintabilityAnalyser:
 
         print(f"  [PrintabilityAnalyser] Evaluating {n_candidates} build directions…")
         for idx, bd in enumerate(directions):
-            report = self.analyse(build_direction=bd, drop_to_bed=True)
+            report = self.analyse(build_direction=bd, drop_to_bed=True,
+                                  _resample=(idx == 0))
             if report.overhang_fraction < best_score:
                 best_score  = report.overhang_fraction
                 best_dir    = bd.copy()
@@ -401,7 +411,8 @@ class PrintabilityAnalyser:
                       f"dir=({best_dir[0]:.2f}, {best_dir[1]:.2f}, {best_dir[2]:.2f})")
 
         if best_report is None:
-            best_report = self.analyse(build_direction=best_dir, drop_to_bed=True)
+            best_report = self.analyse(build_direction=best_dir, drop_to_bed=True,
+                                       _resample=False)
 
         print(f"  [PrintabilityAnalyser] Optimum: "
               f"{best_report.overhang_fraction*100:.1f}% overhang  "
@@ -722,18 +733,25 @@ class FeatureSizeChecker:
             keep = np.flatnonzero(sizes >= self.min_region_voxels) + 1
             if len(keep) == 0:
                 continue
+            lut = np.zeros(count + 1, dtype=bool)
+            lut[keep] = True
             if kind == "thin_solid":
-                mask = np.isin(labels, keep)
+                mask = lut[labels]
                 report.thin_solid = mask
                 report.n_thin_solid_voxels = int(mask.sum())
             else:
-                mask = np.isin(labels, keep)
+                mask = lut[labels]
                 report.thin_gap = mask
                 report.n_thin_gap_voxels = int(mask.sum())
+            # Per-region bounding boxes, so each region's work is local to
+            # its box rather than a full-grid scan per region.
+            boxes = ndi.find_objects(labels)
             for lab in keep:
-                idx = np.argwhere(labels == lab)
+                sl = boxes[lab - 1]
+                sub = labels[sl] == lab
+                idx = np.argwhere(sub) + np.array([s.start for s in sl])
                 lo, hi = idx.min(0), idx.max(0)
-                size = float(max(2.0 * edt[labels == lab].max() - float(cell.min()), 0.0))
+                size = float(max(2.0 * edt[sl][sub].max() - float(cell.min()), 0.0))
                 regions.append(FeatureRegion(
                     kind=kind, n_voxels=len(idx),
                     center=tuple(float(v) for v in gmin + (idx.mean(0) + 0.5) * cell),
