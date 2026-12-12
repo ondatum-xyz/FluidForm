@@ -109,7 +109,16 @@ NumPy's version is already good: its small matrix product runs on Apple's BLAS a
 | Gyroid lattice, 688k → 611k | 14.3 s, max deviation 0.050, topology kept | 0.19–0.5 s, 0.21 (4× tol), 14–17% of probes over, topology changed | 1.4 s, 0.21, topology kept |
 
 - **No library keeps the guarantee:** they go 2–4× over the tolerance because none can reject a collapse against the SDF, and most change the topology of block-meshed lattices. Adopting one would weaken what the docs promise.
-- **On lattices the simplifier is poor value in any language:** 14 s to remove 11% of the triangles. Try skipping it, or raising `min_fraction`, before porting anything.
+- **On lattices the simplifier is poor value in any language:** 14–18 s to remove 11% of the triangles. Capping its rounds shows why (same lattice and tolerance):
+
+  | Rounds at most | Lattice: removed, time | Simple part: removed, time |
+  |---|---|---|
+  | 1 | 4.7%, 2.0 s | 14%, 0.26 s |
+  | 2 | 7.4%, 3.7 s | 26%, 0.39 s |
+  | 8 | 10.7%, 13.2 s | 71%, 0.98 s |
+  | all (stops at 16) | 11.2%, 17.6 s | 96%, 1.63 s |
+
+  Each round costs about 1.7 s on a 688k-triangle lattice whatever it removes, because every round sweeps the whole mesh in NumPy. On a lattice the mesh is already close to minimal at this tolerance. So: skip simplification by default for lattices, or stop when a round removes under about 1% (a one-line change); a Rust port matters only for meshes that do simplify well and are large.
 - **A Rust port** (a priority-queue edge collapse with the same four checks inline, reading the grid directly instead of calling back into Python) would be about 600–1,000 lines, and an estimated 0.1 s and 0.3–1 s on these meshes. Not built.
 
 (The simplifier's times differ between agents because the tolerances differed: 0.05 here, half a voxel in 2.2.)
