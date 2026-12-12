@@ -1,0 +1,17 @@
+[package]
+name = "ff_kernels"
+version = "0.0.1"
+edition = "2021"
+
+[lib]
+name = "ff_kernels"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
+numpy = "0.30"
+rayon = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1

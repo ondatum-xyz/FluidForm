@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -194,6 +195,11 @@ class FEAResult:
         return out
 
 
+# Spike (rust kernels): "numpy" (default), "rust" (ff_kernels, multi-threaded) or
+# "rust1" (ff_kernels, one thread). Read when a _System is built.
+_KERNEL = os.environ.get("FLUIDFORM_FEA_KERNEL", "numpy")
+
+
 class _System:
     """The element connectivity of a grid's active voxels and the matrix-free
     operator over the free degrees of freedom."""
@@ -226,9 +232,19 @@ class _System:
             np.diagonal(Kel, axis1=1, axis2=2)
         diag = np.bincount(self.dofs.ravel(), el_diag.ravel(), minlength=self.ndof)
         self.inv_diag = np.where(self.free & (diag > 0), 1.0 / np.where(diag > 0, diag, 1.0), 0.0)
+        self._op = None
+        if _KERNEL != "numpy":
+            import ff_kernels
+            self._op = ff_kernels.HexOperator(
+                np.ascontiguousarray(self.dofs, np.int64), np.ascontiguousarray(self.scale), self.free,
+                ny + 1, nz + 1, ke=None if Kel is not None else np.ascontiguousarray(self.Ke),
+                kel=None if Kel is None else np.ascontiguousarray(Kel))
+            self._threaded = _KERNEL == "rust" and len(self.scale) > 60000   # threads lose below ~50k elements
 
     def apply(self, u: np.ndarray) -> np.ndarray:
         """K u over the free dofs (u is zero on the fixed ones)."""
+        if self._op is not None:
+            return self._op.apply(np.ascontiguousarray(u, np.float64), self._threaded)
         ue = u[self.dofs]                                             # (Ne, 24)
         if self.Kel is None:
             fe = (ue @ self.Ke) * self.scale[:, None]
