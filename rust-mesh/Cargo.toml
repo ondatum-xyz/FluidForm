@@ -1,0 +1,20 @@
+[package]
+name = "fluidform_mesh"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "fluidform_mesh"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["extension-module"] }
+numpy = "0.23"
+rayon = "1.10"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+crc32fast = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
