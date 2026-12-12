@@ -62,8 +62,22 @@ def _inline_helpers():
         F._Helper.__call__ = old
 
 
+# Parameters-as-slots (spike prototype): while _PARAMS is a list, every scalar
+# node parameter is traced as a symbolic argument and lowered to a constant slot,
+# so the tape's ops depend only on the scene's structure and an edit only
+# rewrites the ``consts`` values (see build(params_as_slots=True)).
+_PARAMS: list | None = None
+
+
 def _param(node, name, size):
     v = getattr(node, name)
+    if _PARAMS is not None:
+        vals = [float(v)] if size == 1 else [float(x) for x in v]
+        syms = []
+        for x in vals:
+            syms.append(F._mk("arg", "f32", (), ("k", len(_PARAMS))))
+            _PARAMS.append(x)
+        return syms[0] if size == 1 else F._mk("vec", f"vec{size}", tuple(syms), None)
     if size == 1:
         return float(v)
     return F._mk("vec", f"vec{size}", tuple(F._const(float(x)) for x in v), None)
@@ -81,7 +95,8 @@ def _sdf(node, p):
     if t in F.LEAVES:
         return F.LEAVES[t].fn(p, *_args(node, node.PARAMS))
     if t in F.BLENDS:
-        return F.BLENDS[t].fn(_sdf(node.a, p), _sdf(node.b, p), float(node.k))
+        a, b = _sdf(node.a, p), _sdf(node.b, p)
+        return F.BLENDS[t].fn(a, b, _param(node, "k", 1))
     if t in F.MAPS:
         return _sdf(node.child, F.MAPS[t].fn(p, *_args(node, node.PARAMS)))
     raise Unsupported(f"{t.__name__} has no traced formula")
@@ -182,6 +197,8 @@ class _Lower:
         op = s.op
         if op == "const":
             return [("c", float(s.extra))]
+        if op == "arg" and isinstance(s.extra, tuple):
+            return [("p", s.extra[1])]
         if op == "arg":
             raise Unsupported(f"stray argument {s.extra}")
         if op == "swz":
@@ -231,13 +248,56 @@ class Tape:
     n_slots: int
     out_slot: int
     n_ssa: int
+    param_rows: np.ndarray = None   # rows of consts that hold parameters (params_as_slots)
+    param_index: np.ndarray = None  # which parameter each of those rows holds
+    n_params: int = 0
 
     def __len__(self):
         return len(self.ops)
 
 
-def build(node) -> Tape:
-    out, p, _t = trace_scene(node)
+def param_values(node) -> list:
+    """The parameter values of ``node`` in the order build(params_as_slots=True) slots
+    them (no tracing: a walk mirroring _sdf)."""
+    out = []
+    def put(v, size):
+        out.extend([float(v)] if size == 1 else [float(x) for x in v])
+    def walk(nd):
+        t = type(nd)
+        if t in _EXTRA_LEAVES:
+            for nm, sz in _EXTRA_LEAVES[t][1]:
+                put(getattr(nd, nm), sz)
+        elif t in F.LEAVES:
+            for nm, sz in nd.PARAMS:
+                put(getattr(nd, nm), sz)
+        elif t in F.BLENDS:
+            walk(nd.a); walk(nd.b); put(nd.k, 1)
+        elif t in F.MAPS:
+            for nm, sz in nd.PARAMS:
+                put(getattr(nd, nm), sz)
+            walk(nd.child)
+        else:
+            raise Unsupported(t.__name__)
+    walk(node)
+    return out
+
+
+def with_params(tape: "Tape", values) -> np.ndarray:
+    """``tape.consts`` with the parameter slots refilled from ``values``."""
+    c = tape.consts.copy()
+    v = np.asarray(values, np.float64)
+    c[tape.param_rows, 1] = v[tape.param_index]
+    return c
+
+
+def build(node, params_as_slots: bool = False) -> Tape:
+    global _PARAMS
+    _PARAMS = [] if params_as_slots else None
+    try:
+        out, p, _t = trace_scene(node)
+        pvals = _PARAMS
+    finally:
+        _PARAMS = None
     lw = _Lower()
     xyz = [("s", -1), ("s", -2), ("s", -3)]
     res = lw.lower(out, p, xyz)
@@ -264,11 +324,10 @@ def build(node) -> Tape:
         return 0, 0.0
 
     for op, args in instrs:
-        if imm_form(op, args)[0]:
-            continue
+        imm = imm_form(op, args)[0]
         for a in args:
-            if a[0] == "c":
-                key = a[1] if a[1] == a[1] else "nan"
+            if a[0] == "p" or (a[0] == "c" and not imm):
+                key = a if a[0] == "p" else (a[1] if a[1] == a[1] else "nan")
                 if key not in const_slot:
                     const_slot[key] = 3 + len(const_slot)
     first_reg = 3 + len(const_slot)
@@ -279,6 +338,8 @@ def build(node) -> Tape:
     imms = []
 
     def operand(a):
+        if a[0] == "p":
+            return const_slot[a]
         if a[0] == "c":
             return const_slot[a[1] if a[1] == a[1] else "nan"]
         return slot[a[1]]
@@ -302,9 +363,16 @@ def build(node) -> Tape:
         srcs += [0] * (3 - len(srcs))
         rows.append((OPC[op] | flag, d, *srcs))
         imms.append(imm)
-    consts = np.array([(s, float("nan") if k == "nan" else k) for k, s in const_slot.items()],
-                      dtype=np.float64).reshape(-1, 2)
-    return Tape(np.array(rows, dtype=np.uint32).reshape(-1, 5), np.array(imms, dtype=np.float64), consts, next_reg, slot[res[1]], n_in)
+    def cval(k):
+        if isinstance(k, tuple):
+            return pvals[k[1]]
+        return float("nan") if k == "nan" else k
+    consts = np.array([(s, cval(k)) for k, s in const_slot.items()], dtype=np.float64).reshape(-1, 2)
+    keys = list(const_slot)
+    prow = np.array([i for i, k in enumerate(keys) if isinstance(k, tuple)], dtype=np.intp)
+    pidx = np.array([keys[i][1] for i in prow], dtype=np.intp)
+    return Tape(np.array(rows, dtype=np.uint32).reshape(-1, 5), np.array(imms, dtype=np.float64), consts, next_reg,
+                slot[res[1]], n_in, prow, pidx, len(pvals) if pvals is not None else 0)
 
 
 def eval_numpy(tape: Tape, points) -> np.ndarray:
