@@ -1,0 +1,9 @@
+solve[numpy] wall 3.097s cpu 3.063s  apply calls 122 apply wall 1.608s  iters 11 maxdisp 1.980913792e-01 load 7.5
+solve[rust1] wall 2.648s cpu 2.620s  apply calls 122 apply wall 1.139s  iters 11 maxdisp 1.980913792e-01 load 7.5
+solve[rust] wall 1.975s cpu 3.839s  apply calls 122 apply wall 0.559s  iters 11 maxdisp 1.980913792e-01 load 7.5
+solve[numpy] wall 2.939s cpu 2.906s  apply calls 122 apply wall 1.585s  iters 11 maxdisp 1.980913792e-01 load 7.2
+solve[rust1] wall 2.592s cpu 2.564s  apply calls 122 apply wall 1.135s  iters 11 maxdisp 1.980913792e-01 load 7.2
+solve[rust] wall 1.648s cpu 3.516s  apply calls 122 apply wall 0.473s  iters 11 maxdisp 1.980913792e-01 load 7.0
+        1    0.456    0.456    0.456    0.456 {built-in method scipy.sparse.linalg._dsolve._superlu.gstrf}
+       11    0.061    0.006    0.061    0.006 {method 'solve' of 'SuperLU' objects}
+10:19  up  4:03, 1 user, load averages: 6.64 9.92 9.64

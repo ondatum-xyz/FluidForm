@@ -18,6 +18,25 @@ def probes(v, f):
     t = v[f]
     return np.concatenate([v, t.mean(1), 0.5*(t[:,0]+t[:,1]), 0.5*(t[:,1]+t[:,2]), 0.5*(t[:,2]+t[:,0])])
 
+def _keys(v, f):
+    t = np.round(v[f] * 1e4).astype(np.int64).reshape(len(f), 3, 3)
+    t = np.sort(t.view([("", np.int64)] * 3).reshape(len(f), 3), axis=1)
+    return set(map(bytes, np.ascontiguousarray(t).view(np.uint8).reshape(len(f), -1)))
+_K0 = None
+def new_tri_dev(v, f):
+    """max |grid sdf| at the probes of output triangles that are not input triangles"""
+    global _K0
+    if _K0 is None: _K0 = _keys(V0, F0)
+    t = np.round(v[f] * 1e4).astype(np.int64).reshape(len(f), 3, 3)
+    t = np.sort(t.view([("", np.int64)] * 3).reshape(len(f), 3), axis=1)
+    b = np.ascontiguousarray(t).view(np.uint8).reshape(len(f), -1)
+    new = np.array([bytes(r) not in _K0 for r in b])
+    if not new.any(): return 0.0, 0.0, 0
+    tt = v[f[new]]
+    p = np.concatenate([tt.mean(1), 0.5*(tt[:,0]+tt[:,1]), 0.5*(tt[:,1]+tt[:,2]), 0.5*(tt[:,2]+tt[:,0])])
+    d = np.abs(tri(p))
+    return d.max(), (d > TOL).mean(), int(new.sum())
+
 def stats(v, f):
     p = probes(v, f)
     nv = len(v)
@@ -27,7 +46,8 @@ def stats(v, f):
     e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
     _, cnt = np.unique(e, axis=0, return_counts=True)
     nonman = int((cnt != 2).sum())
-    return dict(tris=len(f), grid_max=dg.max(), grid_vert=dg[:nv].max(), grid_p99=np.percentile(dg, 99), grid_frac=(dg > TOL).mean(), true_max=dt.max(), true_vert=dt[:nv].max(),
+    nmax, nfrac, nnew = new_tri_dev(v, f)
+    return dict(nmax=nmax, nfrac=nfrac, nnew=nnew, tris=len(f), grid_max=dg.max(), grid_vert=dg[:nv].max(), grid_p99=np.percentile(dg, 99), grid_frac=(dg > TOL).mean(), true_max=dt.max(), true_vert=dt[:nv].max(),
                 true_p99=np.percentile(dt, 99), watertight=tm.is_watertight, wind=tm.is_winding_consistent,
                 euler=tm.euler_number, bad_edges=nonman)
 
@@ -42,7 +62,7 @@ def run(label, fn):
     w, c = time.perf_counter() - w0, time.process_time() - c0
     s = stats(np.asarray(v, np.float64), np.asarray(f, np.int64))
     print(f"{label:38s} wall {w:7.2f}s cpu {c:7.2f}s tris {s['tris']:7d}  |sdf| max true {s['true_max']:.4f} (verts {s['true_vert']:.4f}, p99 {s['true_p99']:.4f})  "
-          f"GRID max verts {s['grid_vert']:.4f} all {s['grid_max']:.4f} p99 {s['grid_p99']:.4f} >tol {100*s['grid_frac']:.2f}%  watertight {s['watertight']} wind {s['wind']} euler {s['euler']} bad_edges {s['bad_edges']}  load {l0:.1f}", flush=True)
+          f"NEWTRI grid max {s['nmax']:.4f} >tol {100*s['nfrac']:.2f}% ({s['nnew']} new)  GRID max verts {s['grid_vert']:.4f} all {s['grid_max']:.4f} p99 {s['grid_p99']:.4f} >tol {100*s['grid_frac']:.2f}%  watertight {s['watertight']} wind {s['wind']} euler {s['euler']} bad_edges {s['bad_edges']}  load {l0:.1f}", flush=True)
     return s
 
 base = run("input (marching cubes)", lambda: (V0, F0))
@@ -77,7 +97,7 @@ def meshopt(err, t=0, opts=None):
     return go
 
 for mult in (1.0, 2.0):
-    t = int(target * mult)
+    t = int(min(target * mult, 0.95 * len(F0)))
     run(f"fast-simplification @{mult}x ff tris", lambda: fast(t))
     run(f"pymeshlab qec topo @{mult}x", meshlab(t, True))
     run(f"pyfqmr @{mult}x", lambda: fqmr(t))

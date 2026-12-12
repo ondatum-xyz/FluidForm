@@ -1,0 +1,39 @@
+load arm64 (9.4453125, 10.94921875, 9.953125) ncpu 10
+grid (120, 40, 40) solid 179360
+level0 ne=179360 threaded=False: max rel err 0.00e+00
+level0 ne=179360 threaded=True: max rel err 3.09e-16
+level0 numpy   : wall/cpu ms per apply 19.24 / 19.02
+level0 rust 1T : wall/cpu ms per apply 15.85 / 15.35
+level0 rust 2T : wall/cpu ms per apply 15.21 / 25.91
+level0 rust 4T : wall/cpu ms per apply 8.28 / 25.19
+level0 rust 8T : wall/cpu ms per apply 6.61 / 30.41
+level1 ne=22640 threaded=False: max rel err 0.00e+00
+level1 ne=22640 threaded=True: max rel err 2.49e-16
+level1 numpy   : wall/cpu ms per apply 5.36 / 5.33
+level1 rust 1T : wall/cpu ms per apply 3.88 / 3.83
+level1 rust 2T : wall/cpu ms per apply 9.23 / 16.43
+level1 rust 4T : wall/cpu ms per apply 7.28 / 24.03
+level1 rust 8T : wall/cpu ms per apply 6.97 / 24.60
+solve[numpy] wall 3.050s cpu 3.020s  apply calls 122 apply wall 1.538s  iters 11 maxdisp 1.980913792e-01 load 9.9
+solve[rust1] wall 2.388s cpu 2.361s  apply calls 122 apply wall 1.023s  iters 11 maxdisp 1.980913792e-01 load 9.6
+solve[rust] wall 1.943s cpu 4.656s  apply calls 122 apply wall 0.693s  iters 11 maxdisp 1.980913792e-01 load 9.6
+solve[numpy] wall 2.687s cpu 2.657s  apply calls 122 apply wall 1.406s  iters 11 maxdisp 1.980913792e-01 load 9.3
+solve[rust1] wall 2.268s cpu 2.242s  apply calls 122 apply wall 0.971s  iters 11 maxdisp 1.980913792e-01 load 9.3
+solve[rust] wall 1.920s cpu 4.697s  apply calls 122 apply wall 0.628s  iters 11 maxdisp 1.980913792e-01 load 8.8
+         15740 function calls (15718 primitive calls) in 2.533 seconds
+
+   Ordered by: internal time
+   List reduced from 248 to 8 due to restriction <8>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      122    1.128    0.009    1.313    0.011 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/agent-a42d8accc93982a45/fluidform/physics/fea.py:244(apply)
+        1    0.472    0.472    0.472    0.472 {built-in method scipy.sparse.linalg._dsolve._superlu.gstrf}
+        2    0.265    0.133    0.352    0.176 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/agent-a42d8accc93982a45/fluidform/physics/fea.py:326(coarsen)
+       71    0.203    0.003    0.249    0.004 /private/tmp/claude-501/s/935745381185/scratchpad/venv-kern/lib/python3.12/site-packages/numpy/_core/einsumfunc.py:1144(bmm_einsum)
+       72    0.130    0.002    0.130    0.002 {built-in method numpy._core._multiarray_umath.c_einsum}
+       11    0.064    0.006    0.064    0.006 {method 'solve' of 'SuperLU' objects}
+       44    0.055    0.001    0.953    0.022 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/agent-a42d8accc93982a45/fluidform/physics/fea.py:367(smooth)
+      330    0.051    0.000    0.051    0.000 {method 'reshape' of 'numpy.ndarray' objects}
+
+
+10:18  up  4:02, 1 user, load averages: 8.32 10.59 9.85
