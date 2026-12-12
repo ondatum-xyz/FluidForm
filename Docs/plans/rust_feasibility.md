@@ -140,6 +140,42 @@ A spike workflow built the evaluator as abi3 wheels on GitHub's hosted runners a
 - **On a 4-core runner the single-thread speedup is lower** (2.8–3.6× on the busiest scene on Linux): the ≥3× bar is met with threads everywhere, and on one thread on most platforms.
 - **One setting to change:** the repo's Actions policy allows only GitHub's own actions plus three named ones, so `PyO3/maturin-action` was blocked. The spike runs maturin directly (in the manylinux container on Linux), which works; allowing `PyO3/maturin-action` would simplify the release workflow.
 
+### 2.6 Memory, interactive edits and the heat exchanger (branch `spike/rust-checks`)
+
+**Memory.** NumPy keeps 16–20 full-size float64 temporaries alive while it evaluates a formula: about 250 bytes per point on top of the input. The Rust interpreter needs only the 8-byte output.
+
+| Scene | Points | NumPy peak growth | Rust |
+|---|---|---|---|
+| 50 smooth-unioned shapes | 2M | 428 MB | 15–17 MB |
+| Same | 256³ | 3.6 GB | 130 MB |
+| 120 mixed shapes | 256³ | 4.1 GB | 130 MB |
+
+FluidForm's sampler already evaluates in 1M-point chunks, so the product never hits NumPy's ceiling (about 320³ in 8 GB in one call). The gain is lower memory pressure (about 250 MB per chunk today) and simpler code, not a bigger maximum grid.
+
+**Interactive edits** (change one parameter, re-evaluate a probe or a slice):
+
+| Scene, points | NumPy | Rebuild the tape + Rust, all threads | Cached tape, new parameters + Rust, all threads |
+|---|---|---|---|
+| 50 shapes, 10k | 12.9 ms | 13.6 ms | 2.7 ms |
+| 50 shapes, 100k (a 316² slice) | 137 ms | 22 ms | 12 ms |
+| 120 shapes, 10k | 26 ms | 34 ms | 7.6 ms |
+| 120 shapes, 100k | 274 ms | 47 ms | 38 ms |
+
+Building a tape takes 11–26 ms, as long as NumPy takes for a small probe. **A tape cache keyed by structure, with parameters passed separately (as WGSL already does with `P[b + o]`), is required** for Rust to help small interactive queries. A 70-line prototype works and stays bitwise equal, but stops parameter arithmetic folding, making tapes 11–23% longer and evaluation 25–40% slower than a folded tape. The fix is a parameter-table operand in Rust and a scalar pre-pass for parameter-only expressions.
+
+**The heat exchanger, traced** (plan E3's value). Its formulas, rewritten in the formula vocabulary, all lower onto the existing tape with no new instructions, and match the original NumPy bit for bit on 1M points per part.
+
+| Formula, 1M points | NumPy original | Traced, on NumPy | Rust, 1 thread | Rust, all threads |
+|---|---|---|---|---|
+| Plug-finding scan part | 0.43 s | 0.38 s | 0.17 s (2.5×) | 0.034 s (13×) |
+| Wall part | 0.32 s | 0.34 s | 0.17 s (1.9×) | 0.031 s (10×) |
+| Housing part | 0.30 s | 0.30 s | 0.11 s (2.8×) | 0.023 s (13×) |
+| Gyroid core alone | 0.054 s | 0.052 s | 0.048 s (1.1×) | 0.008 s (7×) |
+
+- Tracing alone gains nothing: the traced formula on NumPy runs at the same speed. The gain is all Rust's.
+- The plugs, not the gyroid, dominate. On one thread the gyroid gains almost nothing, because its `sin` and `cos` run at the same speed in Rust as in NumPy.
+- Estimated for the whole 110 s CPU-only build: about 40 s on one thread, about 10 s on all cores. Scaled from these measurements, not a measured full build.
+
 ## 3. What Rust is not needed for
 
 Of the eight largest waits measured, five are fixed or mostly fixed without Rust (2.3):
@@ -196,7 +232,7 @@ Python interpreter overhead was never the problem: it is under 1% for batches of
 | 1 | **Python fixes** from `spike/python-fixes`, as PRs: the feature-size check (plus `edt` as an optional dependency), the orientation search, the multigrid coarse solve, the GPU point evaluation, 3MF template formatting and parallel compression | 3–4 days | – |
 | 2 | **Finish E2** (#343, #344, then E2.3–E2.6) | as planned | – |
 | 3 | **E3:** `CustomSDF` from one traced function; convert the heat exchanger's formulas | 2–3 days | 2 |
-| 4 | **E4a:** `ir/tape.py` and the Rust evaluator in a `fluidform._core` extension built with maturin; the NumPy path stays the default; the wheel matrix in the release workflow (allow `PyO3/maturin-action`, or keep running maturin directly) | 1.5–2 weeks | 2 |
+| 4 | **E4a:** `ir/tape.py` (with a structure-keyed cache and parameters passed separately, 2.6) and the Rust evaluator in a `fluidform._core` extension built with maturin; the NumPy path stays the default; the wheel matrix in the release workflow (allow `PyO3/maturin-action`, or keep running maturin directly) | 1.5–2 weeks | 2 |
 | 5 | **E4b:** buffer opcodes for GridSDF, point sets and fields; differential fuzzing of Rust against NumPy on random trees; default to Rust where the wheel is installed | 1.5–2 weeks | 3, 4 |
 | 6 | **Simplification in Rust**, after checking whether skipping it on lattices is enough | 1–2 weeks | 4 |
 | 7 | **Fold in the prototyped kernels** if still worth it after step 1: marching cubes and weld, the 3MF formatter, the FEA operator | 1–2 weeks | 4 |
