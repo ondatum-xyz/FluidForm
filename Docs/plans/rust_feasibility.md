@@ -176,6 +176,27 @@ Building a tape takes 11–26 ms, as long as NumPy takes for a small probe. **A 
 - The plugs, not the gyroid, dominate. On one thread the gyroid gains almost nothing, because its `sin` and `cos` run at the same speed in Rust as in NumPy.
 - Estimated for the whole 110 s CPU-only build: about 40 s on one thread, about 10 s on all cores. Scaled from these measurements, not a measured full build.
 
+### 2.7 The GPU host: wgpu-py against Rust's wgpu (branch `spike/native-wgpu`)
+
+FluidForm's own kernels (a 50-shape smooth union and a gyroid lattice), run through FluidForm, through wgpu-py with reused buffers, and from Rust on wgpu 29 (the core wgpu-py bundles) and wgpu 31. All results bit-identical. Best-of, milliseconds, the two scenes separated by a slash:
+
+| Operation | FluidForm | wgpu-py, buffers reused | Rust, wgpu 29 | Rust, wgpu 31 |
+|---|---|---|---|---|
+| Start-up to a device | 330–390 | same | 17–26 | 26–33 |
+| Pipeline, shader never compiled before | 145–524 | same | 90–464 | 76–440 |
+| Evaluate 1k points | 2.05 / 2.04 | 1.64 / 1.88 | 1.24 / 1.60 | 0.27 / 0.26 |
+| Evaluate 4M points | 47 / 35 | 34 / 37 | 30 / 19 | 25 / 18 |
+| 200 calls of 10k points | 668 / 419 | 389 / 547 | 330 / 334 | 103 / 102 |
+| Grid 256³ | 62 / 25 | 43 / 9.1 | 48 / 9.8 | 48 / 9.8 |
+
+- **The ~1.5 ms floor on every small call is not Python.** wgpu 29's Metal backend polls a finished command buffer with a 1 ms sleep (`wgpu-hal` 29.0.4, `metal/device.rs`, checked); wgpu 30 and later wait on a condition variable. Rust on wgpu 29 shows the same floor. wgpu-py will get the fix free when it bundles wgpu-native 30 or later (wgpu-native is still on 29).
+- **Python's own cost is 0.3–0.4 ms per call**; FluidForm's wrapper adds 0.4–1.5 ms more (new buffers, a temporary readback buffer, a second copy), all fixable in Python.
+- **Start-up:** about 300 ms of wgpu-py's 330–390 ms is cffi parsing wgpu-native's C header at run time (see 2.3). Precompiled bindings upstream would remove it.
+- **Shader compilation** costs the same from Rust: Apple's Metal compiler dominates, and macOS already caches compiled shaders per user. No pipeline cache is reachable on Metal from either side. Keeping the emitted WGSL text stable for a given structure is what lets the macOS cache hit.
+- **Large jobs** gain nothing from a native host.
+
+**For the heat-exchanger build's 194 calls a native host would save 0.3–0.5 s, and about 0.3 s per process.** Python-side buffer reuse, batching, and the next wgpu-py would come within about 0.3 ms per call and 30 ms per process of it. **Moving the GPU host to Rust is not justified on performance,** and it would drag the viewer and controls panel with it.
+
 ## 3. What Rust is not needed for
 
 Of the eight largest waits measured, five are fixed or mostly fixed without Rust (2.3):
@@ -208,7 +229,7 @@ Python interpreter overhead was never the problem: it is under 1% for batches of
 **What they would buy that S1 doesn't:**
 - **Browser use:** FluidForm doesn't run in Pyodide today anyway (wgpu-py has no WebAssembly build and its browser backend is a stub), and the WGSL it emits is already WebGPU code a browser can run. S1's evaluator can be compiled to WebAssembly if its core stays free of PyO3.
 - **Use from Rust:** nothing in the repo or its issues asks for it.
-- **Dropping wgpu-py:** it lags upstream wgpu by about two major versions (wgpu-native 29 against wgpu 31) and costs some start-up time. Replacing it means owning the window and UI stack.
+- **Dropping wgpu-py:** it lags upstream wgpu by about two major versions (wgpu-native 29 against wgpu 31) and costs about 0.3 s of start-up per process and 0.3–0.4 ms per call (2.7). Replacing it means owning the window and UI stack for, at most, those savings.
 
 ## 5. The cost of S1
 
@@ -239,7 +260,7 @@ Python interpreter overhead was never the problem: it is under 1% for batches of
 
 Steps 4–7 are S1: about 5–8 person-weeks of Rust (the architecture estimate of 8–12 for S1 also counts tracing the sections and contingency). Each step keeps the library releasable, and each Rust step is optional until its benchmark and differential checks pass.
 
-**Upstream, worth an issue:** wgpu-py parses its C header at run time (cffi in-line mode), costing about 0.4 s per process; a precompiled cffi module would remove it.
+**Upstream, worth an issue:** wgpu-py parses its C header at run time (cffi in-line mode), costing about 0.3–0.4 s per process; a precompiled cffi module would remove it. And upgrade wgpu when it bundles wgpu-native 30 or later, which removes a 1 ms sleep from every small GPU call on Metal.
 
 ## Branches
 
