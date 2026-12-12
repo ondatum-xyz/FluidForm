@@ -292,6 +292,8 @@ def _register_test_kinds():
     def vocab(p, s, mode):
         if mode == 0:
             return F.ir_round(p.x / s) + F.fract(p.y * s) + F.acos(F.clamp(p.z * 0.3, -1.0, 1.0))
+        if mode == 2:                         # ir_round alone, so the halves check is exact
+            return F.ir_round(p.x / s)
         cell = p - F.ir_round(p / s) * s      # vector ir_round
         return F.length(cell) + F.length(F.fract(p / s)) - 0.1 * s
     return bent, shell
@@ -427,11 +429,12 @@ def test_static_and_kinds():
             err = np.abs(got - want)
             ok = bool(np.isfinite(want).all()) and bool((err <= 2e-4 + 2e-5 * np.abs(want)).all())
             check(f"NumPy vs WGSL: {label}", ok, f"max err {err.max():.1e}")
-        got = gpu(_Vocab(0.5, 0), halves, lib)
-        want = numpy_eval.evaluate(_Vocab(0.5, 0), halves)
+        # ir_round alone, compared exactly: acos's accuracy varies by adapter (WGSL allows thousands
+        # of ulp; WARP's acos(0) is 7e-5 off), so it must not share this check. x / 0.5 is exact in f32.
+        got = gpu(_Vocab(0.5, 2), halves, lib)
+        want = numpy_eval.evaluate(_Vocab(0.5, 2), halves)
         check("ir_round on the GPU takes halves away from zero, as NumPy does (WGSL round would give 0 and 2)",
-              np.allclose(got, want, rtol=0, atol=1e-6) and list(np.round(got[:4] - np.float32(math.pi / 2), 5)) == [1, 2, -1, -2],
-              f"{got}")
+              list(got) == list(want) == [1.0, 2.0, -1.0, -2.0, 3.0], f"{got}")
 
 
 if __name__ == "__main__":
