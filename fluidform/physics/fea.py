@@ -360,13 +360,23 @@ class _Level:
 class _Multigrid:
     """A geometric multigrid V-cycle, used as the conjugate-gradient preconditioner."""
 
-    COARSEST = 6000   # elements: below this the level is solved directly
+    COARSEST = int(__import__("os").environ.get("FF_MG_COARSEST", 6000))   # elements: below this the level is solved directly
+    # Keep coarsening below COARSEST (down to COARSEST_3D elements) while all
+    # three axes still halve: the direct solve is refactored on every topology
+    # iteration and splu's cost grows fast with size. A plate (an axis two voxels
+    # thick) stops at COARSEST: coarser 2D-ish levels slow its CG a lot.
+    COARSEST_3D = int(__import__("os").environ.get("FF_MG_COARSEST_3D", 500))
+    COARSE_SOLVER = __import__("os").environ.get("FF_MG_COARSE", "splu:MMD_AT_PLUS_A")
 
     def __init__(self, sysm: _System, grid: VoxelGrid, stiffness, fixed_nodes, nu):
         self.levels = [_Level.__new__(_Level)]
         top = self.levels[0]
         top.sys, top.shape, top.node_shape, top.cell = sysm, grid.shape, grid.node_shape, grid.cell
-        while len(self.levels[-1].sys.scale) > self.COARSEST and max(self.levels[-1].shape) > 2:
+        def more(L):
+            ne = len(L.sys.scale)
+            return max(L.shape) > 2 and (ne > self.COARSEST
+                                         or (ne > self.COARSEST_3D and min(L.shape) > 2))
+        while more(self.levels[-1]):
             self.levels.append(self.levels[-1].coarsen(nu))
         self._factor()
 
@@ -380,7 +390,21 @@ class _Multigrid:
         K = sp.coo_matrix((vals, (rows, cols)), shape=(s.ndof, s.ndof)).tocsc()
         self.cfree = np.nonzero(s.free)[0]
         Kf = K[self.cfree][:, self.cfree].tocsc()
-        self.lu = spla.splu(Kf) if len(self.cfree) else None
+        self.lu = None
+        if len(self.cfree):
+            kind = self.COARSE_SOLVER
+            if kind == "splu":
+                self.lu = spla.splu(Kf)
+            elif kind.startswith("splu:"):
+                self.lu = spla.splu(Kf, permc_spec=kind[5:])
+            elif kind == "cholmod":
+                from sksparse.cholmod import cholesky
+                f = cholesky(Kf)
+                self.lu = type("F", (), {"solve": staticmethod(f)})()
+            elif kind == "dense":
+                import scipy.linalg as sla
+                c = sla.cho_factor(Kf.toarray())
+                self.lu = type("F", (), {"solve": staticmethod(lambda b: sla.cho_solve(c, b))})()
 
     def _cycle(self, lvl, b):
         L = self.levels[lvl]
