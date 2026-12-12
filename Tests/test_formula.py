@@ -131,6 +131,15 @@ def test_errors():
 Q = (0.0, math.sin(0.4), 0.0, math.cos(0.4))
 #: per converted node class: instances with representative parameters
 CASES = {
+    n.Sphere: [n.Sphere(1.2)],
+    n.Box: [n.Box((0.8, 0.5, 1.1))],
+    n.Slab: [n.Slab(0.4)],
+    n.RoundCone: [n.RoundCone(0.9, 0.3, 1.6)],
+    n.Cone: [n.Cone(1.0, 0.4, 1.8)],
+    n.Pyramid: [n.Pyramid(1.6, 1.4)],
+    n.HexPrism: [n.HexPrism(0.9, 1.4)],
+    n.Octahedron: [n.Octahedron(1.3)],
+    n.CutSphere: [n.CutSphere(1.2, 0.4)],
     n.Torus: [n.Torus(1.0, 0.3)],
     n.Cylinder: [n.Cylinder(0.8, 1.5)],
     n.Pipe: [n.Pipe(1.5, 0.8, 0.2)],

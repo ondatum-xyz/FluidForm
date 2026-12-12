@@ -1,5 +1,6 @@
-"""Traced SDF spike (Docs/plans/traced_sdf_spike.md): NumPy evaluation time of the converted
-nodes, before vs after, in one process, alternating call by call.
+"""Traced SDF formulas (Docs/plans/traced_sdf_spike.md): NumPy evaluation time of the converted
+nodes, before vs after, in one process, alternating call by call. ``python ... . /tmp/base 40 Sphere Box``
+times only the named rows.
 
     git archive origin/main fluidform | tar -x -C /tmp/base && mv /tmp/base/fluidform /tmp/base/fluidform_base
     python Tests/bench_traced_sdf_numpy.py . /tmp/base 40
@@ -28,10 +29,16 @@ def cases(n):
             "Transform (of a Sphere)": n.Transform(n.Sphere(1.0), (0.1, 0.2, 0.3), Q),
             "Thread (external)": n.Thread(1.0, 1.5, 0.3, 0.02, 0.15, True),
             "Thread (internal)": n.Thread(1.0, 1.5, 0.3, 0.02, 0.15, False),
-            "Sphere (the operators' child, unchanged)": n.Sphere(1.0)}
+            # E2.2
+            "Sphere": n.Sphere(1.0), "Box": n.Box((0.8, 0.5, 1.1)), "Slab": n.Slab(0.4),
+            "RoundCone": n.RoundCone(0.9, 0.3, 1.6), "Cone": n.Cone(1.0, 0.4, 1.8),
+            "Pyramid": n.Pyramid(1.6, 1.4), "HexPrism": n.HexPrism(0.9, 1.4),
+            "Octahedron": n.Octahedron(1.3), "CutSphere": n.CutSphere(1.2, 0.4)}
 
 
 A, B = cases(nb), cases(nn)
+if len(sys.argv) > 4:
+    A = {k: v for k, v in A.items() if k in sys.argv[4:]}
 pts = np.random.default_rng(7).uniform(-2.0, 2.0, (2_000_000, 3))
 R = int(sys.argv[3])
 res = {}

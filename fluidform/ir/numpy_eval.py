@@ -45,16 +45,6 @@ def _rotate(v, q):
     return F.as_array(formulas.rotate(F.as_vec(v), F.as_vec(q)), len(v))
 
 
-def _sphere(node, p):
-    return np.linalg.norm(p, axis=1) - node.radius
-
-
-def _box(node, p):
-    d = np.abs(p) - np.asarray(node.half)
-    return (np.linalg.norm(np.maximum(d, 0.0), axis=1)
-            + np.minimum(d.max(axis=1), 0.0))
-
-
 def _ls_gyroid(x, y, z):
     return np.sin(x) * np.cos(y) + np.sin(y) * np.cos(z) + np.sin(z) * np.cos(x)
 
@@ -223,100 +213,6 @@ def _grid_sdf(node, p):
         q = np.abs(p - (gmin + gmax) * 0.5) - (gmax - gmin) * 0.5
         outside = np.linalg.norm(np.maximum(q, 0.0), axis=1) + node.margin
     return np.where(inside, d, outside)
-
-
-
-
-def _round_cone(node, p):
-    r1, r2, h = node.r1, node.r2, node.height
-    py = p[:, 1] + h * 0.5
-    b = (r1 - r2) / h
-    a = np.sqrt(max(1.0 - b * b, 0.0))
-    qx = np.hypot(p[:, 0], p[:, 2])
-    k = qx * (-b) + py * a
-    return np.where(k < 0.0, np.hypot(qx, py) - r1,
-                    np.where(k > a * h, np.hypot(qx, py - h) - r2, qx * a + py * b - r1))
-
-
-def _cone(node, p):
-    r1, r2, h = node.r1, node.r2, node.height * 0.5
-    qx, qy = np.hypot(p[:, 0], p[:, 2]), p[:, 1]
-    k1 = np.array([r2, h])
-    k2 = np.array([r2 - r1, 2.0 * h])
-    cax = qx - np.minimum(qx, np.where(qy < 0.0, r1, r2))
-    cay = np.abs(qy) - h
-    t = np.clip(((k1[0] - qx) * k2[0] + (k1[1] - qy) * k2[1]) / (k2 @ k2), 0.0, 1.0)
-    cbx = qx - k1[0] + k2[0] * t
-    cby = qy - k1[1] + k2[1] * t
-    s = np.where((cbx < 0.0) & (cay < 0.0), -1.0, 1.0)
-    return s * np.sqrt(np.minimum(cax * cax + cay * cay, cbx * cbx + cby * cby))
-
-
-def _pyramid(node, p):
-    h = node.height
-    b = max(node.base, 1e-6)
-    inv_b = 1.0 / b
-    h_n = h * inv_b
-    px = np.abs(p[:, 0] * inv_b)
-    py = (p[:, 1] + h * 0.5) * inv_b
-    pz = np.abs(p[:, 2] * inv_b)
-    m2 = h_n * h_n + 0.25
-    swap = pz > px
-    px, pz = np.where(swap, pz, px), np.where(swap, px, pz)
-    px = px - 0.5
-    pz = pz - 0.5
-    qx = pz
-    qy = h_n * py - 0.5 * px
-    qz = h_n * px + 0.5 * py
-    s = np.maximum(-qx, 0.0)
-    t = np.clip((qy - 0.5 * pz) / (m2 + 0.25), 0.0, 1.0)
-    a = m2 * (qx + s) ** 2 + qy * qy
-    bv = m2 * (qx + 0.5 * t) ** 2 + (qy - m2 * t) ** 2
-    d2 = np.where(np.minimum(qy, -qx * m2 - qy * 0.5) <= 0.0, np.minimum(a, bv), 0.0)
-    sign = np.where(np.maximum(qz, -py) < 0.0, -1.0, 1.0)
-    d = np.sqrt((d2 + qz * qz) / m2) * sign
-    d = np.where(py < 0.0,
-                 np.sqrt(np.maximum(px, 0.0) ** 2 + np.maximum(pz, 0.0) ** 2 + py * py),
-                 np.where(d < 0.0, np.maximum(d, -py), d))
-    return d * b
-
-
-def _hex_prism(node, p):
-    kx, ky, kz = -0.8660254, 0.5, 0.57735027
-    qx, qz = np.abs(p[:, 0]), np.abs(p[:, 2])
-    dot_val = np.minimum(kx * qx + ky * qz, 0.0)
-    qx = qx - 2.0 * dot_val * kx
-    qz = qz - 2.0 * dot_val * ky
-    r = node.radius
-    dx = np.hypot(qx - np.clip(qx, -kz * r, kz * r), qz - r) * np.where(qz - r > 0.0, 1.0, -1.0)
-    return formulas.box2(dx, np.abs(p[:, 1]) - node.height * 0.5)
-
-
-def _octahedron(node, p):
-    q = np.abs(p)
-    s = node.size
-    m = q.sum(axis=1) - s
-
-    def edge(a, b, c):
-        k = np.clip(0.5 * (c - b + s), 0.0, s)
-        return np.sqrt(a * a + (b - s + k) ** 2 + (c - k) ** 2)
-
-    return np.where(3.0 * q[:, 0] < m, edge(q[:, 0], q[:, 1], q[:, 2]),
-                    np.where(3.0 * q[:, 1] < m, edge(q[:, 1], q[:, 2], q[:, 0]),
-                             np.where(3.0 * q[:, 2] < m, edge(q[:, 2], q[:, 0], q[:, 1]),
-                                      m * 0.57735027)))
-
-
-
-def _cut_sphere(node, p):
-    r, h = node.radius, node.cut_height
-    w = np.sqrt(r * r - h * h)
-    qx, qy = np.hypot(p[:, 0], p[:, 2]), p[:, 1]
-    s = (h - r) * qx * qx + w * w * (h + r - 2.0 * qy)
-    return np.where(s < 0.0, np.hypot(qx, qy) - r,
-                    np.where(qx < w, h - qy, np.hypot(qx - w, qy - h)))
-
-
 
 
 
@@ -647,15 +543,12 @@ def _custom(node, p):
 
 
 _EVAL = {
-    n.Sphere: _sphere, n.Box: _box, n.GridLattice: _grid_lattice,
+    n.GridLattice: _grid_lattice,
     n.Twist: _twist, n.Shear: _shear,
     n.FieldThickness: _field_thickness, n.FieldBlend: _field_blend,
     n.Bend: _bend, n.Finish: _finish, n.Roughen: _roughen, n.Displace: _displace, n.Tile: _tile, n.PatternLinear: _pattern_linear,
     n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
     n.Shell: _shell, n.Custom: _custom,
-    n.RoundCone: _round_cone, n.Cone: _cone, n.Pyramid: _pyramid,
-    n.HexPrism: _hex_prism, n.Octahedron: _octahedron,
-    n.CutSphere: _cut_sphere,
 }
 # The traced formulas (fluidform.ir.formulas): the same functions emit the WGSL.
 _EVAL.update({t: f.numpy_leaf for t, f in F.LEAVES.items()})
@@ -768,13 +661,6 @@ def _fluid_set(node, p):
 
 
 _EVAL[n.FluidSet] = _fluid_set
-
-
-def _slab(node, p):
-    return np.abs(p[:, 1]) - node.half
-
-
-_EVAL[n.Slab] = _slab
 
 
 def _gizmo_arrow(p, axis, base, h, r):
