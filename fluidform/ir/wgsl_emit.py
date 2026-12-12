@@ -167,21 +167,6 @@ fn ir_ls_split_p(sp: vec3<f32>) -> f32 {
          - 0.4 * (c2.x + c2.y + c2.z);
 }
 
-fn ir_thread_radial(p: vec3<f32>, major_r: f32, pitch: f32, taper: f32, depth: f32) -> f32 {
-    let two_pi = 6.283185307179586;
-    var phi = atan2(p.z, p.x) - (two_pi / pitch) * p.y;
-    phi = phi - two_pi * floor(phi / two_pi + 0.5);
-    return length(p.xz) - (major_r + taper * p.y - depth * (abs(phi) / 3.141592653589793));
-}
-
-fn ir_sd_thread_external(p: vec3<f32>, major_r: f32, half_len: f32, pitch: f32, taper: f32, depth: f32) -> f32 {
-    return max(ir_thread_radial(p, major_r, pitch, taper, depth), abs(p.y) - half_len);
-}
-
-fn ir_sd_thread_internal(p: vec3<f32>, major_r: f32, half_len: f32, pitch: f32, taper: f32, depth: f32) -> f32 {
-    return max(-ir_thread_radial(p, major_r, pitch, taper, depth), abs(p.y) - half_len);
-}
-
 fn ir_sd_round_cone(p: vec3<f32>, r1: f32, r2: f32, h: f32) -> f32 {
     let qy = p.y + h * 0.5;
     let b = (r1 - r2) / h;
@@ -359,11 +344,6 @@ fn ir_soft_abs(x: f32, e: f32) -> f32 {
     let a = abs(x);
     if (e > 1e-6 && a < e) { return 0.5 * (x * x / max(e, 1e-6) + e); }
     return a;
-}
-
-// C round(): halves away from zero (WGSL's round() goes to even)
-fn ir_round(x: f32) -> f32 {
-    return select(1.0, -1.0, x < 0.0) * floor(abs(x) + 0.5);
 }
 """ + HELPERS + "\n// Generated from fluidform.ir.formulas (formula.wgsl_library)\n" + F.wgsl_library()
 
@@ -750,8 +730,6 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
             args.append(_vecn(k, size))
             k += size
         fn = _PRIMITIVE[t]
-        if t is n.Thread and not node.external:
-            fn = "ir_sd_thread_internal"
         out.append(f"{sig} {{ return {fn}(p, {', '.join(args)}); }}\n")
         return name, k
     if t in F.MAPS:
@@ -761,6 +739,25 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
             k += size
         child, end = _emit(node.child, k, counter, out, prefix)
         out.append(f"{sig} {{ return {child}({F.MAPS[t].name}(p, {', '.join(args)}), b); }}\n")
+        return name, end
+    if t in F.SCALE_MAPS or t in F.UNARIES:
+        args, k = [], o
+        for _, size in node.PARAMS:
+            args.append(_vecn(k, size))
+            k += size
+        child, end = _emit(node.child, k, counter, out, prefix)
+        if t in F.SCALE_MAPS:   # the library function returns vec4(q, fac)
+            out.append(f"{sig} {{\n    let m = {F.SCALE_MAPS[t].name}({', '.join(['p'] + args)});\n"
+                       f"    return {child}(m.xyz, b) * m.w;\n}}\n")
+        else:
+            out.append(f"{sig} {{ return {F.UNARIES[t].name}({', '.join([f'{child}(p, b)'] + args)}); }}\n")
+        return name, end
+    if t in F.STATIC_NODES:   # static mode: the formula traced for this node's static values
+        end, kids = o + node.n_params, []
+        for c in node.children():
+            name_c, end = _emit(c, end, counter, out, prefix)
+            kids.append(name_c)
+        out.append(F.STATIC_NODES[t].node_wgsl(node, name, o, kids))
         return name, end
     if t in (n.FieldThickness, n.FieldBlend):
         kids = []
@@ -1057,7 +1054,6 @@ _LEVEL_SET = {
 }
 
 _PRIMITIVE = {
-    n.Thread: "ir_sd_thread_external",
     n.RoundCone: "ir_sd_round_cone", n.Cone: "ir_sd_cone", n.Pyramid: "ir_sd_pyramid",
     n.HexPrism: "ir_sd_hex_prism", n.Octahedron: "ir_sd_octahedron",
     n.CutSphere: "ir_sd_cut_sphere",

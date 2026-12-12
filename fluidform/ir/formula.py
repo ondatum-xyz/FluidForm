@@ -20,16 +20,38 @@ test on parameters during NumPy evaluation) only the side taken is computed.
 A Python ``if`` (or ``and``/``or``/``not``) on a traced value raises
 :class:`TraceError`. A Python loop unrolls.
 
-Formulas register with :func:`leaf` (a primitive: ``fn(p, *params) -> f32``),
-:func:`blend` (a boolean: ``fn(d1, d2, k) -> f32``) or :func:`point_map` (a
-domain operator: ``fn(p, *params) -> vec3``, the child is evaluated at the
-result), and shared pieces with :func:`helper` (emitted as their own WGSL
-function and called by name). The definitions live in
+Formulas register with a *kind*, which says how the node's children combine
+with the formula:
+
+- :func:`leaf`, a primitive: ``fn(p, *params) -> f32``;
+- :func:`blend`, a boolean: ``fn(d1, d2, k) -> f32`` on the children's distances;
+- :func:`point_map`, a domain operator: ``fn(p, *params) -> vec3``, the point
+  the child is evaluated at;
+- :func:`map_scale`, a domain operator that also rescales the child's
+  distance: ``fn(p, *params) -> (q, fac)``, the node's distance is
+  ``child(q) * fac``;
+- :func:`unary`, a function of the one child's distance: ``fn(d, *params) -> f32``.
+
+Shared pieces register with :func:`helper` (emitted as their own WGSL function
+and called by name).
+
+**Library mode and static mode.** A node class without ``STATIC`` fields gets
+one WGSL library function per formula (``ir_sd_torus(p, major, minor)``),
+which the emitter calls with the parameters read from ``P[b + o]``. A node
+class with ``STATIC`` fields is in *static mode*: its formula takes the static
+fields as extra trailing arguments, named as in ``node_cls.STATIC``, after the
+parameters. They are plain Python values in both modes, so a Python ``if`` on
+one is fine. The formula is traced per node, once per combination of static
+values (the node's own part of ``structural_key``), into the node's whole WGSL
+function ``fn <prefix>_nK(p: vec3<f32>, b: u32) -> f32``: the statics are baked
+in, the parameters are read from ``P[b + o]`` and the children are called by
+name (:meth:`Formula.node_wgsl`). The definitions live in
 :mod:`fluidform.ir.formulas`.
 """
 from __future__ import annotations
 
 import builtins
+import re
 import sys
 import types
 
@@ -303,12 +325,45 @@ sqrt = _componentwise("sqrt", np.sqrt)
 sin = _componentwise("sin", np.sin)
 cos = _componentwise("cos", np.cos)
 floor = _componentwise("floor", np.floor)
+acos = _componentwise("acos", np.arccos)
+fract = _componentwise("fract", lambda x: x - np.floor(x))   # WGSL defines fract(x) as x - floor(x)
 exp = _componentwise("exp", np.exp)
 atan2 = _componentwise("atan2", np.arctan2)
 min = _componentwise("min", np.minimum)
 max = _componentwise("max", np.maximum)
 clamp = _componentwise("clamp", np.clip)
 mix = _componentwise("mix", lambda a, b, t: a * (1.0 - t) + b * t)
+
+
+def _c_round(x):
+    return np.sign(x) * np.floor(np.abs(x) + 0.5)
+
+
+def ir_round(x):
+    """C ``round()``: halves away from zero, componentwise on vectors.
+
+    Not WGSL's ``round``, which (like ``np.round``) takes halves to even:
+    ``round(2.5)`` is 2, ``ir_round(2.5)`` is 3. The node formulas were ported
+    with C rounding, so the vocabulary keeps it under its own name. In NumPy it
+    is ``sign(x) * floor(|x| + 0.5)``; traced, a call of the WGSL function
+    ``ir_round`` (:data:`NATIVE_WGSL`), ``select(1.0, -1.0, x < 0.0) * floor(abs(x) + 0.5)``.
+    The two agree everywhere except the sign of a zero result for ``x = -0.0``."""
+    if isinstance(x, Sym):
+        if x.ty.startswith("vec"):
+            return _mk("vec", x.ty, tuple(_call("ir_round", getattr(x, c)) for c in "xyzw"[:_dim(x.ty)]), None)
+        return _call("ir_round", x)
+    if isinstance(x, NVec):
+        return NVec(_c_round(c) for c in x.c)
+    return _c_round(x)
+
+
+#: Vocabulary functions written in WGSL rather than traced (the head of :func:`wgsl_library`).
+NATIVE_WGSL = """\
+// C round(): halves away from zero (WGSL's round() goes to even)
+fn ir_round(x: f32) -> f32 {
+    return select(1.0, -1.0, x < 0.0) * floor(abs(x) + 0.5);
+}
+"""
 
 
 def length(v):
@@ -406,19 +461,34 @@ def select(f, t, cond):
 
 _PARAM_TY = {1: "f32", 2: "vec2", 3: "vec3", 4: "vec4"}
 
+#: Placeholders in a cached static-mode template: the node's function name,
+#: a slot offset relative to the node's first slot, and a child's function name.
+_FNAME = "\x03"
+_SLOT = re.compile("\x01(\\d+)\x01")
+_CHILD = re.compile("\x02(\\d+)\x02")
+
 
 class Formula:
-    """A registered formula: its Python function, WGSL name and argument types."""
+    """A registered formula: its Python function, WGSL name, kind and argument types.
+
+    ``kind`` is ``"leaf"``, ``"blend"``, ``"map"``, ``"map_scale"``, ``"unary"``
+    or ``"helper"``. ``static`` is the node class's ``STATIC`` field names; when
+    there are any, the formula is in static mode (traced per node, see
+    :meth:`node_wgsl`) and has no library function."""
 
     def __init__(self, fn, wgsl_name, kind, arg_types, node=None):
         self.fn, self.name, self.kind, self.node = fn, wgsl_name, kind, node
         self.arg_types = arg_types          # None for a helper: typed at first symbolic call
         self._wgsl = None
         self.calls: set[str] = set()        # helpers this one calls
+        self.static: tuple[str, ...] = ()
         if node is not None:
             sizes = tuple(s for _, s in node.PARAMS)
             self._params = tuple(name for name, _ in node.PARAMS)
+            self._sizes = sizes
             self._vec = tuple(s > 1 for s in sizes)
+            self.static = tuple(node.STATIC)
+        self._node_cache: dict[tuple, str] = {}
 
     def __call__(self, *args):
         return self.fn(*args)
@@ -439,25 +509,96 @@ class Formula:
     def numpy_map(self, node, p):
         return as_array(self.fn(as_vec(p), *self.numpy_args(node)), len(p))
 
+    def numpy_node(self, node, p, evaluate):
+        """The node's distance at the ``(N, 3)`` points ``p``, any kind, statics passed
+        as plain values; ``evaluate(child, points)`` evaluates a child."""
+        kids = node.children()
+        n_pts = len(p)
+        pv = as_vec(p)
+        args = self.numpy_args(node) + [getattr(node, s) for s in self.static]
+        d = self._compose(pv, args, lambda i, q: evaluate(kids[i], p if q is pv else as_array(q, n_pts)))
+        return as_array(d, n_pts)
+
+    def _compose(self, p, args, child):
+        """The node's distance from the formula, by kind (``child(i, q)``: child ``i`` at ``q``)."""
+        k = self.kind
+        if k == "leaf":
+            return self.fn(p, *args)
+        if k == "map":
+            return child(0, self.fn(p, *args))
+        if k == "map_scale":
+            q, fac = self.fn(p, *args)
+            return child(0, q) * fac
+        if k == "unary":
+            return self.fn(child(0, p), *args)
+        if k == "blend":
+            return self.fn(child(0, p), child(1, p), *args)
+        raise TypeError(f"{self.name}: a {k} has no node rule")
+
     # -- WGSL
     def wgsl(self) -> str:
+        """The library function (library mode only)."""
+        if self.static:
+            raise TypeError(f"{self.name} is in static mode: it is traced per node (node_wgsl)")
         if self._wgsl is None:
             self._wgsl = emit_wgsl(self, self.arg_types)
         return self._wgsl
 
+    def node_wgsl(self, node, fname: str, o: int, children: list[str]) -> str:
+        """Static mode: the whole WGSL function ``fn fname(p: vec3<f32>, b: u32) -> f32`` of
+        ``node``, whose parameters start at slot ``o`` and whose children's functions are
+        ``children``. Traced once per combination of static values, then cached."""
+        key = tuple(getattr(node, s) for s in self.static)
+        text = self._node_cache.get(key)
+        if text is None:
+            text = self._node_cache[key] = self._trace_node(key)
+        text = text.replace(_FNAME, fname)
+        text = _SLOT.sub(lambda m: str(o + int(m[1])), text)
+        return _CHILD.sub(lambda m: children[int(m[1])], text)
 
-#: Registered formulas, in definition order: node class -> Formula
+    def _trace_node(self, statics) -> str:
+        def body(p):
+            args, slot = [], 0
+            for size in self._sizes:
+                args.append(_mk("param", _PARAM_TY[size], (), (slot, size)))
+                slot += size
+            return self._compose(p, args + list(statics),
+                                 lambda i, q: _mk("child", "f32", (_lift(q),), i))
+        out, _, names, t, calls = trace(body, [("p", "vec3")], name_fns=(self.fn,))
+        self.calls |= calls
+        if out.ty != "f32":
+            raise TraceError(f"{self.name}: a {self.kind} must give a distance (f32), got {out.ty}")
+        return _print_function(_FNAME, "p: vec3<f32>, b: u32", out, names, t, {"p", "b"})
+
+
+#: Registered formulas, in definition order: node class -> Formula. The first five
+#: hold library-mode formulas, by kind; STATIC_NODES every static-mode one.
 LEAVES: dict = {}
 BLENDS: dict = {}
 MAPS: dict = {}
-#: WGSL name -> Formula for every function (helpers too), in definition order
+SCALE_MAPS: dict = {}
+UNARIES: dict = {}
+STATIC_NODES: dict = {}
+#: WGSL name -> Formula for every library function (helpers too), in definition order
 FUNCTIONS: dict[str, Formula] = {}
 
 
+def node_formula(node_cls):
+    """The formula registered for ``node_cls`` (any kind or mode), or None."""
+    for reg in (LEAVES, BLENDS, MAPS, SCALE_MAPS, UNARIES, STATIC_NODES):
+        f = reg.get(node_cls)
+        if f is not None:
+            return f
+    return None
+
+
 def _register(f: Formula):
-    if f.name in FUNCTIONS:
+    if f.name in FUNCTIONS or builtins.any(g.name == f.name for g in STATIC_NODES.values()):
         raise ValueError(f"WGSL function {f.name} defined twice")
-    FUNCTIONS[f.name] = f
+    if f.static:
+        STATIC_NODES[f.node] = f
+    else:
+        FUNCTIONS[f.name] = f
     return f
 
 
@@ -466,38 +607,54 @@ def _arg_names(fn):
     return code.co_varnames[:code.co_argcount]
 
 
-def leaf(node_cls, wgsl_name):
-    """Register a primitive: ``fn(p, *params) -> f32``, params in ``node_cls.PARAMS`` order."""
+def _node_kind(kind, registry, lead, node_cls, wgsl_name):
+    """The decorator for one kind: ``lead`` are the leading (name, type) arguments
+    before the parameters (and, in static mode, the static fields)."""
     def deco(fn):
         names = _arg_names(fn)
-        if len(names) != 1 + len(node_cls.PARAMS):
-            raise TypeError(f"{fn.__name__}: wants (p, {', '.join(n for n, _ in node_cls.PARAMS)})")
-        tys = [("p", "vec3")] + [(a, _PARAM_TY[s]) for a, (_, s) in zip(names[1:], node_cls.PARAMS)]
-        f = _register(Formula(fn, wgsl_name, "leaf", tys, node_cls))
-        LEAVES[node_cls] = f
+        n_par, static = len(node_cls.PARAMS), tuple(node_cls.STATIC)
+        want = [nm for nm, _ in lead] + [nm for nm, _ in node_cls.PARAMS] + list(static)
+        if len(names) != len(want) or (static and tuple(names[len(names) - len(static):]) != static):
+            raise TypeError(f"{fn.__name__}: wants ({', '.join(want)})"
+                            + (" (the static fields last, by those names)" if static else ""))
+        tys = [(nm, ty) for nm, (_, ty) in zip(names, lead)]
+        tys += [(a, _PARAM_TY[s]) for a, (_, s) in zip(names[len(lead):len(lead) + n_par], node_cls.PARAMS)]
+        f = _register(Formula(fn, wgsl_name, kind, tys, node_cls))
+        if not f.static:
+            registry[node_cls] = f
         return f
     return deco
+
+
+def leaf(node_cls, wgsl_name):
+    """Register a primitive: ``fn(p, *params) -> f32``, params in ``node_cls.PARAMS`` order
+    (then the ``STATIC`` fields, in static mode)."""
+    return _node_kind("leaf", LEAVES, [("p", "vec3")], node_cls, wgsl_name)
 
 
 def point_map(node_cls, wgsl_name):
     """Register a domain operator: ``fn(p, *params) -> vec3``, the point its child is evaluated at."""
-    def deco(fn):
-        names = _arg_names(fn)
-        tys = [("p", "vec3")] + [(a, _PARAM_TY[s]) for a, (_, s) in zip(names[1:], node_cls.PARAMS)]
-        f = _register(Formula(fn, wgsl_name, "map", tys, node_cls))
-        MAPS[node_cls] = f
-        return f
-    return deco
+    return _node_kind("map", MAPS, [("p", "vec3")], node_cls, wgsl_name)
+
+
+def map_scale(node_cls, wgsl_name):
+    """Register a domain operator that also rescales its child's distance:
+    ``fn(p, *params) -> (q, fac)``; the node's distance is ``child(q) * fac``.
+
+    In library mode the WGSL function returns ``vec4<f32>(q, fac)`` and the node's
+    function is ``let m = name(p, ...); return child(m.xyz, b) * m.w;``."""
+    return _node_kind("map_scale", SCALE_MAPS, [("p", "vec3")], node_cls, wgsl_name)
+
+
+def unary(node_cls, wgsl_name):
+    """Register a function of the one child's distance: ``fn(d, *params) -> f32``
+    (``abs(d) - half``, say); the child is evaluated at the node's own point."""
+    return _node_kind("unary", UNARIES, [("d", "f32")], node_cls, wgsl_name)
 
 
 def blend(node_cls, wgsl_name):
     """Register a boolean: ``fn(d1, d2, k) -> f32`` on the two children's distances."""
-    def deco(fn):
-        names = _arg_names(fn)
-        f = _register(Formula(fn, wgsl_name, "blend", [(a, "f32") for a in names], node_cls))
-        BLENDS[node_cls] = f
-        return f
-    return deco
+    return _node_kind("blend", BLENDS, [("d1", "f32"), ("d2", "f32")], node_cls, wgsl_name)
 
 
 class _Helper(Formula):
@@ -507,6 +664,10 @@ class _Helper(Formula):
         args = tuple(_lift(a) for a in args)
         tys = [(nm, a.ty) for nm, a in zip(_arg_names(self.fn), args)]
         if self.arg_types is None:
+            if _LIBRARY_BUILT:
+                raise TraceError(f"helper {self.name} is first called after the WGSL library was built, so "
+                                 f"it would be missing from the shader: give its argument types, "
+                                 f"@helper({self.name!r}, {', '.join(repr(t) for _, t in tys)})")
             self.arg_types = tys
         elif [t for _, t in self.arg_types] != [t for _, t in tys]:
             raise TraceError(f"{self.name} called with {tys}, first traced with {self.arg_types}")
@@ -517,12 +678,25 @@ class _Helper(Formula):
 
 
 _CALLS: list[set] = []
+#: Set once the library has been printed (wgsl_emit.PRELUDE): a helper first typed
+#: after that (by a static-mode trace) would be missing from the shader.
+_LIBRARY_BUILT = False
 
 
-def helper(wgsl_name):
-    """Register a shared piece: a function of its own in WGSL, typed from its first traced call."""
+def helper(wgsl_name, *arg_types):
+    """Register a shared piece: a function of its own in WGSL.
+
+    It is typed from its first traced call, or by ``arg_types`` (``"f32"``,
+    ``"vec3"`` ...) when given. A helper that only static-mode formulas call
+    needs ``arg_types``: they are traced after the library is built."""
     def deco(fn):
-        return _register(_Helper(fn, wgsl_name, "helper", None))
+        h = _register(_Helper(fn, wgsl_name, "helper", None))
+        if arg_types:
+            names = _arg_names(fn)
+            if len(names) != len(arg_types):
+                raise TypeError(f"{fn.__name__}: {len(names)} arguments, {len(arg_types)} types")
+            h.arg_types = list(zip(names, arg_types))
+        return h
     return deco
 
 
@@ -544,12 +718,14 @@ def _code_objects(fn):
     return out
 
 
-def trace(fn, arg_types):
-    """Run ``fn`` on symbolic arguments: ``(result Sym, args, {id: local name}, trace)``."""
+def trace(fn, arg_types, name_fns=None):
+    """Run ``fn`` on symbolic arguments: ``(result Sym, args, {id: local name}, trace, helpers called)``.
+
+    The ``let`` names are read from the locals of ``name_fns`` (default ``fn``)."""
     t = _Trace()
     _STACK.append(t)
     _CALLS.append(set())
-    codes = _code_objects(fn)
+    codes = set().union(*(_code_objects(g) for g in (name_fns or (fn,))))
     found: list[dict] = []
 
     def prof(frame, event, arg):
@@ -594,11 +770,19 @@ def _fmt_float(v: float) -> str:
 
 def emit_wgsl(f: Formula, arg_types) -> str:
     """The WGSL function for formula ``f`` traced on ``arg_types`` (``[(name, type)]``)."""
-    out, args, local_names, t, calls = trace(f.fn, arg_types)
+    if f.kind == "map_scale":   # library mode: (q, fac) as one vec4
+        out, args, local_names, t, calls = trace(lambda *a: vec4(*f.fn(*a)), arg_types, name_fns=(f.fn,))
+    else:
+        out, args, local_names, t, calls = trace(f.fn, arg_types)
     f.calls = calls
     if isinstance(f, _Helper):
         f._ret_ty = out.ty
+    sig = ", ".join(f"{name}: {_TY_WGSL[ty]}" for name, ty in arg_types)
+    return _print_function(f.name, sig, out, local_names, t, {name for name, _ in arg_types})
 
+
+def _print_function(fname, sig, out, local_names, t, arg_names) -> str:
+    """Print the traced graph ``out`` as ``fn fname(sig) -> type { ... }``."""
     # reference counts over the graph reachable from the result
     refs: dict[int, int] = {}
     order: list[Sym] = []
@@ -620,11 +804,12 @@ def emit_wgsl(f: Formula, arg_types) -> str:
             refs[id(a)] = refs.get(id(a), 0) + 1
 
     def trivial(s):
-        return s.op in ("arg", "const") or (s.op == "swz" and s.args[0].op == "arg")
+        return (s.op in ("arg", "const") or (s.op == "param" and s.ty == "f32")
+                or (s.op == "swz" and s.args[0].op == "arg"))
 
     created = {id(s): i for i, s in enumerate(t.order)}
     order.sort(key=lambda s: created[id(s)])   # source order (a topological order too)
-    taken = {name for name, _ in arg_types} | _WGSL_RESERVED
+    taken = set(arg_names) | _WGSL_RESERVED
     bound: dict[int, str] = {}
     lets: list[tuple[str, Sym]] = []
     counter = 0
@@ -657,6 +842,12 @@ def emit_wgsl(f: Formula, arg_types) -> str:
                 return ("true" if s.extra else "false"), _ATOM
             txt = _fmt_float(s.extra)
             return txt, (7 if txt.startswith("-") else _ATOM)
+        if op == "param":   # static mode: a parameter slot, relative to the node's first
+            slot, size = s.extra
+            reads = [f"P[b + \x01{slot + i}\x01u]" for i in range(size)]
+            return (reads[0] if size == 1 else f"{_TY_WGSL[s.ty]}({', '.join(reads)})"), _ATOM
+        if op == "child":   # static mode: a child's function at a point
+            return f"\x02{s.extra}\x02({expr(s.args[0])[0]}, b)", _ATOM
         if op == "swz":
             a, pa = expr(s.args[0])
             return (f"{a}.{s.extra}" if pa >= _ATOM else f"({a}).{s.extra}"), _ATOM
@@ -686,17 +877,22 @@ def emit_wgsl(f: Formula, arg_types) -> str:
             return f"{s.extra}({', '.join(parts)})", _ATOM
         raise TraceError(f"cannot print {op}")
 
-    sig = ", ".join(f"{name}: {_TY_WGSL[ty]}" for name, ty in arg_types)
     body = [f"    let {name} = {expr(s, top=True)[0]};" for name, s in lets]
     body.append(f"    return {expr(out, top=True)[0]};")
-    return f"fn {f.name}({sig}) -> {_TY_WGSL[out.ty]} {{\n" + "\n".join(body) + "\n}\n"
+    return f"fn {fname}({sig}) -> {_TY_WGSL[out.ty]} {{\n" + "\n".join(body) + "\n}\n"
 
 
 def wgsl_library() -> str:
-    """Every registered formula's WGSL function, helpers first."""
+    """The vocabulary's own WGSL functions, then every library function: helpers
+    first. Static-mode formulas have none (they are traced per node)."""
+    global _LIBRARY_BUILT
     for f in FUNCTIONS.values():
-        if not isinstance(f, _Helper):
+        if isinstance(f, _Helper):
+            if f.arg_types is not None:
+                _ensure_traced(f)
+        else:
             f.wgsl()
+    _LIBRARY_BUILT = True
     helpers = [f for f in FUNCTIONS.values() if isinstance(f, _Helper) and f._wgsl is not None]
     rest = [f for f in FUNCTIONS.values() if not isinstance(f, _Helper)]
-    return "\n".join(f._wgsl for f in helpers + rest)
+    return NATIVE_WGSL + "\n" + "\n".join(f._wgsl for f in helpers + rest)

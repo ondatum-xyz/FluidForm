@@ -19,6 +19,7 @@ trees = [
     T(n.Subtract(n.Pipe(1.0, 0.6, 0.15), n.DeathStar(0.6, 0.5, 0.6), 0.0), (3, 0, -3)),
     T(n.Intersect(n.SolidAngle(0.8, 0.6), n.CutHollowSphere(0.8, 0.2, 0.05), 0.05), (-3, 0, -3)),
     T(n.Union(n.TriangularPrism(0.5, 0.8), n.RoundedCylinder(0.4, 0.05, 0.8), 0.0), (0, 2, 0)),
+    T(n.Union(n.Thread(0.5, 0.8, 0.2, 0.02, 0.08, True), n.Thread(0.4, 0.8, 0.2, 0.0, 0.08, False), 0.0), (0, 2, 3)),
     n.Box((10.0, 0.2, 10.0)),
 ]
 dev = wgsl_run._get_device()

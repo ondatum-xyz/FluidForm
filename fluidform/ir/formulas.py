@@ -14,6 +14,7 @@ from .formula import (abs, atan2, blend, clamp, cos, cross, floor, helper, leaf,
                       point_map, select, sin, sqrt, vec2, vec4)
 
 TWO_PI = 6.283185307179586
+PI = 3.141592653589793
 
 
 # --- shared pieces ------------------------------------------------------------
@@ -161,3 +162,16 @@ def intersect(d1, d2, k):
 def transform(p, center, quat):
     """Into the child's frame: the inverse rotation about ``center``."""
     return rotate(p - center, vec4(-quat.xyz, quat.w))
+
+
+# --- static mode: traced per node, the STATIC fields baked in as Python values --------
+
+@leaf(n.Thread, "ir_sd_thread")
+def thread(p, major_r, half_len, pitch, taper, depth, external):
+    """The radial term flips sign for an internal thread (``external`` is static)."""
+    r = length(p.xz)
+    a = atan2(p.z, p.x) - (TWO_PI / pitch) * p.y
+    phi = a - TWO_PI * floor(a / TWO_PI + 0.5)       # wrapped to [-pi, pi]
+    r_surf = major_r + taper * p.y - depth * (abs(phi) / PI)
+    d_radial = r - r_surf if external else r_surf - r
+    return max(d_radial, abs(p.y) - half_len)

@@ -15,12 +15,18 @@ NumPy evaluator, and traced, the WGSL function the emitter calls.
   F3  every converted node (each leaf, each boolean hard and smooth, each
       point map), NumPy vs WGSL at random points (needs wgpu)
   F4  the generated text of one node, as a readable snapshot
+  F5  static mode (Thread; per-node tracing, the cache, slot offsets, the
+      registration and helper checks), the map_scale and unary kinds in both
+      modes (on test subclasses of Bend and Shell, bitwise against their
+      hand-written NumPy), and acos, fract and ir_round (C rounding, not
+      WGSL's round-half-to-even), NumPy vs WGSL where there is wgpu
 
 Run standalone:
     python Tests/test_formula.py
 """
 import math
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -142,12 +148,21 @@ CASES = {
     n.Subtract: [n.Subtract(n.Sphere(1.0), n.Box((0.5, 1.2, 0.4)), k) for k in (0.0, 0.3)],
     n.Intersect: [n.Intersect(n.Sphere(1.0), n.Box((0.5, 1.2, 0.4)), k) for k in (0.0, 0.3)],
     n.Transform: [n.Transform(n.Box((0.9, 0.3, 0.5)), (0.3, -0.2, 0.4), Q)],
+    n.Thread: [n.Thread(1.0, 1.5, 0.3, 0.02, 0.15, ext) for ext in (True, False)],
 }
+
+
+def _label(node):
+    for field in ("k", "half_angle", "external"):
+        if hasattr(node, field):
+            return repr(getattr(node, field))
+    return repr(node)
 
 
 def test_numpy_vs_wgsl():
     print("F3 NumPy vs WGSL, every converted node")
-    converted = set(F.LEAVES) | set(F.BLENDS) | set(F.MAPS)
+    converted = (set(F.LEAVES) | set(F.BLENDS) | set(F.MAPS) | set(F.SCALE_MAPS) | set(F.UNARIES)
+                 | set(F.STATIC_NODES))
     check("every converted node has a case", converted <= set(CASES), f"{sorted(c.__name__ for c in converted - set(CASES))}")
     try:
         from fluidform.ir import wgsl_run
@@ -162,7 +177,7 @@ def test_numpy_vs_wgsl():
             got = wgsl_run.compile(node).evaluate(pts)
             err = np.abs(got - want)
             ok = bool(np.isfinite(want).all()) and bool((err <= 2e-4 + 2e-5 * np.abs(want)).all())
-            check(f"{cls.__name__}{'' if len(CASES[cls]) == 1 else ' ' + repr(node.k if hasattr(node, 'k') else node.half_angle)}",
+            check(f"{cls.__name__}{'' if len(CASES[cls]) == 1 else ' ' + _label(node)}",
                   ok, f"max err {err.max():.1e}")
 
 
@@ -186,11 +201,245 @@ def test_snapshot():
     check("ir_sd_solid_angle matches the snapshot", got == SNAPSHOT, "" if got == SNAPSHOT else "\n" + got)
 
 
+# --- F5: static mode, the map_scale and unary kinds, the new vocabulary ---------------------------
+
+@dataclass(frozen=True, repr=False)
+class _Bent(n.Bend):
+    """Bend's fields, for a map_scale formula in library mode (the emitter's Bend rule is ``t is n.Bend``)."""
+
+
+@dataclass(frozen=True, repr=False)
+class _BentS(n.Bend):
+    """The same with a static field: static mode."""
+    mirror: bool = False
+    STATIC = ("mirror",)
+
+
+@dataclass(frozen=True, repr=False)
+class _Shelled(n.Shell):
+    """Shell's fields, for a unary formula in library mode."""
+
+
+@dataclass(frozen=True, repr=False)
+class _ShelledS(n.Shell):
+    signed: bool = False
+    STATIC = ("signed",)
+
+
+@dataclass(frozen=True, repr=False)
+class _Vocab(n.Node):
+    """A leaf in static mode exercising acos, fract and ir_round (not a distance)."""
+    s: float
+    mode: int = 0
+    STATIC = ("mode",)
+    PARAMS = (("s", 1),)
+
+
+def _bend_map(p, k, pivot):
+    """numpy_eval.bend_points as a formula: a lambda per side, so NumPy never divides by k = 0."""
+    q = p - pivot
+    on = abs(k) > 1e-6
+
+    def bent():
+        s = select(-1.0, 1.0, k > 0.0)
+        vy = q.y - 1.0 / k
+        r = F.sqrt(q.x * q.x + vy * vy)
+        return F.vec3(F.atan2(q.x, -s * vy) / abs(k), 1.0 / k - s * r, q.z)
+
+    def fac():
+        vy = q.y - 1.0 / k
+        return F.clamp(F.sqrt(q.x * q.x + vy * vy) * abs(k), 0.25, 1.0)
+    return select(q, bent, on) + pivot, select(1.0, fac, on)
+
+
+select = F.select
+
+
+class _Scratch:
+    """Register test formulas, then put every registry back."""
+
+    def __enter__(self):
+        self.saved = [(d, dict(d)) for d in (F.LEAVES, F.BLENDS, F.MAPS, F.SCALE_MAPS, F.UNARIES,
+                                             F.STATIC_NODES, F.FUNCTIONS, numpy_eval._EVAL)]
+        return self
+
+    def __exit__(self, *exc):
+        for d, saved in self.saved:
+            d.clear()
+            d.update(saved)
+
+
+def _register_test_kinds():
+    @F.map_scale(_Bent, "t_bent")
+    def bent(p, k, pivot):
+        return _bend_map(p, k, pivot)
+
+    @F.map_scale(_BentS, "t_bent_s")
+    def bent_s(p, k, pivot, mirror):
+        if mirror:                       # a Python if on a static field
+            p = F.vec3(abs(p.x), p.y, p.z)
+        return _bend_map(p, k, pivot)
+
+    @F.unary(_Shelled, "t_shell")
+    def shell(d, half):
+        return abs(d) - half
+
+    @F.unary(_ShelledS, "t_shell_s")
+    def shell_s(d, half, signed):
+        return d - half if signed else abs(d) - half
+
+    @F.leaf(_Vocab, "t_vocab")
+    def vocab(p, s, mode):
+        if mode == 0:
+            return F.ir_round(p.x / s) + F.fract(p.y * s) + F.acos(F.clamp(p.z * 0.3, -1.0, 1.0))
+        cell = p - F.ir_round(p / s) * s      # vector ir_round
+        return F.length(cell) + F.length(F.fract(p / s)) - 0.1 * s
+    return bent, shell
+
+
+def test_static_and_kinds():
+    print("F5 static mode, map_scale and unary, acos / fract / ir_round")
+    # -- the vocabulary in NumPy
+    x = RNG.uniform(-5.0, 5.0, 10_000)
+    x[:6] = [0.5, 1.5, 2.5, -0.5, -2.5, 0.0]
+    want = np.sign(x) * np.floor(np.abs(x) + 0.5)        # numpy_eval's _rnd before this change
+    check("ir_round in NumPy is sign(x) * floor(|x| + 0.5), bit for bit",
+          np.array_equal(F.ir_round(x).view(np.uint64), want.view(np.uint64)) and numpy_eval._rnd is F.ir_round)
+    check("ir_round takes halves away from zero (np.round and WGSL round go to even)",
+          list(F.ir_round(x[:6])) == [1.0, 2.0, 3.0, -1.0, -3.0, 0.0] and list(np.round(x[:3])) == [0.0, 2.0, 2.0])
+    v = F.as_vec(RNG.uniform(-3, 3, (100, 3)))
+    check("ir_round and fract are componentwise on vectors",
+          np.array_equal(F.as_array(F.ir_round(v)), F.ir_round(F.as_array(v)))
+          and np.array_equal(F.as_array(F.fract(v)), F.as_array(v) - np.floor(F.as_array(v))))
+    y = RNG.uniform(-1, 1, 1000)
+    check("acos is np.arccos", np.array_equal(F.acos(y), np.arccos(y)))
+    text = F.emit_wgsl(F.Formula(lambda p: F.length(F.ir_round(p)) + F.fract(p.x) + F.acos(p.y), "t_v", "test", None),
+                       [("p", "vec3")])
+    check("traced: ir_round on a vector is a vec of scalar calls; fract and acos are the WGSL builtins",
+          "vec3<f32>(ir_round(p.x), ir_round(p.y), ir_round(p.z))" in text and "fract(p.x)" in text
+          and "acos(p.y)" in text, text)
+    check("ir_round's WGSL is in the prelude once (hand-written: the vocabulary's NATIVE_WGSL)",
+          wgsl_emit.PRELUDE.count("fn ir_round(") == 1 and F.NATIVE_WGSL in wgsl_emit.PRELUDE)
+
+    # -- static mode on Thread
+    f = F.STATIC_NODES.get(n.Thread)
+    check("Thread is in static mode: no library function, not a library leaf",
+          f is not None and n.Thread not in F.LEAVES and f.name not in F.FUNCTIONS
+          and "ir_sd_thread" not in wgsl_emit.PRELUDE and raises(f.wgsl, TypeError, "static mode"))
+    ext, inn = (n.Thread(1.0, 1.5, 0.3, 0.02, 0.15, e) for e in (True, False))
+    f._node_cache.clear()
+    tree = n.Union(n.Transform(ext, (0.1, 0.0, 0.0), Q), inn, 0.1)
+    text = wgsl_emit.emit_nodes(tree, "ir")
+    fn_ext = text[text.index("fn ir_n2("):text.index("fn ir_n1(")]
+    fn_int = text[text.index("fn ir_n3("):]
+    check("each Thread is its own function, the parameters read from its slots",
+          all(f"P[b + {k}u]" in fn_ext for k in range(8, 13)) and all(f"P[b + {k}u]" in fn_int for k in range(13, 18)),
+          "\n" + text)
+    check("the static field picks the code: r - r_surf outside, r_surf - r inside",
+          "let d_radial = r - r_surf;" in fn_ext and "let d_radial = r_surf - r;" in fn_int)
+    check("traced once per static value (two cache entries for two Threads)", len(f._node_cache) == 2)
+    other = n.Union(n.Transform(n.Thread(2.0, 0.5, 0.1, 0.0, 0.05, True), (0.0, 1.0, 0.0), Q),
+                    n.Thread(0.5, 1.0, 0.2, 0.1, 0.01, False), 0.0)
+    check("same structure, other values: the same text, from the cache",
+          wgsl_emit.emit_nodes(other, "ir") == text and len(f._node_cache) == 2)
+    check("a static node's NumPy is the formula with the static as a Python value",
+          np.array_equal(numpy_eval.evaluate(inn, F.as_array(v)),
+                         F.as_array(formulas.thread(v, 1.0, 1.5, 0.3, 0.02, 0.15, False), 100)))
+
+    # -- registration and helper checks
+    with _Scratch():
+        def wrong_order(p, external, major_r, half_len, pitch, taper, depth):
+            return p.x
+        check("a static-mode formula must take the static fields last, by name",
+              raises(lambda: F.leaf(n.Thread, "t_wrong")(wrong_order), TypeError, "static fields last"))
+
+        @F.helper("t_untyped")
+        def untyped(a):
+            return a * 2.0
+
+        @F.helper("t_typed", "f32")
+        def typed(a):
+            return a * 3.0
+
+        @F.leaf(_Vocab, "t_uses_untyped")
+        def uses(p, s, mode):
+            return untyped(p.x) - s
+        check("a helper first typed by a static-mode trace (after the library) raises TraceError",
+              raises(lambda: uses.node_wgsl(_Vocab(1.0), "x", 0, []), F.TraceError, "@helper('t_untyped', 'f32')"))
+        check("a helper with declared types is in the library", "fn t_typed(a: f32) -> f32" in F.wgsl_library())
+
+    # -- map_scale and unary, both modes
+    with _Scratch():
+        bent, shell = _register_test_kinds()
+        lib = bent.wgsl() + shell.wgsl()
+        check("map_scale's library function returns vec4(q, fac)", "fn t_bent(p: vec3<f32>, k: f32, pivot: vec3<f32>) -> vec4<f32>" in lib, lib)
+        child = n.Torus(1.0, 0.3)
+        node_text = wgsl_emit.emit_nodes(_Bent(child, 0.4, (0.1, 0.2, 0.0)), "ir")
+        check("map_scale's node calls its child at m.xyz and scales by m.w",
+              "let m = t_bent(p, P[b + 0u], vec3<f32>(P[b + 1u], P[b + 2u], P[b + 3u]));" in node_text
+              and "return ir_n1(m.xyz, b) * m.w;" in node_text, node_text)
+        shell_text = wgsl_emit.emit_nodes(_Shelled(child, 0.05), "ir")
+        check("unary's node passes its child's distance", "return t_shell(ir_n1(p, b), P[b + 0u]);" in shell_text, shell_text)
+        st = wgsl_emit.emit_nodes(_BentS(_ShelledS(child, 0.05, True), 0.4, (0.1, 0.2, 0.0), True), "ir")
+        check("static map_scale and unary: one function per node, statics baked in, children called by name",
+              "let p1 = vec3<f32>(abs(p.x), p.y, p.z);" in st and "return ir_n1(select(" in st
+              and "let d = ir_n2(p, b);\n    return d - P[b + 4u];" in st, st)
+
+        pts = RNG.uniform(-2.5, 2.5, (40_000, 3))
+        for k in (0.4, -0.7, 0.0):
+            a = numpy_eval.evaluate(n.Bend(child, k, (0.1, 0.2, 0.0)), pts)
+            b = numpy_eval.evaluate(_Bent(child, k, (0.1, 0.2, 0.0)), pts)
+            check(f"map_scale is enough for Bend: bitwise equal to its NumPy, k = {k}",
+                  np.array_equal(a.view(np.uint64), b.view(np.uint64)))
+        a = numpy_eval.evaluate(n.Shell(child, 0.05), pts)
+        b = numpy_eval.evaluate(_Shelled(child, 0.05), pts)
+        check("unary is enough for Shell: bitwise equal to its NumPy", np.array_equal(a.view(np.uint64), b.view(np.uint64)))
+
+        try:
+            from fluidform.ir import wgsl_run
+            wgsl_run.compile(n.Sphere(1.0)).evaluate(np.zeros((1, 3)))
+        except Exception as e:  # no wgpu, or no adapter
+            print(f"  [SKIP] needs wgpu and an adapter ({type(e).__name__})")
+            return
+
+        def gpu(node, at, extra=""):
+            prog = wgsl_run.WgslProgram(node)   # not the cache: the test functions are not in the prelude
+            prog.eval_source = extra + prog.eval_source
+            return prog.evaluate(at)
+
+        pts32 = pts.astype(np.float32).astype(np.float64)   # the GPU's inputs exactly
+        halves = np.array([[0.25, 0.0, 0.0], [0.75, 0.0, 0.0], [-0.25, 0.0, 0.0], [-0.75, 0.0, 0.0], [1.25, 0.5, 0.1]])
+        cases = [("map_scale, library mode", _Bent(child, 0.4, (0.1, 0.2, 0.0))),
+                 ("map_scale, library mode, k = 0", _Bent(child, 0.0, (0.1, 0.2, 0.0))),
+                 ("map_scale, static mode", _BentS(child, -0.5, (0.0, 0.1, 0.2), True)),
+                 ("unary, library mode", _Shelled(child, 0.05)),
+                 ("unary, static mode", _ShelledS(child, 0.05, True)),
+                 ("static nodes nested, slots and children in order",
+                  n.Union(_ShelledS(n.Thread(1.0, 1.5, 0.3, 0.02, 0.15, False), 0.02, False),
+                          _BentS(n.Transform(n.Thread(0.8, 1.0, 0.25, 0.0, 0.1, True), (0.2, 0.0, 0.1), Q),
+                                 0.3, (0.0, 0.0, 0.1), False), 0.1)),
+                 ("acos, fract, scalar ir_round", _Vocab(0.5, 0)),
+                 ("fract, vector ir_round", _Vocab(0.5, 1))]
+        for label, node in cases:
+            at = np.concatenate([pts32, halves])
+            want = numpy_eval.evaluate(node, at)
+            got = gpu(node, at, lib)
+            err = np.abs(got - want)
+            ok = bool(np.isfinite(want).all()) and bool((err <= 2e-4 + 2e-5 * np.abs(want)).all())
+            check(f"NumPy vs WGSL: {label}", ok, f"max err {err.max():.1e}")
+        got = gpu(_Vocab(0.5, 0), halves, lib)
+        want = numpy_eval.evaluate(_Vocab(0.5, 0), halves)
+        check("ir_round on the GPU takes halves away from zero, as NumPy does (WGSL round would give 0 and 2)",
+              np.allclose(got, want, rtol=0, atol=1e-6) and list(np.round(got[:4] - np.float32(math.pi / 2), 5)) == [1, 2, -1, -2],
+              f"{got}")
+
+
 if __name__ == "__main__":
     test_basics()
     test_errors()
     test_numpy_vs_wgsl()
     test_snapshot()
+    test_static_and_kinds()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
