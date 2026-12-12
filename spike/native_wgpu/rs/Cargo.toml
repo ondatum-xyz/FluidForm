@@ -1,0 +1,18 @@
+[package]
+name = "wgpu_bench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wgpu = { version = "31", optional = true }
+wgpu29 = { package = "wgpu", version = "29", optional = true }
+pollster = "0.4"
+bytemuck = "1"
+
+[profile.release]
+debug = false
+
+[features]
+default = ["v31"]
+v31 = ["dep:wgpu"]
+v29 = ["dep:wgpu29"]
