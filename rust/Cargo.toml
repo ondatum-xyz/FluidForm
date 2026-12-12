@@ -18,3 +18,8 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+[features]
+fast_hypot = []
+ch128 = []
+ch1024 = []

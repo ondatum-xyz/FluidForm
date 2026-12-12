@@ -9,7 +9,12 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
+#[cfg(not(any(feature = "ch128", feature = "ch1024")))]
 const CH: usize = 256;
+#[cfg(feature = "ch128")]
+const CH: usize = 128;
+#[cfg(feature = "ch1024")]
+const CH: usize = 1024;
 type Lane = [f64; CH];
 
 // keep in step with tape.OPS
@@ -163,7 +168,12 @@ impl Tape {
                 ATAN2 => bin!(ins, s, d, |x, y| x.atan2(y)),
                 MIN => bin!(ins, s, d, |x, y| np_min(x, y)),
                 MAX => bin!(ins, s, d, |x, y| np_max(x, y)),
+                // libm hypot is what np.hypot calls (bitwise equal) but is a scalar call per lane;
+                // `fast_hypot` (sqrt of the sum of squares) vectorises but is not bitwise equal.
+                #[cfg(not(feature = "fast_hypot"))]
                 HYPOT => bin!(ins, s, d, |x, y| x.hypot(y)),
+                #[cfg(feature = "fast_hypot")]
+                HYPOT => bin!(ins, s, d, |x, y| (x * x + y * y).sqrt()),
                 LT => bin!(ins, s, d, |x, y| b2f(x < y)),
                 LE => bin!(ins, s, d, |x, y| b2f(x <= y)),
                 GT => bin!(ins, s, d, |x, y| b2f(x > y)),
