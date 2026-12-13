@@ -152,7 +152,10 @@ def _local_thickness(mask: np.ndarray) -> np.ndarray:
     """
     from scipy import ndimage as ndi
 
-    edt = ndi.distance_transform_edt(mask)
+    from ._edt import distance_transform_edt
+
+    # Unit voxels, so bitwise scipy's with or without the edt package.
+    edt = distance_transform_edt(mask)
     # No ball reaches past the grid: what lies beyond wasn't sampled, and a
     # ball there would oversize the features it covers.
     for axis, n in enumerate(mask.shape):
@@ -170,6 +173,7 @@ def _local_thickness(mask: np.ndarray) -> np.ndarray:
         centres = (edt >= lo) & (edt < hi)
         if not centres.any():
             continue
+        # scipy's: edt has no nearest-voxel indices.
         dist, idx = ndi.distance_transform_edt(~centres, return_indices=True)
         radius = edt[tuple(idx)]
         covered = mask & (dist <= radius)

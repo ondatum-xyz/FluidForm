@@ -645,7 +645,7 @@ def _thin_mask(mask: np.ndarray, cell: np.ndarray, min_size: float,
     ``(thin, edt)`` where ``edt`` is the distance of each voxel centre to the
     nearest voxel outside ``mask``.
     """
-    from scipy import ndimage as ndi
+    from ._edt import distance_transform_edt
 
     r = 0.5 * min_size
     reach = r * (1.0 + corner_tolerance) + 0.5 * float(cell.min())
@@ -655,10 +655,12 @@ def _thin_mask(mask: np.ndarray, cell: np.ndarray, min_size: float,
     # minimum, with the default padding) isn't a gap.
     pad = tuple((int(math.ceil(reach / c)) + 2,) * 2 for c in cell)
     m = np.pad(mask, pad, mode="edge")
-    edt = ndi.distance_transform_edt(m, sampling=cell)
+    # Through the edt package when installed: float32 distances, within
+    # about 1e-7 of scipy's (fluidform/_edt.py).
+    edt = distance_transform_edt(m, sampling=cell)
     core = edt >= r - 1e-6
     if core.any():
-        covered = ndi.distance_transform_edt(~core, sampling=cell) <= reach
+        covered = distance_transform_edt(~core, sampling=cell) <= reach
     else:
         covered = np.zeros_like(m)
     sl = tuple(slice(p[0], -p[0]) for p in pad)
