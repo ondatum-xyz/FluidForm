@@ -197,6 +197,25 @@ FluidForm's own kernels (a 50-shape smooth union and a gyroid lattice), run thro
 
 **For the heat-exchanger build's 194 calls a native host would save 0.3–0.5 s, and about 0.3 s per process.** Python-side buffer reuse, batching, and the next wgpu-py would come within about 0.3 ms per call and 30 ms per process of it. **Moving the GPU host to Rust is not justified on performance,** and it would drag the viewer and controls panel with it.
 
+### 2.8 Existing packages instead of our own wheel (branch `spike/tape-alternatives`)
+
+The same tape, run by numexpr and by Numba (two ways), against Rust. Best-of seconds, one thread / ten threads:
+
+| Scene, points | NumPy | Rust | numexpr | Numba, tape interpreter | Numba, code generated per scene |
+|---|---|---|---|---|---|
+| 50 shapes, 2M | 3.00 | 0.94 / 0.18 | 2.53 / 0.84 | 1.82 / 0.32 | 0.92 / 0.18 |
+| 50 shapes, 256³ | 25.4 | 6.9 / 1.29 | 20.2 / 6.0 | 10.9 / 1.92 | 5.5 / 1.08 |
+| 120 shapes, 256³ | 54.9 | 16.4 / 3.1 | 42.6 / 13.4 | 24.6 / 4.3 | not run |
+| Exact (0 ULP)? | – | yes | only with `optimization='none'` (its default rewrites `x / c` as `x * (1/c)`, up to 6,533 ULP off) | yes | yes |
+| First-call cost | – | none | none | 1.3–1.6 s JIT per process | 62 s compile (50 shapes), 492 s and 5 GB (120 shapes) |
+| Install | 0.57 MB | 0.8 MB | ~154 MB (numba plus llvmlite), and pins `numpy<2.6` | | |
+
+- **numexpr** barely beats NumPy on one thread and is 4–5× slower than Rust on all cores.
+- **Numba's interpreter** is the only credible option without a wheel of our own: exact, within 1.4–2× of Rust. But it is a 154 MB dependency that pins NumPy below the next release, has lagged new Python versions by 2–6 months, imports in 160–185 ms, and costs 1.5 s of compilation on first use in each process. That is the kind of compiled dependency the Taichi removal was about.
+- **Numba's generated code** matches Rust but takes minutes to compile per scene.
+
+**The Rust wheel is better on every count**: faster, exact, 0.57 MB, and no upstream pin. The Numba interpreter is the fallback if building our own wheels ever becomes a problem.
+
 ## 3. What Rust is not needed for
 
 Of the eight largest waits measured, five are fixed or mostly fixed without Rust (2.3):
