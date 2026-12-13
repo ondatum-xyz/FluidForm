@@ -1,0 +1,14 @@
+
+### 2026-12-14 09:47:16 cmd=/bin/bash /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/grid_vs_formula/batch7_unsupported.sh
+### waited_for_lock=110.5s load_before=(4.1767578125, 4.71142578125, 5.857421875)
+--- c_grid_edits.py 512 bake_box,offset_box+2 (limit 100s)
+{"kind": "c_grid_edits", "gpu": true, "case": "bake_box", "grid_n": 512, "supported": false, "formula_route": "Box", "exactness": "exact", "bake_s": 0.545, "edit_s": 0.0, "redistance_calls": {"jfa_ok": 0, "jfa_none": 0, "scipy": 0}, "grid_edits": [], "voxel_mm": [0.0795, 0.0482, 0.0325], "verts": 300000, "area_mm2": 3963.5, "mc_err_mm": {"mean": 2.5515786390813205e-05, "p50": 2.612806326851569e-07, "p99": 1.4631715536950196e-06, "max": 0.007734315735953956, "max_voxels": 0.09728579301101468, "p99_voxels": 1.8404447112323814e-05}, "rd_err_mm": {"mean": 0.00286594196883105, "p50": 0.0011270690104243641, "p99": 0.0072786856420812285, "max": 0.0072786856420812285, "max_voxels": 0.09155466739947096, "p99_voxels": 0.09155466739947096}, "rd_bracketed_frac": 1.0, "peak_rss_gib": 1.63}
+{"kind": "c_grid_edits", "gpu": true, "case": "offset_box+2", "grid_n": 512, "supported": false, "formula_route": "no offset operator on objects (RoundedBox for this case)", "exactness": "exact", "bake_s": 0.13, "edit_s": 0.096, "rebaked_inside_edit": false, "redistance_calls": {"jfa_ok": 0, "jfa_none": 0, "scipy": 0}, "grid_edits": ["offset"], "voxel_mm": [0.0873, 0.056, 0.0404], "verts": 300000, "area_mm2": 5023.5, "mc_err_mm": {"mean": 1.826060015374491e-05, "p50": 6.674946413376404e-07, "p99": 0.00031563638715548237, "max": 0.0004762375900364546, "max_voxels": 0.00545338730551548, "p99_voxels": 0.0036143460803686606}, "rd_err_mm": {"mean": 0.0027613690191638147, "p50": 0.0022661779841328666, "p99": 0.008374888166689206, "max": 0.00948916871686234, "max_voxels": 0.10866028491465894, "p99_voxels": 0.09590068018326464}, "rd_bracketed_frac": 1.0, "peak_rss_gib": 3.6}
+--- exit 0
+--- c_grid_edits.py 512 fillet_box_2 (limit 330s)
+  redistance: GPU jump flooding returned None (no warning logged) on (512, 512, 512) = 134.2M voxels (limit 33.6M), 0.00 s
+  redistance: SciPy fallback starts, rss 0.6 GiB
+RSS CAP: 14.2 GiB > 14 GiB, killing
+{"kind": "rss_cap", "gpu": true, "rss_gib": 14.23870849609375, "note": "killed at cap: lower bound only", "peak_rss_gib": 14.24}
+--- exit 77
+### rc=0 wall=11.19s load_after=(7.18603515625, 5.31787109375, 6.0576171875)

@@ -1,0 +1,73 @@
+
+### 2026-12-14 10:10:45 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/hx.py build gpu
+### waited_for_lock=0.0s load_before=(2.70458984375, 2.86865234375, 3.82861328125)
+{"variant": "gpu", "backend": "wgsl", "t_seal": 3.842868207997526, "t_relieve": 7.38293175000581, "n_plugs": 8, "n_erasers": 2, "load": 2.970703125}
+### rc=0 wall=11.49s load_after=(2.970703125, 2.92138671875, 3.8359375)
+
+### 2026-12-14 10:10:56 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/hx.py build gpu_h03
+### waited_for_lock=0.0s load_before=(2.970703125, 2.92138671875, 3.8359375)
+{"variant": "gpu_h03", "backend": "wgsl", "t_seal": 1.6304573330126004, "t_relieve": 2.8267612920026295, "n_plugs": 8, "n_erasers": 5, "load": 2.97265625}
+### rc=0 wall=4.71s load_after=(2.97265625, 2.92236328125, 3.83056640625)
+
+### 2026-12-14 10:11:01 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/hx.py build cpu
+### waited_for_lock=0.0s load_before=(2.97265625, 2.92236328125, 3.83056640625)
+{"variant": "cpu", "backend": "numpy", "t_seal": 8.406215625000186, "t_relieve": 40.635534624991124, "n_plugs": 8, "n_erasers": 5, "load": 4.27197265625}
+### rc=0 wall=49.29s load_after=(4.27197265625, 3.27392578125, 3.90771484375)
+
+### 2026-12-14 10:11:50 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/hx.py compare
+### waited_for_lock=0.0s load_before=(4.27197265625, 3.27392578125, 3.90771484375)
+{
+ "compare_h": 0.25,
+ "grid": [
+  510,
+  340,
+  408
+ ],
+ "variants": {
+  "gpu": {
+   "n_plugs": 8,
+   "n_erasers": 2,
+   "t_seal": 3.842868207997526,
+   "t_relieve": 7.38293175000581,
+   "housing_mm3": 127014.421875,
+   "wall_mm3": 34743.1875
+  },
+  "cpu": {
+   "n_plugs": 8,
+   "n_erasers": 5,
+   "t_seal": 8.406215625000186,
+   "t_relieve": 40.635534624991124,
+   "housing_mm3": 127014.421875,
+   "wall_mm3": 34744.296875
+  },
+  "gpu_h03": {
+   "n_plugs": 8,
+   "n_erasers": 5,
+   "t_seal": 1.6304573330126004,
+   "t_relieve": 2.8267612920026295,
+   "housing_mm3": 127014.421875,
+   "wall_mm3": 34744.296875
+  }
+ },
+ "diffs": {
+  "gpu_vs_cpu": {
+   "housing_diff_voxels": 0,
+   "wall_diff_voxels": 869,
+   "housing_diff_mm3": 0.0,
+   "wall_diff_mm3": 13.578125
+  },
+  "gpu_vs_gpu_h03": {
+   "housing_diff_voxels": 0,
+   "wall_diff_voxels": 869,
+   "housing_diff_mm3": 0.0,
+   "wall_diff_mm3": 13.578125
+  },
+  "cpu_vs_gpu_h03": {
+   "housing_diff_voxels": 0,
+   "wall_diff_voxels": 0,
+   "housing_diff_mm3": 0.0,
+   "wall_diff_mm3": 0.0
+  }
+ }
+}
+### rc=0 wall=5.54s load_after=(4.330078125, 3.30224609375, 3.9140625)

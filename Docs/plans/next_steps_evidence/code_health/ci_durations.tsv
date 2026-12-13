@@ -1,0 +1,588 @@
+ci_push_main	Tests (py3.14)	release	PASS	0.0
+ci_push_main	Tests (py3.14)	docs_site	PASS	12.0
+ci_push_main	Tests (py3.14)	undo_stack	PASS	0.0
+ci_push_main	Tests (py3.14)	sdf_primitives	PASS	0.0
+ci_push_main	Tests (py3.14)	scene_sdf	PASS	3.1
+ci_push_main	Tests (py3.14)	sdf_ir	PASS	0.7
+ci_push_main	Tests (py3.14)	formula	PASS	1.1
+ci_push_main	Tests (py3.14)	sdf_ir_nodes	PASS	2.7
+ci_push_main	Tests (py3.14)	sdf_ir_domain	PASS	1.7
+ci_push_main	Tests (py3.14)	sdf_ir_sections	PASS	3.1
+ci_push_main	Tests (py3.14)	sdf_ir_fractal	PASS	0.9
+ci_push_main	Tests (py3.14)	sdf_ir_pointcloud	PASS	1.7
+ci_push_main	Tests (py3.14)	sdf_ir_references	PASS	0.8
+ci_push_main	Tests (py3.14)	geometry_evaluate	PASS	0.7
+ci_push_main	Tests (py3.14)	scene_sampling	PASS	2.4
+ci_push_main	Tests (py3.14)	mesh_voxelize_backends	PASS	5.1
+ci_push_main	Tests (py3.14)	grid_ops	PASS	2.8
+ci_push_main	Tests (py3.14)	grid_store	PASS	46.7
+ci_push_main	Tests (py3.14)	wgsl_path	PASS	5.4
+ci_push_main	Tests (py3.14)	volumetric_scattering	PASS	3.3
+ci_push_main	Tests (py3.14)	emissive_nee	PASS	6.4
+ci_push_main	Tests (py3.14)	denoise	PASS	0.4
+ci_push_main	Tests (py3.14)	studio_render	PASS	2.0
+ci_push_main	Tests (py3.14)	wgsl_march	PASS	19.0
+ci_push_main	Tests (py3.14)	wgsl_finishes	PASS	58.7
+ci_push_main	Tests (py3.14)	production_limits	PASS	26.8
+ci_push_main	Tests (py3.14)	wgsl_thin_wall	PASS	3.1
+ci_push_main	Tests (py3.14)	low_res_mode	PASS	0.8
+ci_push_main	Tests (py3.14)	wgsl_grid	PASS	1.7
+ci_push_main	Tests (py3.14)	wgsl_editor	PASS	29.9
+ci_push_main	Tests (py3.14)	gpu_backends	PASS	0.1
+ci_push_main	Tests (py3.14)	wgsl_hdri	PASS	1.9
+ci_push_main	Tests (py3.14)	wgsl_refs	PASS	1.6
+ci_push_main	Tests (py3.14)	wgpu_overlay	PASS	0.6
+ci_push_main	Tests (py3.14)	fluid_numpy	PASS	0.7
+ci_push_main	Tests (py3.14)	wgsl_viewer	PASS	2.8
+ci_push_main	Tests (py3.14)	wgsl_headless	PASS	1.1
+ci_push_main	Tests (py3.14)	light_env	PASS	0.9
+ci_push_main	Tests (py3.14)	custom_sdf	PASS	1.6
+ci_push_main	Tests (py3.14)	wgsl_bake	PASS	0.7
+ci_push_main	Tests (py3.14)	wgsl_printability	PASS	1.9
+ci_push_main	Tests (py3.14)	field_splat	PASS	1.8
+ci_push_main	Tests (py3.14)	wgsl_field	PASS	0.9
+ci_push_main	Tests (py3.14)	wgsl_progressive	PASS	2.8
+ci_push_main	Tests (py3.14)	sdf_ir_fluid	PASS	5.7
+ci_push_main	Tests (py3.14)	sdf_ir_slang	PASS	0.1
+ci_push_main	Tests (py3.14)	direct_sdf_guide	PASS	0.5
+ci_push_main	Tests (py3.14)	sdf_ir_slang_targets	PASS	0.1
+ci_push_main	Tests (py3.14)	sdf_ir_slang_scene	PASS	0.1
+ci_push_main	Tests (py3.14)	sdf_ir_wgsl	PASS	3.5
+ci_push_main	Tests (py3.14)	sdf_ir_wgsl_scene	PASS	83.1
+ci_push_main	Tests (py3.14)	scene_undo	PASS	0.6
+ci_push_main	Tests (py3.14)	scene_io	PASS	0.1
+ci_push_main	Tests (py3.14)	export	PASS	1.0
+ci_push_main	Tests (py3.14)	issue92_export_bounds	PASS	0.4
+ci_push_main	Tests (py3.14)	issue122_single_part_export	PASS	0.4
+ci_push_main	Tests (py3.14)	version_banner	PASS	0.1
+ci_push_main	Tests (py3.14)	issue178_spline_numpy	PASS	5.4
+ci_push_main	Tests (py3.14)	issue184_bisect_disc_warnings	PASS	0.3
+ci_push_main	Tests (py3.14)	section_stations	PASS	2.5
+ci_push_main	Tests (py3.14)	issue177_leaf_boxes	PASS	2.1
+ci_push_main	Tests (py3.14)	issue186_tpms_bounds	PASS	4.0
+ci_push_main	Tests (py3.14)	issue171_rounded_cylinder	PASS	0.5
+ci_push_main	Tests (py3.14)	issue176_scene_theme_roundtrip	PASS	0.1
+ci_push_main	Tests (py3.14)	issue202_step_merge	PASS	1.4
+ci_push_main	Tests (py3.14)	issue174_grid_plate	PASS	8.0
+ci_push_main	Tests (py3.14)	issue172_primitive_sdfs	PASS	0.6
+ci_push_main	Tests (py3.14)	lattice_invert_gpu	PASS	0.6
+ci_push_main	Tests (py3.14)	pipe_network	PASS	0.1
+ci_push_main	Tests (py3.14)	direct_sdf_objects	PASS	0.5
+ci_push_main	Tests (py3.14)	issue59_sdf_cache_sah	PASS	0.7
+ci_push_main	Tests (py3.14)	fluid_export	PASS	2.0
+ci_push_main	Tests (py3.14)	step_export	PASS	0.0
+ci_push_main	Tests (py3.14)	taichi_step5	PASS	1.7
+ci_push_main	Tests (py3.14)	ray_cast	PASS	1.0
+ci_push_main	Tests (py3.14)	scene_object_helpers	PASS	0.7
+ci_push_main	Tests (py3.14)	controls_scene_dirty	PASS	0.1
+ci_push_main	Tests (py3.14)	controls_panel	PASS	1.1
+ci_push_main	Tests (py3.14)	csg_sync_hazard	PASS	0.1
+ci_push_main	Tests (py3.14)	issue50_hdri_skylight_ui	PASS	0.3
+ci_push_main	Tests (py3.14)	issue51_control_dependencies	PASS	0.1
+ci_push_main	Tests (py3.14)	material_editor	PASS	0.1
+ci_push_main	Tests (py3.14)	issue86_mesh_import_sdf	PASS	9.4
+ci_push_main	Tests (py3.14)	issue89_references_render	PASS	0.6
+ci_push_main	Tests (py3.14)	refimage_srgb	PASS	0.6
+ci_push_main	Tests (py3.14)	issue134_hdri_srgb	PASS	0.5
+ci_push_main	Tests (py3.14)	issue90_pointcloud_aabb	PASS	0.1
+ci_push_main	Tests (py3.14)	issue95_module_imports	PASS	1.2
+ci_push_main	Tests (py3.14)	issue96_step_export_reporting	PASS	0.1
+ci_push_main	Tests (py3.14)	heat_exchanger	PASS	42.9
+ci_push_main	Tests (py3.14)	fractal_manifold	PASS	1.6
+ci_push_main	Tests (py3.14)	coral_vent	PASS	59.1
+ci_push_main	Tests (py3.14)	coral_cores	PASS	46.2
+ci_push_main	Tests (py3.14)	issue208_min_feature_check	PASS	6.1
+ci_push_main	Tests (py3.14)	issue309_lattice_export	PASS	24.2
+ci_push_main	Tests (py3.14)	issue310_build_record	PASS	2.5
+ci_push_main	Tests (py3.14)	issue311_lattice_metrics	PASS	30.5
+ci_push_main	Tests (py3.14)	issue98_printability_controls	PASS	2.6
+ci_push_main	Tests (py3.14)	issue99_grid_edit_export	PASS	5.5
+ci_push_main	Tests (py3.14)	release_review_fixes	PASS	0.2
+ci_push_main	Tests (py3.14)	issue153_live_loading	PASS	0.1
+ci_push_main	Tests (py3.14)	displacement_maps	PASS	2.4
+ci_push_main	Tests (py3.14)	issue114_s1_materials_loads	PASS	0.6
+ci_push_main	Tests (py3.14)	issue114_s2_fea	PASS	10.8
+ci_push_main	Tests (py3.14)	issue114_s4_lattice	PASS	11.8
+ci_push_main	Tests (py3.14)	issue114_s5_topology	PASS	45.6
+ci_push_main	Tests (py3.14)	issue114_s6_overlay	PASS	1.4
+ci_push_main	Tests (py3.14)	example_basic_new	PASS	6.0
+ci_push_main	Tests (py3.14)	example_pipes	PASS	0.6
+ci_push_main	Tests (py3.14)	midsole	PASS	2.1
+ci_push_main	Tests (py3.14)	advanced_renders	PASS	410.3
+ci_push_main	Tests (py3.14)	conformal_cooling	PASS	49.8
+ci_push_main	Tests (py3.14)	micromixer	PASS	32.5
+ci_push_main	Tests (py3.14)	example_pipe_fittings	PASS	2.8
+ci_push_main	Tests (py3.14)	issue139_grid_bool_align	PASS	14.4
+ci_push_main	Tests (py3.14)	issue140_fillet_smoothen	PASS	11.0
+ci_push_main	Tests (py3.14)	issue135_overhang_colour_bar	PASS	1.2
+ci_push_main	Tests (py3.14)	issue130_plate_overhang	PASS	1.3
+ci_push_main	Tests (py3.14)	polyhedron_revolution	PASS	0.8
+ci_push_main	Tests (py3.14)	window_title	PASS	0.6
+ci_push_main	Tests (py3.14)	public_api	PASS	1.5
+ci_push_main	Tests (py3.14)	bend_warp	PASS	0.3
+ci_push_main	Tests (py3.14)	certified_bounds	PASS	0.7
+ci_push_main	Tests (py3.14)	eos_alsi10mg_material	PASS	0.6
+ci_push_main	Tests (py3.14)	issue312_medical	PASS	128.4
+ci_push_main	Tests (py3.14)	library_boundary	PASS	3.2
+ci_pr	Tests (py3.14)	release	PASS	0.1
+ci_pr	Tests (py3.14)	docs_site	PASS	15.3
+ci_pr	Tests (py3.14)	undo_stack	PASS	0.1
+ci_pr	Tests (py3.14)	sdf_primitives	PASS	0.1
+ci_pr	Tests (py3.14)	scene_sdf	PASS	4.2
+ci_pr	Tests (py3.14)	sdf_ir	PASS	0.9
+ci_pr	Tests (py3.14)	formula	PASS	2.6
+ci_pr	Tests (py3.14)	sdf_ir_nodes	PASS	4.6
+ci_pr	Tests (py3.14)	sdf_ir_domain	PASS	2.6
+ci_pr	Tests (py3.14)	sdf_ir_sections	PASS	4.7
+ci_pr	Tests (py3.14)	sdf_ir_fractal	PASS	1.2
+ci_pr	Tests (py3.14)	sdf_ir_pointcloud	PASS	1.9
+ci_pr	Tests (py3.14)	sdf_ir_references	PASS	1.0
+ci_pr	Tests (py3.14)	geometry_evaluate	PASS	0.9
+ci_pr	Tests (py3.14)	scene_sampling	PASS	1.9
+ci_pr	Tests (py3.14)	mesh_voxelize_backends	PASS	4.7
+ci_pr	Tests (py3.14)	grid_ops	PASS	2.2
+ci_pr	Tests (py3.14)	grid_store	PASS	47.2
+ci_pr	Tests (py3.14)	wgsl_path	PASS	9.5
+ci_pr	Tests (py3.14)	volumetric_scattering	PASS	3.6
+ci_pr	Tests (py3.14)	emissive_nee	PASS	5.0
+ci_pr	Tests (py3.14)	denoise	PASS	0.4
+ci_pr	Tests (py3.14)	studio_render	PASS	3.2
+ci_pr	Tests (py3.14)	wgsl_march	PASS	21.3
+ci_pr	Tests (py3.14)	wgsl_finishes	PASS	68.4
+ci_pr	Tests (py3.14)	production_limits	PASS	33.5
+ci_pr	Tests (py3.14)	wgsl_thin_wall	PASS	5.0
+ci_pr	Tests (py3.14)	low_res_mode	PASS	0.9
+ci_pr	Tests (py3.14)	wgsl_grid	PASS	3.1
+ci_pr	Tests (py3.14)	wgsl_editor	PASS	35.0
+ci_pr	Tests (py3.14)	gpu_backends	PASS	0.1
+ci_pr	Tests (py3.14)	wgsl_hdri	PASS	2.1
+ci_pr	Tests (py3.14)	wgsl_refs	PASS	2.9
+ci_pr	Tests (py3.14)	wgpu_overlay	PASS	0.6
+ci_pr	Tests (py3.14)	fluid_numpy	PASS	1.3
+ci_pr	Tests (py3.14)	wgsl_viewer	PASS	3.9
+ci_pr	Tests (py3.14)	wgsl_headless	PASS	1.0
+ci_pr	Tests (py3.14)	light_env	PASS	0.9
+ci_pr	Tests (py3.14)	custom_sdf	PASS	3.3
+ci_pr	Tests (py3.14)	wgsl_bake	PASS	2.3
+ci_pr	Tests (py3.14)	wgsl_printability	PASS	4.0
+ci_pr	Tests (py3.14)	field_splat	PASS	1.8
+ci_pr	Tests (py3.14)	wgsl_field	PASS	2.3
+ci_pr	Tests (py3.14)	wgsl_progressive	PASS	2.8
+ci_pr	Tests (py3.14)	sdf_ir_fluid	PASS	6.3
+ci_pr	Tests (py3.14)	sdf_ir_slang	PASS	0.1
+ci_pr	Tests (py3.14)	direct_sdf_guide	PASS	0.6
+ci_pr	Tests (py3.14)	sdf_ir_slang_targets	PASS	0.1
+ci_pr	Tests (py3.14)	sdf_ir_slang_scene	PASS	0.1
+ci_pr	Tests (py3.14)	sdf_ir_wgsl	PASS	4.4
+ci_pr	Tests (py3.14)	sdf_ir_wgsl_scene	PASS	100.7
+ci_pr	Tests (py3.14)	scene_undo	PASS	0.6
+ci_pr	Tests (py3.14)	scene_io	PASS	0.2
+ci_pr	Tests (py3.14)	export	PASS	1.1
+ci_pr	Tests (py3.14)	issue92_export_bounds	PASS	0.4
+ci_pr	Tests (py3.14)	issue122_single_part_export	PASS	0.4
+ci_pr	Tests (py3.14)	version_banner	PASS	0.1
+ci_pr	Tests (py3.14)	issue178_spline_numpy	PASS	5.9
+ci_pr	Tests (py3.14)	issue184_bisect_disc_warnings	PASS	0.3
+ci_pr	Tests (py3.14)	section_stations	PASS	2.7
+ci_pr	Tests (py3.14)	issue177_leaf_boxes	PASS	2.3
+ci_pr	Tests (py3.14)	issue186_tpms_bounds	PASS	4.6
+ci_pr	Tests (py3.14)	issue171_rounded_cylinder	PASS	0.6
+ci_pr	Tests (py3.14)	issue176_scene_theme_roundtrip	PASS	0.1
+ci_pr	Tests (py3.14)	issue202_step_merge	PASS	1.4
+ci_pr	Tests (py3.14)	issue174_grid_plate	PASS	7.2
+ci_pr	Tests (py3.14)	issue172_primitive_sdfs	PASS	0.6
+ci_pr	Tests (py3.14)	lattice_invert_gpu	PASS	1.0
+ci_pr	Tests (py3.14)	pipe_network	PASS	0.1
+ci_pr	Tests (py3.14)	direct_sdf_objects	PASS	0.7
+ci_pr	Tests (py3.14)	issue59_sdf_cache_sah	PASS	0.7
+ci_pr	Tests (py3.14)	fluid_export	PASS	2.5
+ci_pr	Tests (py3.14)	step_export	PASS	0.0
+ci_pr	Tests (py3.14)	taichi_step5	PASS	1.7
+ci_pr	Tests (py3.14)	ray_cast	PASS	1.1
+ci_pr	Tests (py3.14)	scene_object_helpers	PASS	0.7
+ci_pr	Tests (py3.14)	controls_scene_dirty	PASS	0.1
+ci_pr	Tests (py3.14)	controls_panel	PASS	1.1
+ci_pr	Tests (py3.14)	csg_sync_hazard	PASS	0.1
+ci_pr	Tests (py3.14)	issue50_hdri_skylight_ui	PASS	0.3
+ci_pr	Tests (py3.14)	issue51_control_dependencies	PASS	0.1
+ci_pr	Tests (py3.14)	material_editor	PASS	0.1
+ci_pr	Tests (py3.14)	issue86_mesh_import_sdf	PASS	10.0
+ci_pr	Tests (py3.14)	issue89_references_render	PASS	1.6
+ci_pr	Tests (py3.14)	refimage_srgb	PASS	1.1
+ci_pr	Tests (py3.14)	issue134_hdri_srgb	PASS	0.5
+ci_pr	Tests (py3.14)	issue90_pointcloud_aabb	PASS	0.1
+ci_pr	Tests (py3.14)	issue95_module_imports	PASS	1.3
+ci_pr	Tests (py3.14)	issue96_step_export_reporting	PASS	0.1
+ci_pr	Tests (py3.14)	heat_exchanger	PASS	47.4
+ci_pr	Tests (py3.14)	fractal_manifold	PASS	1.9
+ci_pr	Tests (py3.14)	coral_vent	PASS	63.3
+ci_pr	Tests (py3.14)	coral_cores	PASS	48.9
+ci_pr	Tests (py3.14)	issue208_min_feature_check	PASS	6.5
+ci_pr	Tests (py3.14)	issue309_lattice_export	PASS	26.9
+ci_pr	Tests (py3.14)	issue310_build_record	PASS	3.0
+ci_pr	Tests (py3.14)	issue311_lattice_metrics	PASS	33.1
+ci_pr	Tests (py3.14)	issue98_printability_controls	PASS	2.3
+ci_pr	Tests (py3.14)	issue99_grid_edit_export	PASS	6.3
+ci_pr	Tests (py3.14)	release_review_fixes	PASS	0.3
+ci_pr	Tests (py3.14)	issue153_live_loading	PASS	0.1
+ci_pr	Tests (py3.14)	displacement_maps	PASS	3.2
+ci_pr	Tests (py3.14)	issue114_s1_materials_loads	PASS	0.7
+ci_pr	Tests (py3.14)	issue114_s2_fea	PASS	11.1
+ci_pr	Tests (py3.14)	issue114_s4_lattice	PASS	11.0
+ci_pr	Tests (py3.14)	issue114_s5_topology	PASS	45.5
+ci_pr	Tests (py3.14)	issue114_s6_overlay	PASS	1.5
+ci_pr	Tests (py3.14)	example_basic_new	PASS	6.7
+ci_pr	Tests (py3.14)	example_pipes	PASS	0.7
+ci_pr	Tests (py3.14)	midsole	PASS	2.3
+ci_pr	Tests (py3.14)	advanced_renders	PASS	214.0
+ci_pr	Tests (py3.14)	conformal_cooling	PASS	18.1
+ci_pr	Tests (py3.14)	micromixer	PASS	12.5
+ci_pr	Tests (py3.14)	example_pipe_fittings	PASS	2.5
+ci_pr	Tests (py3.14)	issue139_grid_bool_align	PASS	6.9
+ci_pr	Tests (py3.14)	issue140_fillet_smoothen	PASS	9.1
+ci_pr	Tests (py3.14)	issue135_overhang_colour_bar	PASS	0.7
+ci_pr	Tests (py3.14)	issue130_plate_overhang	PASS	0.7
+ci_pr	Tests (py3.14)	polyhedron_revolution	PASS	0.4
+ci_pr	Tests (py3.14)	window_title	PASS	0.6
+ci_pr	Tests (py3.14)	public_api	PASS	0.7
+ci_pr	Tests (py3.14)	bend_warp	PASS	0.1
+ci_pr	Tests (py3.14)	certified_bounds	PASS	0.3
+ci_pr	Tests (py3.14)	eos_alsi10mg_material	PASS	0.2
+ci_pr	Tests (py3.14)	issue312_medical	PASS	53.9
+ci_pr	Tests (py3.14)	library_boundary	PASS	1.3
+ci_pr	Tests (py3.11, minimum dependency versions)	release	PASS	0.0
+ci_pr	Tests (py3.11, minimum dependency versions)	docs_site	PASS	36.1
+ci_pr	Tests (py3.11, minimum dependency versions)	undo_stack	PASS	0.0
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_primitives	PASS	0.0
+ci_pr	Tests (py3.11, minimum dependency versions)	scene_sdf	PASS	6.9
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	formula	PASS	2.1
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_nodes	PASS	4.1
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_domain	PASS	2.3
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_sections	PASS	4.2
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_fractal	PASS	1.1
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_pointcloud	PASS	1.9
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_references	PASS	1.0
+ci_pr	Tests (py3.11, minimum dependency versions)	geometry_evaluate	PASS	0.9
+ci_pr	Tests (py3.11, minimum dependency versions)	scene_sampling	PASS	2.0
+ci_pr	Tests (py3.11, minimum dependency versions)	mesh_voxelize_backends	PASS	4.6
+ci_pr	Tests (py3.11, minimum dependency versions)	grid_ops	PASS	2.4
+ci_pr	Tests (py3.11, minimum dependency versions)	grid_store	PASS	42.0
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_path	PASS	7.7
+ci_pr	Tests (py3.11, minimum dependency versions)	volumetric_scattering	PASS	2.6
+ci_pr	Tests (py3.11, minimum dependency versions)	emissive_nee	PASS	4.5
+ci_pr	Tests (py3.11, minimum dependency versions)	denoise	PASS	0.4
+ci_pr	Tests (py3.11, minimum dependency versions)	studio_render	PASS	3.4
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_march	PASS	19.0
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_finishes	PASS	72.6
+ci_pr	Tests (py3.11, minimum dependency versions)	production_limits	PASS	38.2
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_thin_wall	PASS	5.2
+ci_pr	Tests (py3.11, minimum dependency versions)	low_res_mode	PASS	1.0
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_grid	PASS	3.2
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_editor	PASS	32.9
+ci_pr	Tests (py3.11, minimum dependency versions)	gpu_backends	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_hdri	PASS	2.1
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_refs	PASS	3.0
+ci_pr	Tests (py3.11, minimum dependency versions)	wgpu_overlay	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	fluid_numpy	PASS	1.2
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_viewer	PASS	3.7
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_headless	PASS	0.8
+ci_pr	Tests (py3.11, minimum dependency versions)	light_env	PASS	0.9
+ci_pr	Tests (py3.11, minimum dependency versions)	custom_sdf	PASS	3.2
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_bake	PASS	2.2
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_printability	PASS	3.9
+ci_pr	Tests (py3.11, minimum dependency versions)	field_splat	PASS	1.8
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_field	PASS	2.2
+ci_pr	Tests (py3.11, minimum dependency versions)	wgsl_progressive	PASS	3.2
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_fluid	PASS	7.5
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_slang	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	direct_sdf_guide	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_slang_targets	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_slang_scene	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_wgsl	PASS	4.3
+ci_pr	Tests (py3.11, minimum dependency versions)	sdf_ir_wgsl_scene	PASS	94.6
+ci_pr	Tests (py3.11, minimum dependency versions)	scene_undo	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	scene_io	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	export	PASS	1.1
+ci_pr	Tests (py3.11, minimum dependency versions)	issue92_export_bounds	PASS	0.5
+ci_pr	Tests (py3.11, minimum dependency versions)	issue122_single_part_export	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	version_banner	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	issue178_spline_numpy	PASS	5.6
+ci_pr	Tests (py3.11, minimum dependency versions)	issue184_bisect_disc_warnings	PASS	0.3
+ci_pr	Tests (py3.11, minimum dependency versions)	section_stations	PASS	2.7
+ci_pr	Tests (py3.11, minimum dependency versions)	issue177_leaf_boxes	PASS	7.9
+ci_pr	Tests (py3.11, minimum dependency versions)	issue186_tpms_bounds	PASS	4.3
+ci_pr	Tests (py3.11, minimum dependency versions)	issue171_rounded_cylinder	PASS	0.5
+ci_pr	Tests (py3.11, minimum dependency versions)	issue176_scene_theme_roundtrip	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	issue202_step_merge	PASS	1.5
+ci_pr	Tests (py3.11, minimum dependency versions)	issue174_grid_plate	PASS	7.3
+ci_pr	Tests (py3.11, minimum dependency versions)	issue172_primitive_sdfs	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	lattice_invert_gpu	PASS	1.0
+ci_pr	Tests (py3.11, minimum dependency versions)	pipe_network	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	direct_sdf_objects	PASS	0.7
+ci_pr	Tests (py3.11, minimum dependency versions)	issue59_sdf_cache_sah	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	fluid_export	PASS	2.2
+ci_pr	Tests (py3.11, minimum dependency versions)	step_export	PASS	0.0
+ci_pr	Tests (py3.11, minimum dependency versions)	taichi_step5	PASS	1.7
+ci_pr	Tests (py3.11, minimum dependency versions)	ray_cast	PASS	1.3
+ci_pr	Tests (py3.11, minimum dependency versions)	scene_object_helpers	PASS	0.7
+ci_pr	Tests (py3.11, minimum dependency versions)	controls_scene_dirty	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	controls_panel	PASS	1.1
+ci_pr	Tests (py3.11, minimum dependency versions)	csg_sync_hazard	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	issue50_hdri_skylight_ui	PASS	0.2
+ci_pr	Tests (py3.11, minimum dependency versions)	issue51_control_dependencies	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	material_editor	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	issue86_mesh_import_sdf	PASS	12.5
+ci_pr	Tests (py3.11, minimum dependency versions)	issue89_references_render	PASS	1.4
+ci_pr	Tests (py3.11, minimum dependency versions)	refimage_srgb	PASS	1.0
+ci_pr	Tests (py3.11, minimum dependency versions)	issue134_hdri_srgb	PASS	0.5
+ci_pr	Tests (py3.11, minimum dependency versions)	issue90_pointcloud_aabb	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	issue95_module_imports	PASS	1.3
+ci_pr	Tests (py3.11, minimum dependency versions)	issue96_step_export_reporting	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	heat_exchanger	PASS	38.6
+ci_pr	Tests (py3.11, minimum dependency versions)	fractal_manifold	PASS	1.6
+ci_pr	Tests (py3.11, minimum dependency versions)	coral_vent	PASS	62.1
+ci_pr	Tests (py3.11, minimum dependency versions)	coral_cores	PASS	49.0
+ci_pr	Tests (py3.11, minimum dependency versions)	issue208_min_feature_check	PASS	8.8
+ci_pr	Tests (py3.11, minimum dependency versions)	issue309_lattice_export	PASS	37.4
+ci_pr	Tests (py3.11, minimum dependency versions)	issue310_build_record	PASS	2.6
+ci_pr	Tests (py3.11, minimum dependency versions)	issue311_lattice_metrics	PASS	35.1
+ci_pr	Tests (py3.11, minimum dependency versions)	issue98_printability_controls	PASS	2.2
+ci_pr	Tests (py3.11, minimum dependency versions)	issue99_grid_edit_export	PASS	6.2
+ci_pr	Tests (py3.11, minimum dependency versions)	release_review_fixes	PASS	0.2
+ci_pr	Tests (py3.11, minimum dependency versions)	issue153_live_loading	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	displacement_maps	PASS	3.1
+ci_pr	Tests (py3.11, minimum dependency versions)	issue114_s1_materials_loads	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	issue114_s2_fea	PASS	12.2
+ci_pr	Tests (py3.11, minimum dependency versions)	issue114_s4_lattice	PASS	13.9
+ci_pr	Tests (py3.11, minimum dependency versions)	issue114_s5_topology	PASS	38.4
+ci_pr	Tests (py3.11, minimum dependency versions)	issue114_s6_overlay	PASS	1.1
+ci_pr	Tests (py3.11, minimum dependency versions)	example_basic_new	PASS	6.3
+ci_pr	Tests (py3.11, minimum dependency versions)	example_pipes	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	midsole	PASS	2.0
+ci_pr	Tests (py3.11, minimum dependency versions)	advanced_renders	PASS	197.0
+ci_pr	Tests (py3.11, minimum dependency versions)	conformal_cooling	PASS	18.4
+ci_pr	Tests (py3.11, minimum dependency versions)	micromixer	PASS	12.2
+ci_pr	Tests (py3.11, minimum dependency versions)	example_pipe_fittings	PASS	2.3
+ci_pr	Tests (py3.11, minimum dependency versions)	issue139_grid_bool_align	PASS	7.0
+ci_pr	Tests (py3.11, minimum dependency versions)	issue140_fillet_smoothen	PASS	9.9
+ci_pr	Tests (py3.11, minimum dependency versions)	issue135_overhang_colour_bar	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	issue130_plate_overhang	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	polyhedron_revolution	PASS	0.7
+ci_pr	Tests (py3.11, minimum dependency versions)	window_title	PASS	0.3
+ci_pr	Tests (py3.11, minimum dependency versions)	public_api	PASS	0.6
+ci_pr	Tests (py3.11, minimum dependency versions)	bend_warp	PASS	0.1
+ci_pr	Tests (py3.11, minimum dependency versions)	certified_bounds	PASS	0.2
+ci_pr	Tests (py3.11, minimum dependency versions)	eos_alsi10mg_material	PASS	0.2
+ci_pr	Tests (py3.11, minimum dependency versions)	issue312_medical	PASS	59.6
+ci_pr	Tests (py3.11, minimum dependency versions)	library_boundary	PASS	1.2
+weekly	Full suite (shard 4/4)	sdf_primitives	PASS	0.0
+weekly	Full suite (shard 4/4)	sdf_ir_nodes	PASS	13.7
+weekly	Full suite (shard 4/4)	sdf_ir_pointcloud	PASS	1.6
+weekly	Full suite (shard 4/4)	mesh_voxelize_backends	PASS	4.5
+weekly	Full suite (shard 4/4)	volumetric_scattering	PASS	1.7
+weekly	Full suite (shard 4/4)	wgsl_march	PASS	19.1
+weekly	Full suite (shard 4/4)	low_res_mode	PASS	0.8
+weekly	Full suite (shard 4/4)	wgsl_hdri	PASS	1.4
+weekly	Full suite (shard 4/4)	wgsl_viewer	PASS	2.4
+weekly	Full suite (shard 4/4)	wgsl_bake	PASS	0.7
+weekly	Full suite (shard 4/4)	wgsl_progressive	PASS	1.6
+weekly	Full suite (shard 4/4)	sdf_ir_slang_targets	PASS	0.1
+weekly	Full suite (shard 4/4)	scene_undo	PASS	0.6
+weekly	Full suite (shard 4/4)	issue122_single_part_export	PASS	0.8
+weekly	Full suite (shard 4/4)	section_stations	PASS	2.6
+weekly	Full suite (shard 4/4)	issue176_scene_theme_roundtrip	PASS	0.1
+weekly	Full suite (shard 4/4)	issue172_primitive_sdfs	PASS	0.6
+weekly	Full suite (shard 4/4)	issue59_sdf_cache_sah	PASS	0.7
+weekly	Full suite (shard 4/4)	taichi_step5	PASS	1.7
+weekly	Full suite (shard 4/4)	controls_panel	PASS	1.2
+weekly	Full suite (shard 4/4)	issue51_control_dependencies	PASS	0.1
+weekly	Full suite (shard 4/4)	refimage_srgb	PASS	0.6
+weekly	Full suite (shard 4/4)	issue96_step_export_reporting	PASS	0.1
+weekly	Full suite (shard 4/4)	coral_vent	PASS	45.2
+weekly	Full suite (shard 4/4)	issue310_build_record	PASS	2.5
+weekly	Full suite (shard 4/4)	issue99_grid_edit_export	PASS	4.8
+weekly	Full suite (shard 4/4)	issue114_s1_materials_loads	PASS	0.7
+weekly	Full suite (shard 4/4)	issue114_s6_overlay	PASS	1.1
+weekly	Full suite (shard 4/4)	manifold	PASS	541.5
+weekly	Full suite (shard 4/4)	example_pipe_fittings	PASS	1.4
+weekly	Full suite (shard 4/4)	issue130_plate_overhang	PASS	0.6
+weekly	Full suite (shard 4/4)	bend_warp	PASS	0.1
+weekly	Full suite (shard 4/4)	library_boundary	PASS	1.2
+weekly	Full suite (shard 1/4)	release	PASS	0.0
+weekly	Full suite (shard 1/4)	scene_sdf	PASS	17.4
+weekly	Full suite (shard 1/4)	sdf_ir_domain	PASS	1.5
+weekly	Full suite (shard 1/4)	sdf_ir_references	PASS	0.7
+weekly	Full suite (shard 1/4)	grid_ops	PASS	2.1
+weekly	Full suite (shard 1/4)	emissive_nee	PASS	2.4
+weekly	Full suite (shard 1/4)	wgsl_finishes	PASS	60.6
+weekly	Full suite (shard 1/4)	wgsl_grid	PASS	1.2
+weekly	Full suite (shard 1/4)	wgsl_refs	PASS	1.6
+weekly	Full suite (shard 1/4)	wgsl_headless	PASS	0.8
+weekly	Full suite (shard 1/4)	wgsl_printability	PASS	1.9
+weekly	Full suite (shard 1/4)	sdf_ir_fluid	PASS	6.0
+weekly	Full suite (shard 1/4)	sdf_ir_slang_scene	PASS	0.1
+weekly	Full suite (shard 1/4)	scene_io	PASS	0.1
+weekly	Full suite (shard 1/4)	version_banner	PASS	0.1
+weekly	Full suite (shard 1/4)	issue177_leaf_boxes	PASS	2.1
+weekly	Full suite (shard 1/4)	issue175_step_tessellated	PASS	1.1
+weekly	Full suite (shard 1/4)	lattice_invert_gpu	PASS	0.6
+weekly	Full suite (shard 1/4)	fluid_sdf	PASS	0.7
+weekly	Full suite (shard 1/4)	ray_cast	PASS	0.7
+weekly	Full suite (shard 1/4)	csg_sync_hazard	PASS	0.1
+weekly	Full suite (shard 1/4)	material_editor	PASS	0.1
+weekly	Full suite (shard 1/4)	issue134_hdri_srgb	PASS	1.5
+weekly	Full suite (shard 1/4)	heat_exchanger	PASS	33.4
+weekly	Full suite (shard 1/4)	coral_cores	PASS	35.4
+weekly	Full suite (shard 1/4)	issue311_lattice_metrics	PASS	27.5
+weekly	Full suite (shard 1/4)	release_review_fixes	PASS	0.2
+weekly	Full suite (shard 1/4)	issue114_s2_fea	PASS	10.1
+weekly	Full suite (shard 1/4)	example_basic_new	PASS	5.0
+weekly	Full suite (shard 1/4)	advanced_renders	PASS	183.4
+weekly	Full suite (shard 1/4)	issue139_grid_bool_align	PASS	6.2
+weekly	Full suite (shard 1/4)	polyhedron_revolution	PASS	0.4
+weekly	Full suite (shard 1/4)	certified_bounds	PASS	0.2
+weekly	Full suite (shard 3/4)	undo_stack	PASS	0.0
+weekly	Full suite (shard 3/4)	formula	PASS	2.6
+weekly	Full suite (shard 3/4)	sdf_ir_fractal	PASS	0.8
+weekly	Full suite (shard 3/4)	scene_sampling	PASS	14.6
+weekly	Full suite (shard 3/4)	wgsl_path	PASS	2.7
+weekly	Full suite (shard 3/4)	studio_render	PASS	1.8
+weekly	Full suite (shard 3/4)	wgsl_thin_wall	PASS	2.4
+weekly	Full suite (shard 3/4)	gpu_backends	PASS	0.1
+weekly	Full suite (shard 3/4)	fluid_numpy	PASS	0.7
+weekly	Full suite (shard 3/4)	custom_sdf	PASS	1.4
+weekly	Full suite (shard 3/4)	wgsl_field	PASS	0.8
+weekly	Full suite (shard 3/4)	direct_sdf_guide	PASS	0.5
+weekly	Full suite (shard 3/4)	sdf_ir_wgsl_scene	PASS	82.5
+weekly	Full suite (shard 3/4)	issue92_export_bounds	PASS	0.4
+weekly	Full suite (shard 3/4)	issue184_bisect_disc_warnings	PASS	0.3
+weekly	Full suite (shard 3/4)	issue171_rounded_cylinder	PASS	0.5
+weekly	Full suite (shard 3/4)	issue174_grid_plate	PASS	6.1
+weekly	Full suite (shard 3/4)	direct_sdf_objects	PASS	0.5
+weekly	Full suite (shard 3/4)	step_export	PASS	0.0
+weekly	Full suite (shard 3/4)	controls_scene_dirty	PASS	0.1
+weekly	Full suite (shard 3/4)	issue50_hdri_skylight_ui	PASS	0.2
+weekly	Full suite (shard 3/4)	issue89_references_render	PASS	0.6
+weekly	Full suite (shard 3/4)	issue95_module_imports	PASS	1.3
+weekly	Full suite (shard 3/4)	evolving_section	PASS	174.7
+weekly	Full suite (shard 3/4)	issue309_lattice_export	PASS	24.4
+weekly	Full suite (shard 3/4)	issue101_glass_see_through	PASS	0.6
+weekly	Full suite (shard 3/4)	displacement_maps	PASS	2.2
+weekly	Full suite (shard 3/4)	issue114_s5_topology	PASS	42.1
+weekly	Full suite (shard 3/4)	midsole	PASS	1.9
+weekly	Full suite (shard 3/4)	micromixer	PASS	10.1
+weekly	Full suite (shard 3/4)	issue135_overhang_colour_bar	PASS	0.6
+weekly	Full suite (shard 3/4)	public_api	PASS	0.5
+weekly	Full suite (shard 3/4)	issue312_medical	PASS	52.7
+weekly	Full suite (shard 2/4)	docs_site	PASS	11.7
+weekly	Full suite (shard 2/4)	sdf_ir	PASS	0.6
+weekly	Full suite (shard 2/4)	sdf_ir_sections	PASS	3.2
+weekly	Full suite (shard 2/4)	geometry_evaluate	PASS	0.7
+weekly	Full suite (shard 2/4)	grid_store	PASS	35.8
+weekly	Full suite (shard 2/4)	denoise	PASS	0.4
+weekly	Full suite (shard 2/4)	production_limits	PASS	25.8
+weekly	Full suite (shard 2/4)	wgsl_editor	PASS	28.8
+weekly	Full suite (shard 2/4)	wgpu_overlay	PASS	0.6
+weekly	Full suite (shard 2/4)	light_env	PASS	0.7
+weekly	Full suite (shard 2/4)	field_splat	PASS	1.4
+weekly	Full suite (shard 2/4)	sdf_ir_slang	PASS	0.1
+weekly	Full suite (shard 2/4)	sdf_ir_wgsl	PASS	3.4
+weekly	Full suite (shard 2/4)	export	PASS	1.5
+weekly	Full suite (shard 2/4)	issue178_spline_numpy	PASS	5.1
+weekly	Full suite (shard 2/4)	issue186_tpms_bounds	PASS	4.0
+weekly	Full suite (shard 2/4)	issue202_step_merge	PASS	1.4
+weekly	Full suite (shard 2/4)	pipe_network	PASS	0.1
+weekly	Full suite (shard 2/4)	fluid_export	PASS	2.3
+weekly	Full suite (shard 2/4)	scene_object_helpers	PASS	0.7
+weekly	Full suite (shard 2/4)	issue26_slice_contour_gradient	PASS	1.4
+weekly	Full suite (shard 2/4)	issue86_mesh_import_sdf	PASS	9.0
+weekly	Full suite (shard 2/4)	issue90_pointcloud_aabb	PASS	0.1
+weekly	Full suite (shard 2/4)	fractal_manifold	PASS	1.6
+weekly	Full suite (shard 2/4)	issue208_min_feature_check	PASS	6.1
+weekly	Full suite (shard 2/4)	issue98_printability_controls	PASS	2.1
+weekly	Full suite (shard 2/4)	issue153_live_loading	PASS	0.1
+weekly	Full suite (shard 2/4)	issue114_s4_lattice	PASS	10.0
+weekly	Full suite (shard 2/4)	example_pipes	PASS	0.6
+weekly	Full suite (shard 2/4)	conformal_cooling	PASS	15.2
+weekly	Full suite (shard 2/4)	issue140_fillet_smoothen	PASS	7.3
+weekly	Full suite (shard 2/4)	window_title	PASS	0.3
+weekly	Full suite (shard 2/4)	eos_alsi10mg_material	PASS	0.2
+metal	Metal suites and goldens	scene_sdf	PASS	14.3
+metal	Metal suites and goldens	formula	PASS	2.1
+metal	Metal suites and goldens	volumetric_scattering	PASS	2.9
+metal	Metal suites and goldens	emissive_nee	PASS	3.2
+metal	Metal suites and goldens	denoise	PASS	5.2
+metal	Metal suites and goldens	studio_render	PASS	3.0
+metal	Metal suites and goldens	wgsl_thin_wall	PASS	4.8
+metal	Metal suites and goldens	low_res_mode	PASS	0.9
+metal	Metal suites and goldens	wgsl_grid	PASS	2.9
+metal	Metal suites and goldens	wgsl_editor	PASS	33.9
+metal	Metal suites and goldens	wgsl_hdri	PASS	2.0
+metal	Metal suites and goldens	wgsl_refs	PASS	2.9
+metal	Metal suites and goldens	wgpu_overlay	PASS	0.7
+metal	Metal suites and goldens	wgsl_viewer	PASS	3.5
+metal	Metal suites and goldens	wgsl_headless	PASS	0.9
+metal	Metal suites and goldens	light_env	PASS	0.8
+metal	Metal suites and goldens	custom_sdf	PASS	3.5
+metal	Metal suites and goldens	wgsl_bake	PASS	2.1
+metal	Metal suites and goldens	wgsl_printability	PASS	3.6
+metal	Metal suites and goldens	wgsl_field	PASS	2.0
+metal	Metal suites and goldens	issue186_tpms_bounds	PASS	4.3
+metal	Metal suites and goldens	issue175_step_tessellated	PASS	1.2
+metal	Metal suites and goldens	issue202_step_merge	PASS	1.5
+metal	Metal suites and goldens	issue174_grid_plate	PASS	6.4
+software	D3D12 (WARP)	scene_sdf	PASS	8.0
+software	D3D12 (WARP)	formula	PASS	5.7
+software	D3D12 (WARP)	wgsl_path	PASS	424.6
+software	D3D12 (WARP)	volumetric_scattering	PASS	76.2
+software	D3D12 (WARP)	emissive_nee	PASS	159.8
+software	D3D12 (WARP)	denoise	PASS	1.1
+software	D3D12 (WARP)	studio_render	PASS	211.5
+software	D3D12 (WARP)	wgsl_march	PASS	51.9
+software	D3D12 (WARP)	wgsl_finishes	PASS	245.0
+software	D3D12 (WARP)	wgsl_thin_wall	PASS	156.8
+software	D3D12 (WARP)	low_res_mode	PASS	100.8
+software	D3D12 (WARP)	wgsl_grid	PASS	203.9
+software	D3D12 (WARP)	wgsl_editor	PASS	101.4
+software	D3D12 (WARP)	wgsl_hdri	PASS	38.7
+software	D3D12 (WARP)	wgsl_refs	PASS	44.2
+software	D3D12 (WARP)	wgpu_overlay	PASS	3.2
+software	D3D12 (WARP)	wgsl_viewer	PASS	105.8
+software	D3D12 (WARP)	wgsl_headless	PASS	8.7
+software	D3D12 (WARP)	light_env	PASS	42.1
+software	D3D12 (WARP)	custom_sdf	PASS	36.4
+software	D3D12 (WARP)	wgsl_bake	PASS	41.8
+software	D3D12 (WARP)	wgsl_printability	PASS	74.2
+software	D3D12 (WARP)	wgsl_field	PASS	69.0
+software	D3D12 (WARP)	wgsl_progressive	PASS	110.1
+software	D3D12 (WARP)	issue186_tpms_bounds	PASS	10.3
+software	D3D12 (WARP)	issue202_step_merge	PASS	4.2
+software	D3D12 (WARP)	issue174_grid_plate	PASS	706.4
+software	Vulkan (lavapipe)	scene_sdf	PASS	5.5
+software	Vulkan (lavapipe)	formula	PASS	1.6
+software	Vulkan (lavapipe)	wgsl_path	PASS	51.8
+software	Vulkan (lavapipe)	volumetric_scattering	PASS	6.8
+software	Vulkan (lavapipe)	emissive_nee	PASS	11.4
+software	Vulkan (lavapipe)	denoise	PASS	0.7
+software	Vulkan (lavapipe)	studio_render	PASS	18.8
+software	Vulkan (lavapipe)	wgsl_march	PASS	42.0
+software	Vulkan (lavapipe)	wgsl_finishes	PASS	135.4
+software	Vulkan (lavapipe)	wgsl_thin_wall	PASS	27.3
+software	Vulkan (lavapipe)	low_res_mode	PASS	4.1
+software	Vulkan (lavapipe)	wgsl_grid	PASS	13.1
+software	Vulkan (lavapipe)	wgsl_editor	PASS	79.8
+software	Vulkan (lavapipe)	wgsl_hdri	PASS	4.9
+software	Vulkan (lavapipe)	wgsl_refs	PASS	7.0
+software	Vulkan (lavapipe)	wgpu_overlay	PASS	1.1
+software	Vulkan (lavapipe)	wgsl_viewer	PASS	15.6
+software	Vulkan (lavapipe)	wgsl_headless	PASS	2.4
+software	Vulkan (lavapipe)	light_env	PASS	2.6
+software	Vulkan (lavapipe)	custom_sdf	PASS	9.1
+software	Vulkan (lavapipe)	wgsl_bake	PASS	6.1
+software	Vulkan (lavapipe)	wgsl_printability	PASS	9.9
+software	Vulkan (lavapipe)	wgsl_field	PASS	7.6
+software	Vulkan (lavapipe)	wgsl_progressive	PASS	8.9
+software	Vulkan (lavapipe)	issue186_tpms_bounds	PASS	8.7
+software	Vulkan (lavapipe)	issue202_step_merge	PASS	2.5
+software	Vulkan (lavapipe)	issue174_grid_plate	PASS	70.0

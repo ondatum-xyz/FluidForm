@@ -1,0 +1,10 @@
+
+### 2026-12-14 08:57:47 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/count_checks.py /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps nogpu /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/check_counts_nogpu.tsv 300 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_candidates.txt
+### waited_for_lock=205.1s load_before=(5.701171875, 23.5107421875, 31.146484375)
+@@ remaining 0
+### rc=0 wall=88.31s load_after=(22.40380859375, 23.27099609375, 30.24072265625)
+
+### 2026-12-14 09:07:35 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/count_checks.py /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps gpu /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/check_counts_gpu.tsv 300 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_candidates.txt
+### waited_for_lock=499.2s load_before=(5.21875, 8.52392578125, 19.08984375)
+@@ remaining 0
+### rc=0 wall=188.58s load_after=(5.0361328125, 6.90283203125, 16.28271484375)

@@ -1,0 +1,11 @@
+{"t": "08:52:15", "kind": "storage buffer f32", "n": 256, "bytes": 67108864, "gib": 0.0625, "created": true, "bound_and_read_last_element": true, "error": ""}
+{"t": "08:52:15", "kind": "storage buffer f32", "n": 512, "bytes": 536870912, "gib": 0.5, "created": true, "bound_and_read_last_element": true, "error": ""}
+{"t": "08:52:15", "kind": "storage buffer f32", "n": 768, "bytes": 1811939328, "gib": 1.6875, "created": true, "bound_and_read_last_element": true, "error": ""}
+{"t": "08:52:15", "kind": "storage buffer f32", "n": 1023, "bytes": 4282396668, "gib": 3.9882926903665066, "created": true, "bound_and_read_last_element": true, "error": ""}
+{"t": "08:52:15", "kind": "storage buffer f32", "n": 1024, "bytes": 4294967296, "gib": 4.0, "created": true, "bound_and_read_last_element": false, "error": "Validation Error\n\nCaused by:\n  In wgpuDeviceCreateBindGroup\n    Buffer binding 0 range 0 exceeds `max_*_buffer_binding_size` limit 4294967295"}
+{"t": "08:52:15", "kind": "3d texture r32float", "n": 256, "bytes": 67108864, "gib": 0.0625, "created_unallocated": true, "error": ""}
+{"t": "08:52:15", "kind": "3d texture r32float", "n": 512, "bytes": 536870912, "gib": 0.5, "created_unallocated": true, "error": ""}
+{"t": "08:52:15", "kind": "3d texture r32float", "n": 1024, "bytes": 4294967296, "gib": 4.0, "created_unallocated": true, "error": ""}
+{"t": "08:52:15", "kind": "3d texture r16float", "n": 1024, "bytes": 2147483648, "gib": 2.0, "created_unallocated": true, "error": ""}
+{"t": "08:52:15", "kind": "3d texture r16float", "n": 2048, "bytes": 17179869184, "gib": 16.0, "created_unallocated": true, "error": ""}
+{"t": "08:52:15", "kind": "3d texture r8unorm", "n": 2048, "bytes": 8589934592, "gib": 8.0, "created_unallocated": true, "error": ""}

@@ -1,0 +1,25 @@
+
+### 2026-12-14 09:43:54 cmd=/bin/bash /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/grid_vs_formula/batch9.sh
+### waited_for_lock=248.1s load_before=(4.44580078125, 5.033203125, 6.25341796875)
+--- a_renderer.py prims 512 (limit 60s)
+{"kind": "a_renderer", "gpu": true, "scene": "prims", "mode": "formula", "grid_n": null, "n_objects": 3, "res": [640, 360], "supported": false, "bakeable": [true, true, true], "bake_s": 0.0, "wgsl_scene_build_s": 0.335, "trace_first_s": 0.104, "trace_ms": 0.616, "hit_frac": 0.2853, "mean_steps": 3.4, "mean_steps_hit": 7.3, "pt_low_first_s": 0.011, "pt_low_ms_per_sample": 1.46, "pt_full_first_s": 0.009, "pt_full_ms_per_sample": 2.37, "peak_rss_gib": 0.12}
+{"kind": "a_renderer", "gpu": true, "scene": "prims", "mode": "grid", "grid_n": 512, "n_objects": 3, "res": [640, 360], "supported": false, "bakeable": [true, true, true], "bake_s": 0.179, "grid_mib": 512.0, "detail_mib": 0.0, "voxel_mm": [0.1391, 0.0491, 0.0491], "has_analytic_layer": 0, "wgsl_scene_build_s": 0.001, "trace_first_s": 0.097, "trace_ms": 2.608, "hit_frac": 0.2852, "mean_steps": 6.1, "mean_steps_hit": 13.7, "depth_err_mm": {"mean": 0.011820570565760136, "p50": 0.0078277587890625, "p99": 0.05326354503631592, "max": 14.433013916015625}, "hit_mismatch_px": 128, "hit_px": 65738, "pt_low_first_s": 0.013, "pt_low_ms_per_sample": 7.347, "img_rmse_vs_formula": 0.0042409393936395645, "img_px_over_0p1": 0.00031684027777777776, "pt_full_first_s": 0.02, "pt_full_ms_per_sample": 10.649, "peak_rss_gib": 1.18}
+--- exit 0
+--- a_renderer.py prims 128 (limit 40s)
+{"kind": "a_renderer", "gpu": true, "scene": "prims", "mode": "formula", "grid_n": null, "n_objects": 3, "res": [640, 360], "supported": false, "bakeable": [true, true, true], "bake_s": 0.0, "wgsl_scene_build_s": 0.333, "trace_first_s": 0.104, "trace_ms": 0.352, "hit_frac": 0.2853, "mean_steps": 3.4, "mean_steps_hit": 7.3, "pt_low_first_s": 0.01, "pt_low_ms_per_sample": 1.501, "pt_full_first_s": 0.008, "pt_full_ms_per_sample": 2.357, "peak_rss_gib": 0.12}
+{"kind": "a_renderer", "gpu": true, "scene": "prims", "mode": "grid", "grid_n": 128, "n_objects": 3, "res": [640, 360], "supported": false, "bakeable": [true, true, true], "bake_s": 0.015, "grid_mib": 8.0, "detail_mib": 0.0, "voxel_mm": [0.5598, 0.1976, 0.1976], "has_analytic_layer": 0, "wgsl_scene_build_s": 0.001, "trace_first_s": 0.009, "trace_ms": 1.338, "hit_frac": 0.2852, "mean_steps": 5.9, "mean_steps_hit": 13.1, "depth_err_mm": {"mean": 0.04948168247938156, "p50": 0.03033447265625, "p99": 0.21977397799491882, "max": 14.543647766113281}, "hit_mismatch_px": 426, "hit_px": 65738, "pt_low_first_s": 0.01, "pt_low_ms_per_sample": 3.253, "img_rmse_vs_formula": 0.015812620520591736, "img_px_over_0p1": 0.0044921875, "pt_full_first_s": 0.013, "pt_full_ms_per_sample": 5.779, "peak_rss_gib": 0.15}
+--- exit 0
+--- a_renderer.py lattice 512 (limit 60s)
+{"kind": "a_renderer", "gpu": true, "scene": "lattice", "mode": "formula", "grid_n": null, "n_objects": 1, "res": [640, 360], "supported": false, "bakeable": [true], "bake_s": 0.0, "wgsl_scene_build_s": 0.329, "trace_first_s": 0.104, "trace_ms": 2.209, "hit_frac": 0.6316, "mean_steps": 11.8, "mean_steps_hit": 17.8, "pt_low_first_s": 0.018, "pt_low_ms_per_sample": 6.266, "pt_full_first_s": 0.024, "pt_full_ms_per_sample": 16.03, "peak_rss_gib": 0.12}
+{"kind": "a_renderer", "gpu": true, "scene": "lattice", "mode": "grid", "grid_n": 512, "n_objects": 1, "res": [640, 360], "supported": false, "bakeable": [true], "bake_s": 0.118, "grid_mib": 512.0, "detail_mib": 0.0, "voxel_mm": [0.1193, 0.1193, 0.1193], "has_analytic_layer": 0, "wgsl_scene_build_s": 0.001, "trace_first_s": 0.099, "trace_ms": 3.754, "hit_frac": 0.6315, "mean_steps": 15.7, "mean_steps_hit": 23.6, "depth_err_mm": {"mean": 0.06770078837871552, "p50": 0.01267242431640625, "p99": 0.9746079444885254, "max": 44.93269348144531}, "hit_mismatch_px": 114, "hit_px": 145519, "pt_low_first_s": 0.021, "pt_low_ms_per_sample": 11.727, "img_rmse_vs_formula": 0.020113499835133553, "img_px_over_0p1": 0.008311631944444444, "pt_full_first_s": 0.043, "pt_full_ms_per_sample": 30.701, "peak_rss_gib": 0.7}
+--- exit 0
+--- b_edit_loop.py prims 512 (limit 120s)
+  first frame done rss 0.6 GiB
+  param edits done rss 1.6 GiB
+  grid edit offset rss 1.1 GiB
+  grid edit shell rss 1.6 GiB
+  grid edit smoothen rss 1.6 GiB
+RSS CAP: 14.1 GiB > 14 GiB, killing
+{"kind": "rss_cap", "gpu": true, "rss_gib": 14.132247924804688, "note": "killed at cap: lower bound only", "peak_rss_gib": 14.13}
+--- exit 77
+### rc=0 wall=16.47s load_after=(4.08544921875, 4.91552734375, 6.1826171875)

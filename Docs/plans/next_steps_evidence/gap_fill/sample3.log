@@ -1,0 +1,90 @@
+
+### 2026-12-14 10:20:45 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py bracket gpu 128
+### waited_for_lock=0.0s load_before=(1.923828125, 2.48291015625, 3.20166015625)
+{"scene": "bracket", "backend": "gpu", "n": 128, "shape": [128, 128, 128], "points": 2097152, "objects": 1, "dtype": "float32", "grid_mb": 8.0, "first_s": 0.4071, "best_s": 0.0021, "median_s": 0.004, "runs": 4, "ns_per_pt": 1.02, "peak_rss_mb": 98, "import_rss_mb": 42, "inside_frac": 0.1034, "load": [1.923828125, 2.48291015625, 3.20166015625]}
+### rc=0 wall=0.66s load_after=(1.923828125, 2.48291015625, 3.20166015625)
+
+### 2026-12-14 10:20:46 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py bracket gpu 256
+### waited_for_lock=0.0s load_before=(1.923828125, 2.48291015625, 3.20166015625)
+{"scene": "bracket", "backend": "gpu", "n": 256, "shape": [256, 256, 256], "points": 16777216, "objects": 1, "dtype": "float32", "grid_mb": 64.0, "first_s": 0.4195, "best_s": 0.0083, "median_s": 0.0097, "runs": 4, "ns_per_pt": 0.49, "peak_rss_mb": 266, "import_rss_mb": 42, "inside_frac": 0.1046, "load": [1.923828125, 2.48291015625, 3.20166015625]}
+### rc=0 wall=0.70s load_after=(1.923828125, 2.48291015625, 3.20166015625)
+
+### 2026-12-14 10:20:46 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py bracket gpu 512
+### waited_for_lock=0.0s load_before=(1.923828125, 2.48291015625, 3.20166015625)
+{"scene": "bracket", "backend": "gpu", "n": 512, "shape": [512, 512, 512], "points": 134217728, "objects": 1, "dtype": "float32", "grid_mb": 512.0, "first_s": 0.4981, "best_s": 0.075, "median_s": 0.0878, "runs": 4, "ns_per_pt": 0.56, "peak_rss_mb": 1162, "import_rss_mb": 42, "inside_frac": 0.1052, "load": [2.009765625, 2.4912109375, 3.2001953125]}
+### rc=0 wall=1.09s load_after=(2.009765625, 2.4912109375, 3.2001953125)
+
+### 2026-12-14 10:20:47 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py bracket cpu 128
+### waited_for_lock=0.0s load_before=(2.009765625, 2.4912109375, 3.2001953125)
+{"scene": "bracket", "backend": "cpu", "n": 128, "shape": [128, 128, 128], "points": 2097152, "objects": 1, "dtype": "float32", "grid_mb": 8.0, "first_s": 0.1224, "best_s": 0.1095, "median_s": 0.1103, "runs": 3, "ns_per_pt": 52.23, "peak_rss_mb": 436, "import_rss_mb": 42, "inside_frac": 0.1034, "load": [2.009765625, 2.4912109375, 3.2001953125]}
+### rc=0 wall=0.58s load_after=(2.009765625, 2.4912109375, 3.2001953125)
+
+### 2026-12-14 10:20:48 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py bracket cpu 256
+### waited_for_lock=0.0s load_before=(2.009765625, 2.4912109375, 3.2001953125)
+{"scene": "bracket", "backend": "cpu", "n": 256, "shape": [256, 256, 256], "points": 16777216, "objects": 1, "dtype": "float32", "grid_mb": 64.0, "first_s": 0.9495, "best_s": 0.867, "median_s": 0.8893, "runs": 3, "ns_per_pt": 51.68, "peak_rss_mb": 1894, "import_rss_mb": 42, "inside_frac": 0.1046, "load": [2.009765625, 2.4912109375, 3.2001953125]}
+### rc=0 wall=2.96s load_after=(2.009765625, 2.4912109375, 3.2001953125)
+
+### 2026-12-14 10:20:51 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py bracket cpu 512
+### waited_for_lock=0.0s load_before=(2.009765625, 2.4912109375, 3.2001953125)
+{"scene": "bracket", "backend": "cpu", "n": 512, "shape": [512, 512, 512], "points": 134217728, "objects": 1, "dtype": "float32", "grid_mb": 512.0, "first_s": 7.5884, "best_s": 7.5884, "median_s": 7.5884, "runs": 1, "ns_per_pt": 56.54, "peak_rss_mb": 13029, "import_rss_mb": 42, "inside_frac": 0.1052, "load": [2.408203125, 2.5576171875, 3.21484375]}
+### rc=0 wall=8.00s load_after=(2.408203125, 2.5576171875, 3.21484375)
+
+### 2026-12-14 10:20:59 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py gyroid gpu 128
+### waited_for_lock=0.0s load_before=(2.408203125, 2.5576171875, 3.21484375)
+{"scene": "gyroid", "backend": "gpu", "n": 128, "shape": [128, 128, 128], "points": 2097152, "objects": 1, "dtype": "float32", "grid_mb": 8.0, "first_s": 0.4033, "best_s": 0.0021, "median_s": 0.0032, "runs": 4, "ns_per_pt": 1.02, "peak_rss_mb": 99, "import_rss_mb": 42, "inside_frac": 0.0507, "load": [2.408203125, 2.5576171875, 3.21484375]}
+### rc=0 wall=0.66s load_after=(2.408203125, 2.5576171875, 3.21484375)
+
+### 2026-12-14 10:21:00 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py gyroid gpu 256
+### waited_for_lock=0.0s load_before=(2.408203125, 2.5576171875, 3.21484375)
+{"scene": "gyroid", "backend": "gpu", "n": 256, "shape": [256, 256, 256], "points": 16777216, "objects": 1, "dtype": "float32", "grid_mb": 64.0, "first_s": 0.415, "best_s": 0.0074, "median_s": 0.0119, "runs": 4, "ns_per_pt": 0.44, "peak_rss_mb": 267, "import_rss_mb": 42, "inside_frac": 0.0512, "load": [2.408203125, 2.5576171875, 3.21484375]}
+### rc=0 wall=0.70s load_after=(2.408203125, 2.5576171875, 3.21484375)
+
+### 2026-12-14 10:21:00 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py gyroid gpu 512
+### waited_for_lock=0.0s load_before=(2.408203125, 2.5576171875, 3.21484375)
+{"scene": "gyroid", "backend": "gpu", "n": 512, "shape": [512, 512, 512], "points": 134217728, "objects": 1, "dtype": "float32", "grid_mb": 512.0, "first_s": 0.5009, "best_s": 0.0742, "median_s": 0.0884, "runs": 4, "ns_per_pt": 0.55, "peak_rss_mb": 1163, "import_rss_mb": 42, "inside_frac": 0.0515, "load": [2.408203125, 2.5576171875, 3.21484375]}
+### rc=0 wall=1.09s load_after=(2.408203125, 2.5576171875, 3.21484375)
+
+### 2026-12-14 10:21:02 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py gyroid cpu 128
+### waited_for_lock=0.0s load_before=(2.408203125, 2.5576171875, 3.21484375)
+{"scene": "gyroid", "backend": "cpu", "n": 128, "shape": [128, 128, 128], "points": 2097152, "objects": 1, "dtype": "float32", "grid_mb": 8.0, "first_s": 0.0961, "best_s": 0.0848, "median_s": 0.0863, "runs": 3, "ns_per_pt": 40.43, "peak_rss_mb": 441, "import_rss_mb": 42, "inside_frac": 0.0507, "load": [2.408203125, 2.5576171875, 3.21484375]}
+### rc=0 wall=0.51s load_after=(2.408203125, 2.5576171875, 3.21484375)
+
+### 2026-12-14 10:21:02 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py gyroid cpu 256
+### waited_for_lock=0.0s load_before=(2.408203125, 2.5576171875, 3.21484375)
+{"scene": "gyroid", "backend": "cpu", "n": 256, "shape": [256, 256, 256], "points": 16777216, "objects": 1, "dtype": "float32", "grid_mb": 64.0, "first_s": 0.7326, "best_s": 0.647, "median_s": 0.6548, "runs": 3, "ns_per_pt": 38.57, "peak_rss_mb": 1909, "import_rss_mb": 42, "inside_frac": 0.0512, "load": [2.37548828125, 2.54833984375, 3.20751953125]}
+### rc=0 wall=2.29s load_after=(2.37548828125, 2.54833984375, 3.20751953125)
+
+### 2026-12-14 10:21:04 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py gyroid cpu 512
+### waited_for_lock=0.0s load_before=(2.37548828125, 2.54833984375, 3.20751953125)
+{"scene": "gyroid", "backend": "cpu", "n": 512, "shape": [512, 512, 512], "points": 134217728, "objects": 1, "dtype": "float32", "grid_mb": 512.0, "first_s": 5.8566, "best_s": 5.8566, "median_s": 5.8566, "runs": 1, "ns_per_pt": 43.64, "peak_rss_mb": 13051, "import_rss_mb": 42, "inside_frac": 0.0515, "load": [2.74560546875, 2.6220703125, 3.2294921875]}
+### rc=0 wall=6.27s load_after=(2.74560546875, 2.6220703125, 3.2294921875)
+
+### 2026-12-14 10:21:11 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py hx gpu 128
+### waited_for_lock=0.0s load_before=(2.74560546875, 2.6220703125, 3.2294921875)
+{"scene": "hx", "backend": "gpu", "n": 128, "shape": [128, 72, 85], "points": 783360, "objects": 2, "dtype": "float32", "grid_mb": 3.0, "first_s": 0.4152, "best_s": 0.002, "median_s": 0.0031, "runs": 4, "ns_per_pt": 2.55, "peak_rss_mb": 85, "import_rss_mb": 42, "inside_frac": 0.0954, "load": [2.74560546875, 2.6220703125, 3.2294921875]}
+### rc=0 wall=0.68s load_after=(2.74560546875, 2.6220703125, 3.2294921875)
+
+### 2026-12-14 10:21:11 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py hx gpu 256
+### waited_for_lock=0.0s load_before=(2.74560546875, 2.6220703125, 3.2294921875)
+{"scene": "hx", "backend": "gpu", "n": 256, "shape": [256, 143, 169], "points": 6186752, "objects": 2, "dtype": "float32", "grid_mb": 23.6, "first_s": 0.4192, "best_s": 0.0089, "median_s": 0.0095, "runs": 4, "ns_per_pt": 1.44, "peak_rss_mb": 147, "import_rss_mb": 42, "inside_frac": 0.0968, "load": [2.74560546875, 2.6220703125, 3.2294921875]}
+### rc=0 wall=0.70s load_after=(2.74560546875, 2.6220703125, 3.2294921875)
+
+### 2026-12-14 10:21:12 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py hx gpu 512
+### waited_for_lock=0.0s load_before=(2.74560546875, 2.6220703125, 3.2294921875)
+{"scene": "hx", "backend": "gpu", "n": 512, "shape": [512, 284, 337], "points": 49002496, "objects": 2, "dtype": "float32", "grid_mb": 186.9, "first_s": 0.4698, "best_s": 0.0493, "median_s": 0.0553, "runs": 4, "ns_per_pt": 1.01, "peak_rss_mb": 515, "import_rss_mb": 42, "inside_frac": 0.098, "load": [2.765625, 2.6279296875, 3.22802734375]}
+### rc=0 wall=0.91s load_after=(2.765625, 2.6279296875, 3.22802734375)
+
+### 2026-12-14 10:21:13 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py hx cpu 128
+### waited_for_lock=0.0s load_before=(2.765625, 2.6279296875, 3.22802734375)
+{"scene": "hx", "backend": "cpu", "n": 128, "shape": [128, 72, 85], "points": 783360, "objects": 2, "dtype": "float32", "grid_mb": 3.0, "first_s": 0.2472, "best_s": 0.2351, "median_s": 0.2367, "runs": 3, "ns_per_pt": 300.1, "peak_rss_mb": 280, "import_rss_mb": 42, "inside_frac": 0.0954, "load": [2.765625, 2.6279296875, 3.22802734375]}
+### rc=0 wall=0.96s load_after=(2.765625, 2.6279296875, 3.22802734375)
+
+### 2026-12-14 10:21:14 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py hx cpu 256
+### waited_for_lock=0.0s load_before=(2.765625, 2.6279296875, 3.22802734375)
+{"scene": "hx", "backend": "cpu", "n": 256, "shape": [256, 143, 169], "points": 6186752, "objects": 2, "dtype": "float32", "grid_mb": 23.6, "first_s": 1.9571, "best_s": 1.9152, "median_s": 1.9193, "runs": 3, "ns_per_pt": 309.57, "peak_rss_mb": 908, "import_rss_mb": 42, "inside_frac": 0.0968, "load": [2.7041015625, 2.6171875, 3.220703125]}
+### rc=0 wall=6.04s load_after=(2.7041015625, 2.6171875, 3.220703125)
+
+### 2026-12-14 10:21:20 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python sample3.py hx cpu 512
+### waited_for_lock=0.0s load_before=(2.7041015625, 2.6171875, 3.220703125)
+{"scene": "hx", "backend": "cpu", "n": 512, "shape": [512, 284, 337], "points": 49002496, "objects": 2, "dtype": "float32", "grid_mb": 186.9, "first_s": 15.3686, "best_s": 15.3686, "median_s": 15.3686, "runs": 1, "ns_per_pt": 313.63, "peak_rss_mb": 4783, "import_rss_mb": 42, "inside_frac": 0.098, "load": [2.8369140625, 2.65185546875, 3.22216796875]}
+### rc=0 wall=15.66s load_after=(2.8369140625, 2.65185546875, 3.22216796875)

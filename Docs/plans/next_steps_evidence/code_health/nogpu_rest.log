@@ -1,0 +1,557 @@
+
+### 2026-12-14 08:52:17 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_suites.py /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_rest.tsv 300 150 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_rest.txt
+### waited_for_lock=15.3s load_before=(25.5400390625, 59.0927734375, 43.0517578125)
+
+[release]
+  -> pass 0.1s
+
+[undo_stack]
+  -> pass 0.1s
+
+[sdf_primitives]
+  -> pass 0.1s
+
+[step_export]
+  -> pass 0.1s
+
+[gpu_backends]
+  -> pass 0.3s
+
+[sdf_ir_slang]
+  -> pass 0.2s
+
+[sdf_ir_slang_targets]
+  -> pass 0.2s
+
+[sdf_ir_slang_scene]
+  -> pass 0.2s
+
+[scene_io]
+  -> pass 0.3s
+
+[version_banner]
+  -> pass 0.3s
+
+[issue176_scene_theme_roundtrip]
+  -> pass 0.3s
+
+[pipe_network]
+  -> pass 0.2s
+
+[controls_scene_dirty]
+  -> pass 0.3s
+
+[csg_sync_hazard]
+  -> pass 0.3s
+
+[issue51_control_dependencies]
+  -> pass 0.3s
+
+[material_editor]
+  -> pass 0.3s
+
+[issue90_pointcloud_aabb]
+  -> pass 0.3s
+
+[issue96_step_export_reporting]
+  -> pass 0.3s
+
+[issue153_live_loading]
+  -> pass 0.3s
+
+[release_review_fixes]
+  -> pass 0.4s
+
+[issue184_bisect_disc_warnings]
+  -> pass 0.5s
+
+[issue50_hdri_skylight_ui]
+  -> pass 0.8s
+
+[bend_warp]
+  -> pass 0.3s
+
+[issue92_export_bounds]
+  -> pass 1.4s
+
+[issue122_single_part_export]
+  -> pass 1.4s
+
+[direct_sdf_guide]
+  -> pass 0.3s
+
+[issue171_rounded_cylinder]
+  -> pass 0.3s
+
+[direct_sdf_objects]
+  -> pass 0.3s
+
+[issue134_hdri_srgb]
+  -> pass 1.5s
+
+[scene_undo]
+  -> pass 0.3s
+
+[issue172_primitive_sdfs]
+  -> pass 0.3s
+
+[lattice_invert_gpu]
+  -> pass 0.3s
+
+[issue89_references_render]
+    ┌─ last output ─────────────────────────────
+    │ 
+    │ [R1] Gizmo/RefPlane/RefLine have IR forms, inside on their own surface
+    │   [32mPASS[0m  RefLine.evaluate <= 0 on it
+    │   [32mPASS[0m  Gizmo.evaluate <= 0 on it
+    │   [32mPASS[0m  RefPlane.evaluate <= 0 on it
+    │   [32mPASS[0m  RefLine distance past its end
+    │ 
+    │ [R2] RefLine world AABB is the plain capsule box (no phantom-center offset)
+    │   [32mPASS[0m  RefLine has no `center` attribute (world-space bounds path)
+    │   [32mPASS[0m  bounds_min matches expected capsule box
+    │   [32mPASS[0m  bounds_max matches expected capsule box
+    │ 
+    │ [R3] the scene box holds every References object
+    │   [32mPASS[0m  RefLine's box is inside scene_aabb
+    │   [32mPASS[0m  Gizmo's box is inside scene_aabb
+    │   [32mPASS[0m  RefPlane's box is inside scene_aabb
+    │   [32mPASS[0m  Box's box is inside scene_aabb
+    │ 
+    │ [R4] ray_cast() hits the RefLine down its axis, misses when aimed away
+    └───────────────────────────────────────────
+    ┌─ stderr ──────────────────────────────────
+    │ Traceback (most recent call last):
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_issue89_references_render.py", line 170, in <module>
+    │     sys.exit(main())
+    │              ^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_issue89_references_render.py", line 155, in main
+    │     test_r4_ray_cast_hits_refline()
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_issue89_references_render.py", line 135, in test_r4_ray_cast_hits_refline
+    │     hit = _scene.ray_cast(origin=(5.0, 5.0, 10.0), direction=(0.0, 0.0, -1.0))
+    │           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/scene_renderer.py", line 1466, in ray_cast
+    │     raise RuntimeError(f"the WGSL renderer can't trace this scene ({why})")
+    │ RuntimeError: the WGSL renderer can't trace this scene (no wgpu adapter)
+    └───────────────────────────────────────────
+  -> fail 0.4s
+
+[refimage_srgb]
+  -> pass 0.3s
+
+[issue114_s1_materials_loads]
+  -> pass 0.4s
+
+[example_pipes]
+  -> pass 4.1s
+
+[window_title]
+  -> pass 0.3s
+
+[eos_alsi10mg_material]
+    ┌─ stderr ──────────────────────────────────
+    │ /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python: No module named pytest
+    └───────────────────────────────────────────
+  -> fail 0.1s
+
+[sdf_ir]
+  -> pass 0.8s
+
+[geometry_evaluate]
+  -> pass 0.3s
+
+[fluid_numpy]
+  -> pass 0.3s
+
+[issue59_sdf_cache_sah]
+  -> pass 1.2s
+
+[scene_object_helpers]
+  -> pass 0.4s
+
+[certified_bounds]
+    ┌─ stderr ──────────────────────────────────
+    │ /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python: No module named pytest
+    └───────────────────────────────────────────
+  -> fail 0.1s
+
+[sdf_ir_references]
+  -> pass 0.4s
+
+[polyhedron_revolution]
+  -> pass 0.8s
+
+[sdf_ir_fractal]
+  -> pass 0.5s
+
+[export]
+    ┌─ last output ─────────────────────────────
+    │ 
+    │ [test_sphere_stl_watertight]
+    └───────────────────────────────────────────
+    ┌─ stderr ──────────────────────────────────
+    │ Traceback (most recent call last):
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_export.py", line 257, in <module>
+    │     sys.exit(main())
+    │              ^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_export.py", line 239, in main
+    │     test_sphere_stl_watertight()
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_export.py", line 79, in test_sphere_stl_watertight
+    │     scene.precompile()
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/scene_renderer.py", line 2457, in precompile
+    │     if self._wgsl_view() is not None:
+    │        ^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/scene_renderer.py", line 2636, in _wgsl_view
+    │     self._viewer = viewer.headless(self)
+    │                    ^^^^^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/viewer.py", line 639, in headless
+    │     raise RuntimeError(f"the WGSL renderer can't render this scene ({why})")
+    │ RuntimeError: the WGSL renderer can't render this scene (no wgpu adapter)
+    └───────────────────────────────────────────
+  -> fail 1.4s
+
+[ray_cast]
+  -> pass 0.3s
+
+[controls_panel]
+    ┌─ last output ─────────────────────────────
+    │ 
+    │ [test_numeric_entry_commit_and_cancel]
+    │   [32mPASS[0m  clicking the value opens a numeric field
+    │   [32mPASS[0m  typing replaces the selected text
+    │   [32mPASS[0m  Return commits
+    │   [32mPASS[0m  out-of-range entry clamps to the slider range
+    │   [32mPASS[0m  Escape cancels
+    │ 
+    │ [test_segmented_and_section]
+    │   [32mPASS[0m  one hit target per option
+    │   [32mPASS[0m  clicking an option selects it
+    │   [32mPASS[0m  clicking the header collapses the section
+    │   [32mPASS[0m  body is still drawn while the collapse animates
+    │   [32mPASS[0m  a collapsing body ignores clicks
+    │   [32mPASS[0m  body stops being drawn once fully collapsed
+    │ 
+    │ [test_color_picker_returns_identity_and_edits]
+    │   [32mPASS[0m  untouched colour returns the caller's tuple
+    │   [32mPASS[0m  clicking the swatch opens the picker
+    │   [32mPASS[0m  dragging to the top-right of the SV square gives a saturated, bright colour
+    │ 
+    │ [test_item_row_toggle_and_select]
+    │   [32mPASS[0m  untouched row returns the caller's value, no selection
+    │   [32mPASS[0m  clicking the inline toggle disables, doesn't select
+    │   [32mPASS[0m  clicking the name selects, leaves the toggle alone
+    │   [32mPASS[0m  non-selectable rows have no name target
+    │ 
+    │ [test_animation_is_time_based]
+    │   [32mPASS[0m  same position at 240 fps and 10 fps after 100 ms
+    │   [32mPASS[0m  settles exactly on the target
+    │ 
+    │ [test_camera_preset_views]
+    │   [32mPASS[0m  each view keeps target and distance, and current_view() names it
+    │   [32mPASS[0m  a zero orbit drag doesn't pull Top out to the 0.1 rad clamp
+    │   [32mPASS[0m  tilting away leaves the preset
+    │   [32mPASS[0m  a preset jump counts as camera motion on the next update (restarts RT)
+    │   [32mPASS[0m  ...for exactly one update
+    │   [32mPASS[0m  Reset Camera does too
+    │ 
+    │ [test_idle_panel_stops_drawing]
+    └───────────────────────────────────────────
+    ┌─ stderr ──────────────────────────────────
+    │ Traceback (most recent call last):
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_controls_panel.py", line 433, in <module>
+    │     test_idle_panel_stops_drawing()
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_controls_panel.py", line 318, in test_idle_panel_stops_drawing
+    │     r = _FakeRenderer()
+    │         ^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_controls_panel.py", line 308, in __init__
+    │     self._ctx = UIContext(RES)
+    │                 ^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/controls/context.py", line 26, in __init__
+    │     self.overlay = (overlay or _default_overlay)(self.res, self.atlas)
+    │                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/controls/context.py", line 11, in _default_overlay
+    │     return WgpuOverlay(wgsl_run._get_device(), res, atlas)
+    │                        ^^^^^^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/ir/wgsl_run.py", line 103, in _get_device
+    │     adapter = wgpu.gpu.request_adapter_sync(force_fallback_adapter=True)
+    │               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu/sitecustomize.py", line 9, in _no_adapter
+    │     raise RuntimeError("No adapter (hidden by code_health/nogpu/sitecustomize.py)")
+    │ RuntimeError: No adapter (hidden by code_health/nogpu/sitecustomize.py)
+    └───────────────────────────────────────────
+  -> fail 0.4s
+
+[issue95_module_imports]
+  -> pass 1.9s
+
+[issue135_overhang_colour_bar]
+  -> pass 0.4s
+
+[issue130_plate_overhang]
+  -> pass 0.5s
+
+[issue114_s6_overlay]
+  -> pass 1.3s
+
+[public_api]
+  -> pass 1.4s
+
+[fractal_manifold]
+  -> pass 1.9s
+
+[sdf_ir_domain]
+  -> pass 1.2s
+
+[sdf_ir_pointcloud]
+  -> pass 0.4s
+
+[taichi_step5]
+  -> pass 2.6s
+
+[field_splat]
+  -> pass 0.5s
+
+[fluid_export]
+  -> pass 3.8s
+
+[issue177_leaf_boxes]
+  -> pass 3.3s
+
+[midsole]
+  -> pass 2.2s
+
+[scene_sampling]
+  -> pass 4.0s
+
+[displacement_maps]
+  -> pass 3.3s
+
+[section_stations]
+  -> pass 3.3s
+
+[issue310_build_record]
+  -> pass 4.0s
+
+[issue98_printability_controls]
+  -> pass 4.0s
+
+[sdf_ir_nodes]
+  -> pass 2.5s
+
+[grid_ops]
+  -> pass 8.1s
+
+[example_pipe_fittings]
+  -> pass 3.2s
+
+[sdf_ir_sections]
+  -> pass 2.7s
+
+[library_boundary]
+  -> pass 3.4s
+
+[sdf_ir_wgsl]
+  -> pass 0.2s
+
+[mesh_voxelize_backends]
+  -> pass 4.5s
+
+[issue178_spline_numpy]
+  -> pass 4.7s
+
+[issue99_grid_edit_export]
+    ┌─ last output ─────────────────────────────
+    │ 2b A solid voxel with no owning object gets the default colour
+    │ [Voxelizer] Voxelising the edited SDF grid (shell)
+    │ [Voxelizer] Voxelised scene at 32³ in 0.01s
+    │ [Voxelizer] 8,128 solid voxels (24.8%)
+    │   [32mPASS[0m solid voxels, none owned
+    │   [32mPASS[0m grey, not the last object's red (a wrapped palette[-1])
+    │ 
+    │ 3  A growing offset gets room in the grid
+    │   [32mPASS[0m the grid is refitted past the grown surface (±7)
+    │   [32mPASS[0m no clipping warning
+    │ [MarchingCubes] Exporting '/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/fluidform-test-issue99_grid_edit_export-yuygaxtl/tmptud3mgxj/offset.stl' at resolution=64 …
+    │ [MarchingCubes] Exported 37,148 triangles → /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/fluidform-test-issue99_grid_edit_export-yuygaxtl/tmptud3mgxj/offset.stl
+    │   [32mPASS[0m exports the whole rounded box, volume ≈ 2611
+    │ [Scene.offset] WARNING: the edited surface reaches the edge of the SDF grid (-7.08, -7.08, -7.08) to (7.08, 7.08, 7.08) and is clipped there. The grid is fitted to the objects with room for the first growing edit only (offset/shell); apply the largest growth first, or before other edits.
+    │   [32mPASS[0m growing past the room left warns it's clipped
+    │ 
+    │ 4  Multi-material STL shares the edited grid out by material
+    │ [MarchingCubes] Multi-material export: 2 material group(s), resolution=64
+    │   [mat 0] colour=(np.float64(1.0), np.float64(0.0), np.float64(0.0)) — 10,672 triangles → /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/fluidform-test-issue99_grid_edit_export-yuygaxtl/tmptud3mgxj/multi_mat0.stl
+    │   [mat 1] colour=(np.float64(0.0), np.float64(0.0), np.float64(1.0)) — 10,672 triangles → /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/fluidform-test-issue99_grid_edit_export-yuygaxtl/tmptud3mgxj/multi_mat1.stl
+    │ [MarchingCubes] Done — 2 file(s) written.
+    │   [32mPASS[0m one file per material
+    │   [32mPASS[0m multi_mat0.stl: its own cube's shell (x = -8)
+    │   [32mPASS[0m multi_mat1.stl: its own cube's shell (x = +8)
+    │ 
+    │ 5  printed_only() leaves an edited scene's objects alone
+    │ [Scene] WARNING: grid edits (shell) hold every object, so 1 unprinted object(s) can't be left out: Box.
+    │   [32mPASS[0m the unprinted cube stays enabled, grid clean
+    │   [32mPASS[0m and it says so
+    │   [32mPASS[0m the edit survives
+    │ 
+    │ 6  export_step with edits pending takes the tessellated path
+    │ [StepWriter] Wrote 1 tessellated solid(s), 1 void(s), 261,688 triangles → /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/fluidform-test-issue99_grid_edit_export-yuygaxtl/tmptud3mgxj/shell.step
+    │   [32mPASS[0m meshes the grid instead of writing the bare Box
+    │   [32mPASS[0m no 'edits not exported' warning on that path
+    │ [export_step] WARNING: grid edits (shell) are not exported — the file holds the geometry from before them.
+    │ [StepWriter] Wrote 1 solid(s) (Box) → /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/fluidform-test-issue99_grid_edit_export-yuygaxtl/tmptud3mgxj/forced.step
+    │   [32mPASS[0m forcing analytic=True still warns
+    │ 
+    │ 7 Grid edits are drawn, traced and kept by the renderer's own sync
+    └───────────────────────────────────────────
+    ┌─ stderr ──────────────────────────────────
+    │ /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/step_writer.py:814: RuntimeWarning: divide by zero encountered in matmul
+    │   x, y = q @ u, q @ w
+    │ /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/step_writer.py:814: RuntimeWarning: overflow encountered in matmul
+    │   x, y = q @ u, q @ w
+    │ /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/step_writer.py:814: RuntimeWarning: invalid value encountered in matmul
+    │   x, y = q @ u, q @ w
+    │ Traceback (most recent call last):
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_issue99_grid_edit_export.py", line 289, in <module>
+    │     sys.exit(main())
+    │              ^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_issue99_grid_edit_export.py", line 283, in main
+    │     test_edits_reach_the_renderer()
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_issue99_grid_edit_export.py", line 250, in test_edits_reach_the_renderer
+    │     plain = frames(_ball_scene())
+    │             ^^^^^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_issue99_grid_edit_export.py", line 248, in frames
+    │     s.render()
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/scene_renderer.py", line 2614, in render
+    │     if self._wgsl_view() is not None:
+    │        ^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/scene_renderer.py", line 2636, in _wgsl_view
+    │     self._viewer = viewer.headless(self)
+    │                    ^^^^^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/../fluidform/viewer.py", line 639, in headless
+    │     raise RuntimeError(f"the WGSL renderer can't render this scene ({why})")
+    │ RuntimeError: the WGSL renderer can't render this scene (no wgpu adapter)
+    └───────────────────────────────────────────
+  -> fail 8.6s
+
+[sdf_ir_fluid]
+  -> pass 6.6s
+
+[example_basic_new]
+  -> pass 17.5s
+
+[issue208_min_feature_check]
+  -> pass 7.1s
+
+[issue86_mesh_import_sdf]
+    ┌─ stderr ──────────────────────────────────
+    │ /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python: No module named pytest
+    └───────────────────────────────────────────
+  -> fail 0.1s
+
+[issue114_s2_fea]
+  -> pass 11.2s
+
+[issue140_fillet_smoothen]
+  -> pass 31.1s
+
+[issue114_s4_lattice]
+  -> pass 10.8s
+
+[docs_site]
+  -> pass 1.4s
+
+[issue139_grid_bool_align]
+  -> pass 12.1s
+
+[issue309_lattice_export]
+  -> pass 29.9s
+
+[production_limits]
+  -> pass 41.3s
+
+[issue311_lattice_metrics]
+  -> pass 31.2s
+@@ remaining=10
+### rc=3 wall=303.04s load_after=(5.9404296875, 25.43310546875, 32.07421875)
+
+### 2026-12-14 08:59:15 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_suites.py /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_rest.tsv 300 150 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_rest.txt
+### waited_for_lock=114.7s load_before=(22.40380859375, 23.27099609375, 30.24072265625)
+
+[micromixer]
+  -> pass 33.0s
+
+[heat_exchanger]
+  -> timeout 150.0s
+
+[issue114_s5_topology]
+  -> pass 45.0s
+
+[coral_cores]
+  -> pass 18.6s
+
+[grid_store]
+  -> pass 2.9s
+
+[conformal_cooling]
+  -> pass 15.3s
+
+[coral_vent]
+    ┌─ last output ─────────────────────────────
+    │   [32mPASS[0m  S4 every part's SDF is positive outside its reported bounds  ([])
+    │   [32mPASS[0m  S4 a filmstrip of the transition builds (custom envelope in SectionStrip)
+    │   [32mPASS[0m  S5 DN80 flange: 8 holes on the 160 mm PCD, between the axes
+    │   [32mPASS[0m  S5 DN80 flange: the holes are 18 mm through
+    │   [32mPASS[0m  S5 DN80 flange: OD 200, 20 mm thick, on the bed  ([-0.3, 0.3, -0.2, -0.2, 0.2])
+    │   [32mPASS[0m  S5 G1/4 bore printed undersize: a teardrop whose crown stays 0.5 mm inside the 11.8 mm tap drill  (round part 6.9 mm, crown 5.4 mm above the axis)
+    │   [32mPASS[0m  S5 G1/4 bore: open to its crown, and solid metal all round the drill for the 12 mm thread depth
+    │   [32mPASS[0m  S5 G1/4 bore opens into the fuel pipe (fuel all along the axis)
+    │   [32mPASS[0m  S5 G1/4 bore: a shoulder at the bottom of the thread
+    │   [32mPASS[0m  S5 G1/4 boss: a flat 20 mm face round the bore, nothing past it
+    │   [32mPASS[0m  S5 frame: 8 holes on the frame's centre line  ([6.6, 6.6, 6.6, 6.6, 6.6, 6.6, 6.6, 6.6])
+    │   [32mPASS[0m  S5 frame: M5 holes printed at 3.7 mm for a 4.2 mm tap drill
+    │   [32mPASS[0m  S5 frame: holes open from the face, 10 mm deep, blind
+    │   [32mPASS[0m  S5 frame: the face at 276 mm (0.5 mm proud, to face-mill)
+    │   [32mPASS[0m  S6 the bottom face is air only (bar the web under the pipe)
+    │   [32mPASS[0m  S6 the inlet manifold blocks under 20% of the duct  (6.6% at y = 36 mm)
+    │   [32mPASS[0m  S6 stands on the bed
+    │   [32mPASS[0m  S6 the section plane crosses a row of 8 fuel channels (z = 0 none)  (8 at z = -3.74)
+    │   SKIP  S6 voxel connectivity needs the GPU (WGSL)
+    │   [31mFAIL[0m  S7 every downward face of the printed solid is >= 45° from horizontal (sampled on the surface): 0 of 14708 surface points, e.g. []
+    │   [32mPASS[0m  S7 the face check catches a planted flat ceiling  (5384 points)
+    │   SKIP  S7 the layer checks need the GPU (WGSL)
+    │   [32mPASS[0m  S8 the coral head mixes >= 2x faster than the drilled spider, both measured from the inlet flange (the head's own length counted)  (948 mm -> 418 mm, 2.3x)
+    │   [32mPASS[0m  S8 the outlet flow runs well above the laminar burning velocity  (3.0 m/s, 12x)
+    │   [32mPASS[0m  S8 the fuel splits >= 2x more evenly over the outlets  (CoV 4.5% -> 0.03%, 168x)
+    │   [32mPASS[0m  S8 at no more fuel pressure drop  (1482 Pa -> 539 Pa)
+    │   [32mPASS[0m  S8 the air-side drop is reported  (2.9 Pa -> 4.0 Pa)
+    │   [32mPASS[0m  S8 Churchill: 64/Re laminar, near Blasius turbulent  (0.1280, 0.0310)
+    │   [32mPASS[0m  S8 the mixing solver decays a duct's first cosine mode at D (pi/W)^2  (2512 mm vs 2528 mm)
+    │   [32mPASS[0m  S9 DN80 flange: measured Lipschitz <= declared  (1.0000 <= 1)
+    │   [32mPASS[0m  S9 Outlet frame: measured Lipschitz <= declared  (1.0000 <= 1)
+    │   [32mPASS[0m  S9 Fuel: the inlet zone's formula <= its declared 1  (1.0000)
+    │   [32mPASS[0m  S9 Fuel: no jumps in the field near the surface  (max gradient 1.00 over 5399 points)
+    │   [32mPASS[0m  S9 Body: the inlet zone's formula <= its declared 1  (1.0000)
+    │   [32mPASS[0m  S9 Body: no jumps in the field near the surface  (max gradient 1.00 over 15772 points)
+    │   [32mPASS[0m  S9 Air: the inlet zone's formula <= its declared 1  (1.0000)
+    │   [32mPASS[0m  S9 Air: no jumps in the field near the surface  (max gradient 1.00 over 11061 points)
+    │ 
+    │ FAILED  1 test(s):
+    │   - S7 every downward face of the printed solid is >= 45° from horizontal (sampled on the surface): 0 of 14708 surface points, e.g. []
+    └───────────────────────────────────────────
+  -> fail 34.6s
+
+[sdf_ir_wgsl_scene]
+  -> pass 0.3s
+
+[issue312_medical]
+  -> pass 62.0s
+@@ remaining=1
+### rc=3 wall=361.72s load_after=(4.71044921875, 10.35986328125, 21.46337890625)
+
+### 2026-12-14 09:13:40 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_suites.py /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_rest.tsv 300 150 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_rest.txt
+### waited_for_lock=502.7s load_before=(4.6484375, 5.8564453125, 14.09375)
+
+[advanced_renders]
+  -> timeout 150.0s
+@@ remaining=0
+### rc=0 wall=150.08s load_after=(4.8564453125, 5.53125, 12.62939453125)
+### 1b done

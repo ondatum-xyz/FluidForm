@@ -1,0 +1,11 @@
+
+### 2026-12-14 09:47:27 cmd=/bin/bash /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/grid_vs_formula/batch11.sh
+### waited_for_lock=112.1s load_before=(7.18603515625, 5.31787109375, 6.0576171875)
+--- b_edit_loop.py prims 512 (limit 120s)
+  first frame done rss 0.6 GiB
+  param edits done rss 1.6 GiB
+  grid edit offset rss 1.1 GiB
+  grid edit shell rss 1.6 GiB
+{"kind": "b_edit_loop", "gpu": true, "scene": "prims", "mode": "grid", "res": [960, 540], "n_objects": 3, "grid_n": 512, "supported": false, "first_frame_s": 0.796, "still_frame_ms": 10.5, "param_edit_ms": 218.27, "param_edit_bake_ms": 135.85, "param_edit_all_ms": [247.6, 218.3, 222.2, 223.5, 211.1, 222.7, 211.8, 212.1], "param_edit_session_rebuilds": 0, "struct_edit_all_ms": [243.4, 230.9, 245.9, 225.9, 241.6, 236.3], "struct_edit_ms": 238.94, "camera_move_ms": 9.08, "motion_stride": 2, "grid_edit_note": "smoothen and fillet left out: at 512^3 they fall back to SciPy and pass 14 GiB (see c_grid_edits 512)", "grid_edit": {"offset": {"op_ms": 202.3, "to_frame_ms": 281.9}, "shell": {"op_ms": 206.4, "to_frame_ms": 287.6}}, "peak_rss_gib": 2.14}
+--- exit 0
+### rc=0 wall=5.49s load_after=(6.9306640625, 5.2958984375, 6.04541015625)

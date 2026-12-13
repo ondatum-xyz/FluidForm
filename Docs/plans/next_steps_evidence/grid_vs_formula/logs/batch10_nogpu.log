@@ -1,0 +1,10 @@
+
+### 2026-12-14 09:47:36 cmd=/bin/bash /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/grid_vs_formula/batch10_nogpu.sh
+### waited_for_lock=3.2s load_before=(6.69580078125, 5.27392578125, 6.033203125)
+--- g_bake.py many 256 (limit 200s)
+{"kind": "g_bake", "gpu": false, "scene": "many", "grid_n": 256, "supported": true, "n_objects": 216, "grid_mib": 64.0, "bake_numpy_first_s": 59.477, "bake_numpy_s": 59.157, "scene_bake_sdf_grid_s": 59.259, "peak_rss_gib": 1.88}
+--- exit 0
+--- e_voxeliser.py many 128 (limit 120s)
+{"kind": "e_voxeliser", "gpu": false, "scene": "many", "N": 128, "n_objects": 216, "bake256_s": 59.442, "grid_voxel_mm": [0.2345, 0.2347, 0.2348], "voxelize_first_s": 7.514, "voxelize_s": 7.517, "cell_mm": [0.5059, 0.5065, 0.5065], "solid": 324295, "sample_formula_s": 7.551, "sample_share": 1.004, "sample_formula_no_ids_s": 7.431, "from_grid_s": 0.225, "grid_vs_formula_voxels_differ": 4037, "differ_frac_of_solid": 0.01245, "surface_voxels": 262224, "differ_frac_of_surface": 0.0154, "peak_rss_gib": 1.76}
+--- exit 0
+### rc=0 wall=290.82s load_after=(6.80859375, 6.3173828125, 6.30029296875)

@@ -1,0 +1,420 @@
+
+### 2026-12-14 08:52:15 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task bug_print --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=20.9s load_before=(27.41552734375, 60.02294921875, 43.2822265625)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "bug_print", "stage": "", "res": 128, "backend": "gpu", "free_gb_start": 14.35, "load_start": 27.41552734375, "gpu_available": true, "status": "ok", "by_requested_resolution": {"32": {"sdf_shape": [64, 64, 64], "n_surface": 103630, "n_overhang": 17064}, "64": {"sdf_shape": [64, 64, 64], "n_surface": 103630, "n_overhang": 17064}, "128": {"sdf_shape": [64, 64, 64], "n_surface": 103630, "n_overhang": 17064}}, "load_end": 25.5400390625}
+### rc=0 wall=2.22s load_after=(25.5400390625, 59.0927734375, 43.0517578125)
+
+### 2026-12-14 08:57:20 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage printability --res 64 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=303.0s load_before=(5.9404296875, 25.43310546875, 32.07421875)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "stage", "stage": "printability", "res": 64, "backend": "gpu", "free_gb_start": 14.35, "load_start": 5.9404296875, "gpu_available": true, "status": "ok", "t_analyse": 0.014910082987626083, "sdf_shape": [64, 64, 64], "n_surface": 103630, "n_overhang": 17064, "overhang_fraction": 0.16466274244909776, "t_total": 0.014999291990534402, "peak_rss_gb": 0.0, "sample_calls": 1, "sample_points": 262144, "point_object_evals": 1048576, "t_sample": 0.0027177499869139865, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.012281542003620416, "reps": 2, "load_end": 5.86474609375}
+### rc=0 wall=1.93s load_after=(5.86474609375, 25.09375, 31.91552734375)
+
+### 2026-12-14 09:05:17 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage feature --res 256 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=474.5s load_before=(4.71044921875, 10.35986328125, 21.46337890625)
+{"task": "stage", "stage": "feature", "res": 256, "backend": "gpu", "free_gb_start": 35.33, "load_start": 4.71044921875, "gpu_available": true, "status": "ok", "t_check": 41.38218841601338, "n_thin_solid": 3598, "n_thin_gap": 95, "t_total": 41.38232083299954, "peak_rss_gb": 2.53, "sample_calls": 1, "sample_points": 16777216, "point_object_evals": 67108864, "t_sample": 0.06302087500807829, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 41.31929995799146, "reps": 2, "load_end": 5.10498046875}
+### rc=0 wall=84.74s load_after=(5.10498046875, 9.16796875, 20.01025390625)
+
+### 2026-12-14 09:16:10 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task sample --res 128 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=568.0s load_before=(4.8564453125, 5.53125, 12.62939453125)
+{"task": "sample", "stage": "", "res": 128, "backend": "gpu", "free_gb_start": 35.33, "load_start": 4.8564453125, "gpu_available": true, "status": "ok", "shape": [128, 90, 68], "step_mm": 0.6582677364349365, "points": 783360, "trees": 4, "reps": 3, "plain_inside_fraction": 0.18524177900326796, "t_plain_best": 0.003791791998082772, "t_plain_all": [0.13381208400824107, 0.003791791998082772, 0.006341917003737763], "plain_ns_per_point": 4.840420749186545, "plain_ns_per_point_object": 1.2101051872966362, "plain_peak_rss_gb": 0.17, "with_ids_inside_fraction": 0.18524177900326796, "t_with_ids_best": 0.006242375005967915, "t_with_ids_all": [0.00847754199639894, 0.006242375005967915, 0.008663041997351684], "with_ids_ns_per_point": 7.968718093811167, "with_ids_ns_per_point_object": 1.9921795234527917, "with_ids_peak_rss_gb": 0.0, "load_end": 4.8564453125}
+### rc=0 wall=1.96s load_after=(4.8564453125, 5.53125, 12.62939453125)
+
+### 2026-12-14 09:17:44 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh --res 128 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=92.3s load_before=(4.8623046875, 5.31787109375, 11.7919921875)
+{"task": "stage", "stage": "mesh", "res": 128, "backend": "gpu", "free_gb_start": 35.34, "load_start": 4.8623046875, "gpu_available": true, "status": "ok", "shape": [128, 90, 68], "step_mm": 0.6582677364349365, "tolerance_mm": null, "t_mesh_scene": 0.07390566699905321, "faces": 442024, "verts": 216700, "volume": 43428.395759562976, "area": 63275.83448602154, "t_stl_write": 0.017017457998008467, "stl_bytes": 22101284, "t_total": 0.19863908299885225, "peak_rss_gb": 0.0, "sample_calls": 1, "sample_points": 783360, "point_object_evals": 3133440, "t_sample": 0.006397457997081801, "mc_calls": 1, "t_mc": 0.05094045899750199, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.12428370800625999, "reps": 2, "load_end": 4.8623046875}
+### rc=0 wall=2.31s load_after=(4.8623046875, 5.31787109375, 11.7919921875)
+
+### 2026-12-14 09:22:02 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage 3mf --res 128 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=255.5s load_before=(4.37548828125, 4.9619140625, 9.96826171875)
+{"task": "stage", "stage": "3mf", "res": 128, "backend": "gpu", "free_gb_start": 35.32, "load_start": 4.37548828125, "gpu_available": true, "status": "ok", "t_export_3mf": 0.773479709008825, "threemf_bytes": 4649922, "t_total": 0.7742967499943916, "peak_rss_gb": 0.29, "sample_calls": 2, "sample_points": 1566720, "point_object_evals": 3133440, "t_sample": 0.008020208988455124, "mc_calls": 2, "t_mc": 0.05488783300097566, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.7113887080049608, "reps": 2, "load_end": 4.42529296875}
+### rc=0 wall=3.57s load_after=(4.42529296875, 4.96240234375, 9.93896484375)
+
+### 2026-12-14 09:31:25 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage voxelize --res 128 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=559.3s load_before=(5.59765625, 5.19189453125, 7.60400390625)
+{"task": "stage", "stage": "voxelize", "res": 128, "backend": "gpu", "free_gb_start": 27.8, "load_start": 5.59765625, "gpu_available": true, "status": "ok", "t_voxelize": 0.021993707996443845, "solid_voxels": 234121, "solid_volume": 42793.81498718262, "t_total": 0.022705458002747037, "peak_rss_gb": 0.0, "sample_calls": 1, "sample_points": 2097152, "point_object_evals": 8388608, "t_sample": 0.008511916996212676, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.01419354100653436, "reps": 2, "load_end": 5.59765625}
+### rc=0 wall=2.28s load_after=(5.59765625, 5.19189453125, 7.60400390625)
+
+### 2026-12-14 09:36:38 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage lattice --res 128 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=310.4s load_before=(4.35009765625, 5.4833984375, 7.09765625)
+{"task": "stage", "stage": "lattice", "res": 128, "backend": "gpu", "free_gb_start": 29.91, "load_start": 4.35009765625, "gpu_available": true, "status": "ok", "t_analyse_lattice": 6.262767457999871, "porosity": 0.4775543212890625, "surface_area": 24212.85747808588, "strut_median": 1.3258252143859863, "pore_median": 1.6901021003723145, "interconnectivity": 1.0, "t_total": 6.26277349999873, "peak_rss_gb": 1.4, "sample_calls": 1, "sample_points": 5832000, "point_object_evals": 23328000, "t_sample": 0.014413333003176376, "mc_calls": 1, "t_mc": 0.15115237499412615, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 6.097207792001427, "reps": 2, "load_end": 4.265625}
+### rc=0 wall=14.16s load_after=(4.265625, 5.40966796875, 7.04296875)
+
+### 2026-12-14 09:41:21 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task shared --res 128 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=269.4s load_before=(5.35546875, 5.45849609375, 6.6181640625)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "shared", "stage": "", "res": 128, "backend": "gpu", "free_gb_start": 30.98, "load_start": 5.35546875, "gpu_available": true, "status": "ok", "shape": [128, 90, 68], "step_mm": 0.6582677364349365, "t_shared_sample": 0.1186851249949541, "shared_points": 783360, "shared_point_object_evals": 3133440, "mesh": {"t_mc_only": 0.06436504099110607, "faces": 442024, "verts": 216700, "volume": 43428.395759562976, "area": 63275.83448602154, "t_stl_write": 0.018281833006767556, "stl_bytes": 22101284, "t_total": 0.1826910839881748, "lookups": 0, "t_lookup": 0.0}, "voxelize": {"t_voxelize": 0.08728133300610352, "solid_voxels": 241065, "solid_volume": 44063.07426452637, "t_total": 0.08938762500474695, "lookups": 2097152, "t_lookup": 0.07497316598892212}, "printability": {"t_analyse": 0.020107374992221594, "sdf_shape": [64, 64, 64], "n_surface": 103649, "n_overhang": 17029, "overhang_fraction": 0.16429487983482716, "t_total": 0.024583583988714963, "lookups": 262144, "t_lookup": 0.008097917001578026}, "feature": {"t_check": 7.008505666002748, "n_thin_solid": 50, "n_thin_gap": 90, "t_total": 7.00852383300662, "lookups": 16777216, "t_lookup": 0.6066057499992894}, "lattice": {"t_analyse_lattice": 7.0259309579996625, "porosity": 0.4358491897583008, "surface_area": 23670.409605878554, "strut_median": 1.40625, "pore_median": 1.40625, "interconnectivity": 1.0, "t_total": 7.028734250008711, "lookups": 5832000, "t_lookup": 0.15917145799903665}, "t_total": 14.452873874994111, "peak_rss_gb": 3.2, "load_end": 4.98681640625}
+### rc=0 wall=15.96s load_after=(4.98681640625, 5.3701171875, 6.56591796875)
+
+### 2026-12-14 09:47:14 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task sample --res 256 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=336.9s load_before=(4.1923828125, 4.7236328125, 5.86865234375)
+{"task": "sample", "stage": "", "res": 256, "backend": "gpu", "free_gb_start": 30.97, "load_start": 4.1923828125, "gpu_available": true, "status": "ok", "shape": [256, 179, 136], "step_mm": 0.3278431296348572, "points": 6232064, "trees": 4, "reps": 3, "plain_inside_fraction": 0.1944591711510023, "t_plain_best": 0.013135458008036949, "t_plain_all": [0.12502837499778252, 0.014428833994315937, 0.013135458008036949], "plain_ns_per_point": 2.1077219373929648, "plain_ns_per_point_object": 0.5269304843482412, "plain_peak_rss_gb": 0.0, "with_ids_inside_fraction": 0.1944591711510023, "t_with_ids_best": 0.019145958009175956, "t_with_ids_all": [0.019145958009175956, 0.019229165991418995, 0.02037516699056141], "with_ids_ns_per_point": 3.0721696711034987, "with_ids_ns_per_point_object": 0.7680424177758747, "with_ids_peak_rss_gb": 0.0, "load_end": 4.1767578125}
+### rc=0 wall=1.76s load_after=(4.1767578125, 4.71142578125, 5.857421875)
+
+### 2026-12-14 09:47:33 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh --res 256 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=16.9s load_before=(6.9306640625, 5.2958984375, 6.04541015625)
+{"task": "stage", "stage": "mesh", "res": 256, "backend": "gpu", "free_gb_start": 30.96, "load_start": 6.9306640625, "gpu_available": true, "status": "ok", "shape": [256, 179, 136], "step_mm": 0.3278431296348572, "tolerance_mm": null, "t_mesh_scene": 0.2905315829993924, "faces": 1863588, "verts": 926390, "volume": 43014.17672228098, "area": 65692.76929454507, "t_stl_write": 0.08603037499415223, "stl_bytes": 93179484, "t_total": 0.7872481670056004, "peak_rss_gb": 1.69, "sample_calls": 1, "sample_points": 6232064, "point_object_evals": 24928256, "t_sample": 0.015913875002297573, "mc_calls": 1, "t_mc": 0.2102766669995617, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.4750272500095889, "reps": 2, "load_end": 6.69580078125}
+### rc=0 wall=3.25s load_after=(6.69580078125, 5.27392578125, 6.033203125)
+
+### 2026-12-14 09:52:27 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage 3mf --res 256 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=290.8s load_before=(6.80859375, 6.3173828125, 6.30029296875)
+{"task": "stage", "stage": "3mf", "res": 256, "backend": "gpu", "free_gb_start": 30.96, "load_start": 6.80859375, "gpu_available": true, "status": "ok", "t_export_3mf": 3.088277792005101, "threemf_bytes": 19861675, "t_total": 3.0889482499915175, "peak_rss_gb": 0.62, "sample_calls": 2, "sample_points": 12464128, "point_object_evals": 24928256, "t_sample": 0.027323042013449594, "mc_calls": 2, "t_mc": 0.23480854200897738, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 2.8268166659690905, "reps": 2, "load_end": 6.58349609375}
+### rc=0 wall=7.92s load_after=(6.58349609375, 6.27880859375, 6.28662109375)
+
+### 2026-12-14 09:52:35 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage voxelize --res 256 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(6.58349609375, 6.27880859375, 6.28662109375)
+{"task": "stage", "stage": "voxelize", "res": 256, "backend": "gpu", "free_gb_start": 30.96, "load_start": 6.58349609375, "gpu_available": true, "status": "ok", "t_voxelize": 0.1518748329981463, "solid_voxels": 1869636, "solid_volume": 42717.68502044678, "t_total": 0.1572997920011403, "peak_rss_gb": 0.0, "sample_calls": 1, "sample_points": 16777216, "point_object_evals": 67108864, "t_sample": 0.048533000008319505, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.1087667919928208, "reps": 2, "load_end": 6.29638671875}
+### rc=0 wall=1.95s load_after=(6.29638671875, 6.22412109375, 6.26708984375)
+
+### 2026-12-14 09:52:37 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage lattice --res 256 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(6.29638671875, 6.22412109375, 6.26708984375)
+{"task": "stage", "stage": "lattice", "res": 256, "backend": "gpu", "free_gb_start": 30.96, "load_start": 6.29638671875, "gpu_available": true, "status": "ok", "t_analyse_lattice": 116.09245654199913, "porosity": 0.4774589538574219, "surface_area": 24177.08997109194, "strut_median": 1.171875, "pore_median": 1.657281517982483, "interconnectivity": 1.0, "t_total": 116.0924637499993, "peak_rss_gb": 7.92, "sample_calls": 1, "sample_points": 46656000, "point_object_evals": 186624000, "t_sample": 0.09461416699923575, "mc_calls": 1, "t_mc": 0.659472540995921, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 115.33837704200414, "reps": 2, "load_end": 3.884765625}
+### rc=0 wall=233.97s load_after=(3.884765625, 4.873046875, 5.646484375)
+
+### 2026-12-14 09:56:31 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task shared --res 256 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.884765625, 4.873046875, 5.646484375)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "shared", "stage": "", "res": 256, "backend": "gpu", "free_gb_start": 30.94, "load_start": 3.884765625, "gpu_available": true, "status": "ok", "shape": [256, 179, 136], "step_mm": 0.3278431296348572, "t_shared_sample": 0.12980137500562705, "shared_points": 6232064, "shared_point_object_evals": 24928256, "mesh": {"t_mc_only": 0.27660120801010635, "faces": 1863588, "verts": 926390, "volume": 43014.17672228098, "area": 65692.76929454507, "t_stl_write": 0.09194649998971727, "stl_bytes": 93179484, "t_total": 0.8044282920018304, "lookups": 0, "t_lookup": 0.0}, "voxelize": {"t_voxelize": 0.7145534580049571, "solid_voxels": 1887902, "solid_volume": 43135.02894973755, "t_total": 0.7215329580067191, "lookups": 16777216, "t_lookup": 0.6125659590034047}, "printability": {"t_analyse": 0.01964491700346116, "sdf_shape": [64, 64, 64], "n_surface": 103662, "n_overhang": 17032, "overhang_fraction": 0.16430321622195213, "t_total": 0.023696791991824284, "lookups": 262144, "t_lookup": 0.007882916994276457}, "feature": {"t_check": 23.685234666991164, "n_thin_solid": 1449, "n_thin_gap": 9, "t_total": 23.685300083001493, "lookups": 16777216, "t_lookup": 0.5890519159875112}, "lattice": {"t_analyse_lattice": 128.15159154200228, "porosity": 0.4666980504989624, "surface_area": 24038.54779600053, "strut_median": 1.171875, "pore_median": 1.657281517982483, "interconnectivity": 1.0, "t_total": 128.154538666, "lookups": 46656000, "t_lookup": 1.2201882500085048}, "t_total": 153.519647832989, "peak_rss_gb": 7.6, "load_end": 3.22705078125}
+### rc=0 wall=155.07s load_after=(3.22705078125, 4.263671875, 5.27001953125)
+
+### 2026-12-14 09:59:06 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task bug_print --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.22705078125, 4.263671875, 5.27001953125)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "bug_print", "stage": "", "res": 128, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.22705078125, "gpu_available": false, "status": "ok", "by_requested_resolution": {"32": {"sdf_shape": [64, 64, 64], "n_surface": 103630, "n_overhang": 17064}, "64": {"sdf_shape": [64, 64, 64], "n_surface": 103630, "n_overhang": 17064}, "128": {"sdf_shape": [64, 64, 64], "n_surface": 103630, "n_overhang": 17064}}, "load_end": 3.22705078125}
+### rc=0 wall=1.31s load_after=(3.22705078125, 4.263671875, 5.27001953125)
+
+### 2026-12-14 09:59:07 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage printability --res 64 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.22705078125, 4.263671875, 5.27001953125)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "stage", "stage": "printability", "res": 64, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.22705078125, "gpu_available": false, "status": "ok", "t_analyse": 0.04187533300137147, "sdf_shape": [64, 64, 64], "n_surface": 103630, "n_overhang": 17064, "overhang_fraction": 0.16466274244909776, "t_total": 0.04194054201070685, "peak_rss_gb": 0.18, "sample_calls": 1, "sample_points": 262144, "point_object_evals": 1048576, "t_sample": 0.029979584011016414, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.011960957999690436, "reps": 2, "load_end": 3.22705078125}
+### rc=0 wall=1.30s load_after=(3.22705078125, 4.263671875, 5.27001953125)
+
+### 2026-12-14 09:59:09 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage feature --res 256 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.22705078125, 4.263671875, 5.27001953125)
+{"task": "stage", "stage": "feature", "res": 256, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.22705078125, "gpu_available": false, "status": "ok", "t_check": 42.064380999989226, "n_thin_solid": 3598, "n_thin_gap": 95, "t_total": 42.064548041002126, "peak_rss_gb": 3.3, "sample_calls": 1, "sample_points": 16777216, "point_object_evals": 67108864, "t_sample": 2.3522749170078896, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 39.71227312399424, "reps": 2, "load_end": 3.171875}
+### rc=0 wall=85.51s load_after=(3.171875, 4.0244140625, 5.08203125)
+
+### 2026-12-14 10:00:34 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task sample --res 128 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.171875, 4.0244140625, 5.08203125)
+{"task": "sample", "stage": "", "res": 128, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.171875, "gpu_available": false, "status": "ok", "shape": [128, 90, 68], "step_mm": 0.6582677364349365, "points": 783360, "trees": 4, "reps": 3, "plain_inside_fraction": 0.18524177900326796, "t_plain_best": 0.10451183299301192, "t_plain_all": [0.10994225001195446, 0.1050507500040112, 0.10451183299301192], "plain_ns_per_point": 133.41481948658588, "plain_ns_per_point_object": 33.35370487164647, "plain_peak_rss_gb": 0.31, "with_ids_inside_fraction": 0.18524177900326796, "t_with_ids_best": 0.1002060829923721, "t_with_ids_all": [0.10493066698836628, 0.1002060829923721, 0.10595245800504927], "with_ids_ns_per_point": 127.91830447351423, "with_ids_ns_per_point_object": 31.979576118378557, "with_ids_peak_rss_gb": 0.31, "load_end": 3.15771484375}
+### rc=0 wall=1.83s load_after=(3.15771484375, 4.00732421875, 5.06982421875)
+
+### 2026-12-14 10:00:36 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh --res 128 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.15771484375, 4.00732421875, 5.06982421875)
+{"task": "stage", "stage": "mesh", "res": 128, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.15771484375, "gpu_available": false, "status": "ok", "shape": [128, 90, 68], "step_mm": 0.6582677364349365, "tolerance_mm": null, "t_mesh_scene": 0.16971662499418017, "faces": 442024, "verts": 216700, "volume": 43428.396106613436, "area": 63275.83383007929, "t_stl_write": 0.01599187499959953, "stl_bytes": 22101284, "t_total": 0.28274279199831653, "peak_rss_gb": 0.52, "sample_calls": 1, "sample_points": 783360, "point_object_evals": 3133440, "t_sample": 0.10461262500029989, "mc_calls": 1, "t_mc": 0.049707625003065914, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.1124306669953512, "reps": 2, "load_end": 3.15771484375}
+### rc=0 wall=1.77s load_after=(3.15771484375, 4.00732421875, 5.06982421875)
+
+### 2026-12-14 10:00:38 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage 3mf --res 128 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.15771484375, 4.00732421875, 5.06982421875)
+{"task": "stage", "stage": "3mf", "res": 128, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.15771484375, "gpu_available": false, "status": "ok", "t_export_3mf": 0.8333211249992019, "threemf_bytes": 4649569, "t_total": 0.8340085419913521, "peak_rss_gb": 0.41, "sample_calls": 2, "sample_points": 1566720, "point_object_evals": 3133440, "t_sample": 0.11672224898939021, "mc_calls": 2, "t_mc": 0.05268616700777784, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.664600125994184, "reps": 2, "load_end": 3.30517578125}
+### rc=0 wall=2.96s load_after=(3.30517578125, 4.0234375, 5.0693359375)
+
+### 2026-12-14 10:00:41 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage voxelize --res 128 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.30517578125, 4.0234375, 5.0693359375)
+{"task": "stage", "stage": "voxelize", "res": 128, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.30517578125, "gpu_available": false, "status": "ok", "t_voxelize": 0.2925562079908559, "solid_voxels": 234121, "solid_volume": 42793.81498718262, "t_total": 0.2932527079974534, "peak_rss_gb": 0.56, "sample_calls": 1, "sample_points": 2097152, "point_object_evals": 8388608, "t_sample": 0.2802348340046592, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.013017873992794193, "reps": 2, "load_end": 3.30517578125}
+### rc=0 wall=1.80s load_after=(3.30517578125, 4.0234375, 5.0693359375)
+
+### 2026-12-14 10:00:43 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage lattice --res 128 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.30517578125, 4.0234375, 5.0693359375)
+{"task": "stage", "stage": "lattice", "res": 128, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.30517578125, "gpu_available": false, "status": "ok", "t_analyse_lattice": 7.113155167011428, "porosity": 0.4775543212890625, "surface_area": 24212.857024537665, "strut_median": 1.3258252143859863, "pore_median": 1.6901021003723145, "interconnectivity": 1.0, "t_total": 7.113163624992012, "peak_rss_gb": 1.28, "sample_calls": 1, "sample_points": 5832000, "point_object_evals": 23328000, "t_sample": 0.7811904580012197, "mc_calls": 1, "t_mc": 0.15465437500097323, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 6.177318791989819, "reps": 2, "load_end": 3.23046875}
+### rc=0 wall=15.49s load_after=(3.23046875, 3.97216796875, 5.03271484375)
+
+### 2026-12-14 10:00:58 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task shared --res 128 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.23046875, 3.97216796875, 5.03271484375)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "shared", "stage": "", "res": 128, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.23046875, "gpu_available": false, "status": "ok", "shape": [128, 90, 68], "step_mm": 0.6582677364349365, "t_shared_sample": 0.11278266699810047, "shared_points": 783360, "shared_point_object_evals": 3133440, "mesh": {"t_mc_only": 0.06702787500398699, "faces": 442024, "verts": 216700, "volume": 43428.396106613436, "area": 63275.83383007929, "t_stl_write": 0.01745020800444763, "stl_bytes": 22101284, "t_total": 0.18405970899038948, "lookups": 0, "t_lookup": 0.0}, "voxelize": {"t_voxelize": 0.09005804100888781, "solid_voxels": 241065, "solid_volume": 44063.07426452637, "t_total": 0.09201325000321958, "lookups": 2097152, "t_lookup": 0.07704800000647083}, "printability": {"t_analyse": 0.02049500000430271, "sdf_shape": [64, 64, 64], "n_surface": 103649, "n_overhang": 17029, "overhang_fraction": 0.16429487983482716, "t_total": 0.024621207994641736, "lookups": 262144, "t_lookup": 0.008010459001525305}, "feature": {"t_check": 7.2489504590048455, "n_thin_solid": 50, "n_thin_gap": 90, "t_total": 7.248962458004826, "lookups": 16777216, "t_lookup": 0.6327717920066789}, "lattice": {"t_analyse_lattice": 7.222711875001551, "porosity": 0.435849666595459, "surface_area": 23670.408883960252, "strut_median": 1.40625, "pore_median": 1.40625, "interconnectivity": 1.0, "t_total": 7.2254524159943685, "lookups": 5832000, "t_lookup": 0.16131649998715147}, "t_total": 14.888291416995344, "peak_rss_gb": 3.15, "load_end": 3.10546875}
+### rc=0 wall=16.08s load_after=(3.10546875, 3.9072265625, 4.990234375)
+
+### 2026-12-14 10:01:14 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task sample --res 256 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.10546875, 3.9072265625, 4.990234375)
+{"task": "sample", "stage": "", "res": 256, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.10546875, "gpu_available": false, "status": "ok", "shape": [256, 179, 136], "step_mm": 0.3278431296348572, "points": 6232064, "trees": 4, "reps": 3, "plain_inside_fraction": 0.1944590106905192, "t_plain_best": 0.8267956250056159, "t_plain_all": [0.8728300410002703, 0.8267956250056159, 0.8406620419991668], "plain_ns_per_point": 132.66802539345164, "plain_ns_per_point_object": 33.16700634836291, "plain_peak_rss_gb": 0.98, "with_ids_inside_fraction": 0.1944590106905192, "t_with_ids_best": 0.8456761249981355, "t_with_ids_all": [0.8456761249981355, 0.8457372909906553, 0.8467695420113159], "with_ids_ns_per_point": 135.6975995429661, "with_ids_ns_per_point_object": 33.92439988574152, "with_ids_peak_rss_gb": 0.98, "load_end": 3.0966796875}
+### rc=0 wall=6.30s load_after=(3.0966796875, 3.89208984375, 4.978515625)
+
+### 2026-12-14 10:01:21 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh --res 256 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.0966796875, 3.89208984375, 4.978515625)
+{"task": "stage", "stage": "mesh", "res": 256, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.0966796875, "gpu_available": false, "status": "ok", "shape": [256, 179, 136], "step_mm": 0.3278431296348572, "tolerance_mm": null, "t_mesh_scene": 1.1380512500036275, "faces": 1863588, "verts": 926390, "volume": 43014.17644021629, "area": 65692.76790101551, "t_stl_write": 0.08445170799677726, "stl_bytes": 93179484, "t_total": 1.631980583013501, "peak_rss_gb": 1.62, "sample_calls": 1, "sample_points": 6232064, "point_object_evals": 24928256, "t_sample": 0.8580654170073103, "mc_calls": 1, "t_mc": 0.21310908401210327, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.4763543739973102, "reps": 2, "load_end": 3.0888671875}
+### rc=0 wall=4.52s load_after=(3.0888671875, 3.876953125, 4.966796875)
+
+### 2026-12-14 10:01:25 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage 3mf --res 256 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.0888671875, 3.876953125, 4.966796875)
+{"task": "stage", "stage": "3mf", "res": 256, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.0888671875, "gpu_available": false, "status": "ok", "t_export_3mf": 4.045919083000626, "threemf_bytes": 19860951, "t_total": 4.046404916996835, "peak_rss_gb": 1.27, "sample_calls": 2, "sample_points": 12464128, "point_object_evals": 24928256, "t_sample": 0.9237856660038233, "mc_calls": 2, "t_mc": 0.24001058300200384, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 2.8826086679910077, "reps": 2, "load_end": 3.30859375}
+### rc=0 wall=9.47s load_after=(3.30859375, 3.8974609375, 4.9609375)
+
+### 2026-12-14 10:01:35 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage voxelize --res 256 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.30859375, 3.8974609375, 4.9609375)
+{"task": "stage", "stage": "voxelize", "res": 256, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.30859375, "gpu_available": false, "status": "ok", "t_voxelize": 2.3474065409973264, "solid_voxels": 1869636, "solid_volume": 42717.68502044678, "t_total": 2.352930541994283, "peak_rss_gb": 2.36, "sample_calls": 1, "sample_points": 16777216, "point_object_evals": 67108864, "t_sample": 2.2413931249902816, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.11153741700400133, "reps": 2, "load_end": 3.20361328125}
+### rc=0 wall=6.03s load_after=(3.10693359375, 3.83447265625, 4.92578125)
+
+### 2026-12-14 10:01:41 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage lattice --res 256 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.10693359375, 3.83447265625, 4.92578125)
+{"task": "stage", "stage": "lattice", "res": 256, "backend": "cpu", "free_gb_start": 30.94, "load_start": 3.10693359375, "gpu_available": false, "status": "ok", "t_analyse_lattice": 118.07517737500893, "porosity": 0.4774589538574219, "surface_area": 24177.08872442825, "strut_median": 1.171875, "pore_median": 1.657281517982483, "interconnectivity": 1.0, "t_total": 118.07518366699514, "peak_rss_gb": 9.78, "sample_calls": 1, "sample_points": 46656000, "point_object_evals": 186624000, "t_sample": 5.42913283300004, "mc_calls": 1, "t_mc": 0.6623789580044104, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 111.9836718759907, "reps": 2, "load_end": 2.36083984375}
+### rc=0 wall=239.72s load_after=(2.36083984375, 3.044921875, 4.31298828125)
+
+### 2026-12-14 10:05:40 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task shared --res 256 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.36083984375, 3.044921875, 4.31298828125)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "shared", "stage": "", "res": 256, "backend": "cpu", "free_gb_start": 34.16, "load_start": 2.36083984375, "gpu_available": false, "status": "ok", "shape": [256, 179, 136], "step_mm": 0.3278431296348572, "t_shared_sample": 0.7485952079878189, "shared_points": 6232064, "shared_point_object_evals": 24928256, "mesh": {"t_mc_only": 0.2864699589990778, "faces": 1863588, "verts": 926390, "volume": 43014.17644021629, "area": 65692.76790101551, "t_stl_write": 0.07958612499351148, "stl_bytes": 93179484, "t_total": 0.7637387920112815, "lookups": 0, "t_lookup": 0.0}, "voxelize": {"t_voxelize": 0.7151047910010675, "solid_voxels": 1887903, "solid_volume": 43135.05179786682, "t_total": 0.7221424159943126, "lookups": 16777216, "t_lookup": 0.6162042080104584}, "printability": {"t_analyse": 0.01934633299242705, "sdf_shape": [64, 64, 64], "n_surface": 103662, "n_overhang": 17032, "overhang_fraction": 0.16430321622195213, "t_total": 0.023271708007087, "lookups": 262144, "t_lookup": 0.007976458000484854}, "feature": {"t_check": 23.932424749989877, "n_thin_solid": 1449, "n_thin_gap": 9, "t_total": 23.932475042005535, "lookups": 16777216, "t_lookup": 0.5997761250037001}, "lattice": {"t_analyse_lattice": 121.9670686669997, "porosity": 0.46669822931289673, "surface_area": 24038.547050882473, "strut_median": 1.171875, "pore_median": 1.657281517982483, "interconnectivity": 1.0, "t_total": 121.96970112501003, "lookups": 46656000, "t_lookup": 1.2688513329921989}, "t_total": 148.16013895899232, "peak_rss_gb": 7.58, "load_end": 2.78466796875}
+### rc=0 wall=149.24s load_after=(2.78466796875, 2.8447265625, 4.01123046875)
+
+### 2026-12-14 10:08:10 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh_tol_half --res 128 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.78466796875, 2.8447265625, 4.01123046875)
+{"task": "stage", "stage": "mesh_tol_half", "res": 128, "backend": "gpu", "free_gb_start": 34.15, "load_start": 2.78466796875, "gpu_available": true, "status": "ok", "shape": [128, 90, 68], "step_mm": 0.6582677364349365, "tolerance_mm": 0.32913386821746826, "t_mesh_scene": 5.345068124996033, "faces": 41396, "verts": 16386, "volume": 43091.73469733814, "area": 70855.7050829442, "t_stl_write": 0.002388291002716869, "stl_bytes": 2069884, "t_total": 5.356908874993678, "peak_rss_gb": 1.56, "sample_calls": 1, "sample_points": 783360, "point_object_evals": 3133440, "t_sample": 0.11417245800839737, "mc_calls": 1, "t_mc": 0.04763916700903792, "simplify_calls": 1, "t_simplify": 5.16786874999525, "grid_lookups": 6593447, "t_other": 0.02484020897827577, "reps": 2, "load_end": 2.7705078125}
+### rc=0 wall=13.42s load_after=(2.7705078125, 2.8359375, 3.9873046875)
+
+### 2026-12-14 10:08:23 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh_tol_005 --res 128 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.7705078125, 2.8359375, 3.9873046875)
+{"task": "stage", "stage": "mesh_tol_005", "res": 128, "backend": "gpu", "free_gb_start": 34.15, "load_start": 2.7705078125, "gpu_available": true, "status": "ok", "shape": [128, 90, 68], "step_mm": 0.6582677364349365, "tolerance_mm": 0.05, "t_mesh_scene": 6.985693209004239, "faces": 301136, "verts": 146256, "volume": 43494.644586002636, "area": 63334.29691122906, "t_stl_write": 0.010400833009043708, "stl_bytes": 15056884, "t_total": 7.081459792010719, "peak_rss_gb": 1.25, "sample_calls": 1, "sample_points": 783360, "point_object_evals": 3133440, "t_sample": 0.004959249999956228, "mc_calls": 1, "t_mc": 0.05389695799385663, "simplify_calls": 1, "t_simplify": 6.908305584001937, "grid_lookups": 16473978, "t_other": 0.10389716700592544, "reps": 2, "load_end": 2.9619140625}
+### rc=0 wall=16.38s load_after=(2.9619140625, 2.87548828125, 3.9814453125)
+
+### 2026-12-14 10:08:40 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh_tol_half --res 256 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.9619140625, 2.87548828125, 3.9814453125)
+{"task": "stage", "stage": "mesh_tol_half", "res": 256, "backend": "gpu", "free_gb_start": 34.15, "load_start": 2.9619140625, "gpu_available": true, "status": "ok", "shape": [256, 179, 136], "step_mm": 0.3278431296348572, "tolerance_mm": 0.1639215648174286, "t_mesh_scene": 27.42568062499049, "faces": 100432, "verts": 44812, "volume": 43184.72934064311, "area": 70449.05021232738, "t_stl_write": 0.004519665992120281, "stl_bytes": 5021684, "t_total": 27.452948665988515, "peak_rss_gb": 5.38, "sample_calls": 1, "sample_points": 6232064, "point_object_evals": 24928256, "t_sample": 0.016459832986583933, "mc_calls": 1, "t_mc": 0.21335383300902322, "simplify_calls": 1, "t_simplify": 27.12691866600653, "grid_lookups": 29487549, "t_other": 0.09169666799425613, "reps": 2, "load_end": 3.08251953125}
+### rc=0 wall=60.29s load_after=(3.08251953125, 2.923828125, 3.9228515625)
+
+### 2026-12-14 10:09:40 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh_tol_005 --res 256 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.08251953125, 2.923828125, 3.9228515625)
+{"task": "stage", "stage": "mesh_tol_005", "res": 256, "backend": "gpu", "free_gb_start": 34.15, "load_start": 3.08251953125, "gpu_available": true, "status": "ok", "shape": [256, 179, 136], "step_mm": 0.3278431296348572, "tolerance_mm": 0.05, "t_mesh_scene": 24.517712917004246, "faces": 300736, "verts": 144964, "volume": 42901.24689165927, "area": 66887.96616325331, "t_stl_write": 0.01221037500363309, "stl_bytes": 15036884, "t_total": 24.60262895800406, "peak_rss_gb": 5.48, "sample_calls": 1, "sample_points": 6232064, "point_object_evals": 24928256, "t_sample": 0.02592000000004191, "mc_calls": 1, "t_mc": 0.21666000000550412, "simplify_calls": 1, "t_simplify": 24.20868079199863, "grid_lookups": 28135724, "t_other": 0.1391577909962507, "reps": 2, "load_end": 3.01611328125}
+### rc=0 wall=51.11s load_after=(3.01611328125, 2.931640625, 3.8681640625)
+
+### 2026-12-14 10:11:56 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task sample --res 512 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(4.330078125, 3.30224609375, 3.9140625)
+{"task": "sample", "stage": "", "res": 512, "backend": "gpu", "free_gb_start": 34.14, "load_start": 4.330078125, "gpu_available": true, "status": "ok", "shape": [512, 358, 270], "step_mm": 0.16360078752040863, "points": 49489920, "trees": 4, "reps": 1, "plain_inside_fraction": 0.19640648034993793, "t_plain_best": 0.21011591699789278, "t_plain_all": [0.21011591699789278], "plain_ns_per_point": 4.245630564726974, "plain_ns_per_point_object": 1.0614076411817435, "plain_peak_rss_gb": 0.76, "with_ids_inside_fraction": 0.19640648034993793, "t_with_ids_best": 0.1269188329897588, "t_with_ids_all": [0.1269188329897588], "with_ids_ns_per_point": 2.56453906148482, "with_ids_ns_per_point_object": 0.641134765371205, "with_ids_peak_rss_gb": 1.09, "load_end": 4.30322265625}
+### rc=0 wall=1.82s load_after=(4.30322265625, 3.3134765625, 3.91455078125)
+
+### 2026-12-14 10:11:58 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh --res 512 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(4.30322265625, 3.3134765625, 3.91455078125)
+{"task": "stage", "stage": "mesh", "res": 512, "backend": "gpu", "free_gb_start": 34.14, "load_start": 4.30322265625, "gpu_available": true, "status": "ok", "shape": [512, 358, 270], "step_mm": 0.16360078752040863, "tolerance_mm": null, "t_mesh_scene": 1.629846332987654, "faces": 7463238, "verts": 3726215, "volume": 42800.06839307345, "area": 65944.17213314709, "t_stl_write": 0.2945096250041388, "stl_bytes": 373161984, "t_total": 3.848762749999878, "peak_rss_gb": 4.18, "sample_calls": 37, "sample_points": 50428880, "point_object_evals": 201715520, "t_sample": 0.36277811802574433, "mc_calls": 36, "t_mc": 0.943634789029602, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 2.247840217940393, "reps": 1, "load_end": 4.27880859375}
+### rc=0 wall=5.40s load_after=(4.27880859375, 3.32470703125, 3.9150390625)
+
+### 2026-12-14 10:12:03 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage 3mf --res 512 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(4.27880859375, 3.32470703125, 3.9150390625)
+{"task": "stage", "stage": "3mf", "res": 512, "backend": "gpu", "free_gb_start": 34.14, "load_start": 4.27880859375, "gpu_available": true, "status": "ok", "t_export_3mf": 12.998011624993524, "threemf_bytes": 79141777, "t_total": 12.999051042002975, "peak_rss_gb": 1.71, "sample_calls": 74, "sample_points": 100857760, "point_object_evals": 201715520, "t_sample": 0.5077295080845943, "mc_calls": 72, "t_mc": 1.0210851289448328, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 11.470236404973548, "reps": 1, "load_end": 3.99462890625}
+### rc=0 wall=14.63s load_after=(3.99462890625, 3.3076171875, 3.89892578125)
+
+### 2026-12-14 10:12:18 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage voxelize --res 512 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.99462890625, 3.3076171875, 3.89892578125)
+{"task": "stage", "stage": "voxelize", "res": 512, "backend": "gpu", "free_gb_start": 34.14, "load_start": 3.99462890625, "gpu_available": true, "status": "ok", "t_voxelize": 1.308849957989878, "solid_voxels": 14966357, "solid_volume": 42744.15743422508, "t_total": 1.353510875007487, "peak_rss_gb": 3.35, "sample_calls": 1, "sample_points": 134217728, "point_object_evals": 536870912, "t_sample": 0.49427595900488086, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 0.859234916002606, "reps": 1, "load_end": 3.99462890625}
+### rc=0 wall=2.77s load_after=(3.99462890625, 3.3076171875, 3.89892578125)
+
+### 2026-12-14 10:12:21 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage lattice --res 512 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.99462890625, 3.3076171875, 3.89892578125)
+{"task": "stage", "stage": "lattice", "res": 512, "backend": "gpu", "free_gb_start": 34.14, "load_start": 3.99462890625, "gpu_available": true, "status": "killed_rss_cap", "phase": "lattice", "lower_bound_s": 29.3, "rss_gb": 14.19, "acct": {"sample_calls": 1, "sample_points": 370146232, "point_object_evals": 1480584928, "t_sample": 0.8311583750037244, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0}, "load_end": 3.32568359375}
+### rc=9 wall=30.73s load_after=(3.32568359375, 3.2255859375, 3.84912109375)
+
+### 2026-12-14 10:12:51 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task shared --stage nolattice --res 512 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.32568359375, 3.2255859375, 3.84912109375)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "shared", "stage": "nolattice", "res": 512, "backend": "gpu", "free_gb_start": 34.14, "load_start": 3.32568359375, "gpu_available": true, "status": "ok", "shape": [512, 358, 270], "step_mm": 0.16360078752040863, "t_shared_sample": 0.25249904199154116, "shared_points": 49489920, "shared_point_object_evals": 197959680, "mesh": {"t_mc_only": 1.2428530830075033, "faces": 7463234, "verts": 3726213, "volume": 42800.068136302514, "area": 65944.17373008748, "t_stl_write": 0.32981020800070837, "stl_bytes": 373161784, "t_total": 3.2391845829988597, "lookups": 0, "t_lookup": 0.0}, "voxelize": {"t_voxelize": 5.757826000000932, "solid_voxels": 15008406, "solid_volume": 42864.250057697296, "t_total": 5.804497499993886, "lookups": 134217728, "t_lookup": 4.947868874995038}, "printability": {"t_analyse": 0.0208191250130767, "sdf_shape": [64, 64, 64], "n_surface": 103634, "n_overhang": 16905, "overhang_fraction": 0.16312214138217188, "t_total": 0.024630874991999008, "lookups": 262144, "t_lookup": 0.009065916994586587}, "feature": {"t_check": 38.15144233300816, "n_thin_solid": 3125, "n_thin_gap": 51, "t_total": 38.151565583000774, "lookups": 16777216, "t_lookup": 0.6097124160005478}, "t_total": 47.47259187500458, "peak_rss_gb": 9.98, "load_end": 3.04931640625}
+### rc=0 wall=48.90s load_after=(3.04931640625, 3.18408203125, 3.79736328125)
+
+### 2026-12-14 10:13:40 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task sample --res 512 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(3.04931640625, 3.18408203125, 3.79736328125)
+{"task": "sample", "stage": "", "res": 512, "backend": "cpu", "free_gb_start": 34.14, "load_start": 3.04931640625, "gpu_available": false, "status": "ok", "shape": [512, 358, 270], "step_mm": 0.16360078752040863, "points": 49489920, "trees": 4, "reps": 1, "plain_inside_fraction": 0.19640654096834265, "t_plain_best": 6.071371792000718, "t_plain_all": [6.071371792000718], "plain_ns_per_point": 122.67895749277262, "plain_ns_per_point_object": 30.669739373193156, "plain_peak_rss_gb": 5.5, "with_ids_inside_fraction": 0.19640654096834265, "t_with_ids_best": 5.861054458000581, "t_with_ids_all": [5.861054458000581], "with_ids_ns_per_point": 118.42925706892596, "with_ids_ns_per_point_object": 29.60731426723149, "with_ids_peak_rss_gb": 5.55, "load_end": 2.9697265625}
+### rc=0 wall=13.09s load_after=(2.9697265625, 3.158203125, 3.77685546875)
+
+### 2026-12-14 10:13:53 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh --res 512 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.9697265625, 3.158203125, 3.77685546875)
+{"task": "stage", "stage": "mesh", "res": 512, "backend": "cpu", "free_gb_start": 34.14, "load_start": 2.9697265625, "gpu_available": false, "status": "ok", "shape": [512, 358, 270], "step_mm": 0.16360078752040863, "tolerance_mm": null, "t_mesh_scene": 6.923668540999643, "faces": 7463242, "verts": 3726217, "volume": 42800.07043598692, "area": 65944.17025590279, "t_stl_write": 0.2756247090001125, "stl_bytes": 373162184, "t_total": 9.065178916993318, "peak_rss_gb": 5.04, "sample_calls": 37, "sample_points": 50428880, "point_object_evals": 201715520, "t_sample": 5.673097835024237, "mc_calls": 36, "t_mc": 0.9514992880140198, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 2.164957084954949, "reps": 1, "load_end": 2.90625}
+### rc=0 wall=10.15s load_after=(2.90625, 3.13623046875, 3.76123046875)
+
+### 2026-12-14 10:14:04 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage 3mf --res 512 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.90625, 3.13623046875, 3.76123046875)
+{"task": "stage", "stage": "3mf", "res": 512, "backend": "cpu", "free_gb_start": 34.14, "load_start": 2.90625, "gpu_available": false, "status": "ok", "t_export_3mf": 18.69709375000093, "threemf_bytes": 79149358, "t_total": 18.697904291999293, "peak_rss_gb": 1.88, "sample_calls": 74, "sample_points": 100857760, "point_object_evals": 201715520, "t_sample": 6.315883455958101, "mc_calls": 72, "t_mc": 1.0248682499222923, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0, "t_other": 11.3571525861189, "reps": 1, "load_end": 2.3642578125}
+### rc=0 wall=19.86s load_after=(2.3642578125, 2.99658203125, 3.6962890625)
+
+### 2026-12-14 10:14:23 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage voxelize --res 512 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.3642578125, 2.99658203125, 3.6962890625)
+{"task": "stage", "stage": "voxelize", "res": 512, "backend": "cpu", "free_gb_start": 34.14, "load_start": 2.3642578125, "gpu_available": false, "status": "killed_rss_cap", "phase": "voxelize", "lower_bound_s": 2.46, "rss_gb": 14.3, "acct": {"sample_calls": 0, "sample_points": 0, "point_object_evals": 0, "t_sample": 0.0, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0}, "load_end": 2.3349609375}
+### rc=9 wall=3.55s load_after=(2.3349609375, 2.97998046875, 3.68603515625)
+
+### 2026-12-14 10:14:27 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage lattice --res 512 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.3349609375, 2.97998046875, 3.68603515625)
+{"task": "stage", "stage": "lattice", "res": 512, "backend": "cpu", "free_gb_start": 34.14, "load_start": 2.3349609375, "gpu_available": false, "status": "killed_rss_cap", "phase": "lattice", "lower_bound_s": 0.93, "rss_gb": 15.45, "acct": {"sample_calls": 0, "sample_points": 0, "point_object_evals": 0, "t_sample": 0.0, "mc_calls": 0, "t_mc": 0.0, "simplify_calls": 0, "t_simplify": 0.0, "grid_lookups": 0}, "load_end": 2.3349609375}
+### rc=9 wall=2.02s load_after=(2.3349609375, 2.97998046875, 3.68603515625)
+
+### 2026-12-14 10:14:29 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task shared --stage nolattice --res 512 --backend cpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.3349609375, 2.97998046875, 3.68603515625)
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: divide by zero encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: overflow encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:298: RuntimeWarning: invalid value encountered in matmul
+  solid_h = solid_c @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: divide by zero encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: overflow encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:305: RuntimeWarning: invalid value encountered in matmul
+  heights = (centre - sdf_np[surface][:, None] * g) @ bd
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: divide by zero encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: overflow encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/printability.py:337: RuntimeWarning: invalid value encountered in matmul
+  pu, pv = solid_c @ u, solid_c @ v
+{"task": "shared", "stage": "nolattice", "res": 512, "backend": "cpu", "free_gb_start": 34.14, "load_start": 2.3349609375, "gpu_available": false, "status": "ok", "shape": [512, 358, 270], "step_mm": 0.16360078752040863, "t_shared_sample": 5.947415208996972, "shared_points": 49489920, "shared_point_object_evals": 197959680, "mesh": {"t_mc_only": 1.2604714170010993, "faces": 7463242, "verts": 3726217, "volume": 42800.066714987006, "area": 65944.1714736602, "t_stl_write": 0.30117016700387467, "stl_bytes": 373162184, "t_total": 3.1874798750068294, "lookups": 0, "t_lookup": 0.0}, "voxelize": {"t_voxelize": 5.704725333009264, "solid_voxels": 15008404, "solid_volume": 42864.24434566498, "t_total": 5.751735458004987, "lookups": 134217728, "t_lookup": 4.868534791996353}, "printability": {"t_analyse": 0.020415292005054653, "sdf_shape": [64, 64, 64], "n_surface": 103634, "n_overhang": 16905, "overhang_fraction": 0.16312214138217188, "t_total": 0.024172541990992613, "lookups": 262144, "t_lookup": 0.008952000003773719}, "feature": {"t_check": 38.15004358299484, "n_thin_solid": 3125, "n_thin_gap": 51, "t_total": 38.15024550000089, "lookups": 16777216, "t_lookup": 0.6130037919938331}, "t_total": 53.06126637500711, "peak_rss_gb": 11.88, "load_end": 2.625}
+### rc=0 wall=54.11s load_after=(2.625, 2.94921875, 3.62890625)
+
+### 2026-12-14 10:15:23 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh_tol_005 --res 512 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.625, 2.94921875, 3.62890625)
+{"task": "stage", "stage": "mesh_tol_005", "res": 512, "backend": "gpu", "free_gb_start": 34.14, "load_start": 2.625, "gpu_available": true, "status": "ok", "shape": [512, 358, 270], "step_mm": 0.16360078752040863, "tolerance_mm": 0.05, "t_mesh_scene": 96.95139212500362, "faces": 399772, "verts": 194482, "volume": 42754.11699064068, "area": 67535.9635739851, "t_stl_write": 0.014570667000953108, "stl_bytes": 19988684, "t_total": 97.07742383300501, "peak_rss_gb": 3.01, "sample_calls": 37, "sample_points": 50428880, "point_object_evals": 201715520, "t_sample": 0.3622547080158256, "mc_calls": 36, "t_mc": 0.9511864549713209, "simplify_calls": 31, "t_simplify": 95.44305470799736, "grid_lookups": 119193273, "t_other": 0.3063572950195521, "reps": 1, "load_end": 2.36181640625}
+### rc=0 wall=98.77s load_after=(2.36181640625, 2.75830078125, 3.4765625)
+
+### 2026-12-14 10:17:02 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/bench.py --task stage --stage mesh_tol_half --res 512 --backend gpu --out /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/pipeline_bench/results.jsonl
+### waited_for_lock=0.0s load_before=(2.36181640625, 2.75830078125, 3.4765625)
+{"task": "stage", "stage": "mesh_tol_half", "res": 512, "backend": "gpu", "free_gb_start": 34.14, "load_start": 2.36181640625, "gpu_available": true, "status": "ok", "shape": [512, 358, 270], "step_mm": 0.16360078752040863, "tolerance_mm": 0.08180039376020432, "t_mesh_scene": 103.93172129199957, "faces": 311544, "verts": 150368, "volume": 42801.779680221116, "area": 68471.75146181446, "t_stl_write": 0.01031237498682458, "stl_bytes": 15577284, "t_total": 104.01609595800983, "peak_rss_gb": 3.09, "sample_calls": 37, "sample_points": 50428880, "point_object_evals": 201715520, "t_sample": 0.37209516095754225, "mc_calls": 36, "t_mc": 0.9672451620135689, "simplify_calls": 31, "t_simplify": 102.39247687502939, "grid_lookups": 121285732, "t_other": 0.27396638502250426, "reps": 1, "load_end": 2.5888671875}
+### rc=0 wall=106.65s load_after=(2.5888671875, 2.748046875, 3.38818359375)

@@ -1,0 +1,100 @@
+
+### 2026-12-14 08:49:24 cmd=/private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_suites.py /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_candidates.tsv 300 150 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/nogpu_candidates.txt
+### waited_for_lock=0.0s load_before=(178.54248046875, 79.26806640625, 44.3271484375)
+
+[scene_sdf]
+  -> pass 8.6s
+
+[formula]
+  -> pass 0.6s
+
+[wgsl_path]
+  -> pass 0.5s
+
+[volumetric_scattering]
+  -> pass 0.7s
+
+[emissive_nee]
+  -> pass 0.5s
+
+[denoise]
+  -> pass 3.3s
+
+[studio_render]
+  -> pass 3.5s
+
+[wgsl_march]
+  -> pass 2.0s
+
+[wgsl_finishes]
+  -> pass 99.8s
+
+[wgsl_thin_wall]
+  -> pass 0.6s
+
+[low_res_mode]
+  -> pass 0.8s
+
+[wgsl_grid]
+  -> pass 0.6s
+
+[wgsl_editor]
+  -> pass 0.5s
+
+[wgsl_hdri]
+  -> pass 0.4s
+
+[wgsl_refs]
+  -> pass 0.4s
+
+[wgpu_overlay]
+  -> pass 0.5s
+
+[wgsl_viewer]
+  -> pass 0.5s
+
+[wgsl_headless]
+  -> pass 0.4s
+
+[light_env]
+    ┌─ stderr ──────────────────────────────────
+    │ Traceback (most recent call last):
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_light_env.py", line 116, in <module>
+    │     test_classic()
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_light_env.py", line 65, in test_classic
+    │     img = _render(sc)
+    │           ^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Tests/test_light_env.py", line 55, in _render
+    │     img = np.asarray(sc.render_image(samples=samples))[..., :3].astype(np.float32)
+    │                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    │   File "/Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/fluidform/scene_renderer.py", line 2536, in render_image
+    │     raise RuntimeError(f"the WGSL renderer can't render this scene ({why})")
+    │ RuntimeError: the WGSL renderer can't render this scene (no wgpu adapter)
+    └───────────────────────────────────────────
+  -> fail 0.4s
+
+[custom_sdf]
+  -> pass 0.5s
+
+[wgsl_bake]
+  -> pass 0.4s
+
+[wgsl_printability]
+  -> pass 0.4s
+
+[wgsl_field]
+  -> pass 0.5s
+
+[wgsl_progressive]
+  -> pass 0.5s
+
+[issue186_tpms_bounds]
+  -> pass 4.6s
+
+[issue202_step_merge]
+  -> pass 3.3s
+
+[issue174_grid_plate]
+  -> pass 23.1s
+@@ remaining=0
+### rc=0 wall=158.20s load_after=(31.5830078125, 61.9140625, 43.7412109375)

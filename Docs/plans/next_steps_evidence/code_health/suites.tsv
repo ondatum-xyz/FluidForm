@@ -1,0 +1,132 @@
+release	test_release.py	60		script
+docs_site	test_docs_site.py	120		script
+undo_stack	test_undo_stack.py	10		script
+sdf_primitives	test_sdf_primitives.py	60		script
+scene_sdf	test_scene_sdf.py	180	gpu	script
+sdf_ir	test_sdf_ir.py	120		script
+formula	test_formula.py	120	gpu	script
+sdf_ir_nodes	test_sdf_ir_nodes.py	300		script
+sdf_ir_domain	test_sdf_ir_domain.py	300		script
+sdf_ir_sections	test_sdf_ir_sections.py	900		script
+sdf_ir_fractal	test_sdf_ir_fractal.py	300		script
+sdf_ir_pointcloud	test_sdf_ir_pointcloud.py	300		script
+sdf_ir_references	test_sdf_ir_references.py	300		script
+geometry_evaluate	test_geometry_evaluate.py	300		script
+scene_sampling	test_scene_sampling.py	300		script
+mesh_voxelize_backends	test_mesh_voxelize_backends.py	300		script
+grid_ops	test_grid_ops.py	300		script
+grid_store	test_grid_store.py	300		script
+wgsl_path	test_wgsl_path.py	600		script
+volumetric_scattering	test_volumetric_scattering.py	600	gpu	script
+emissive_nee	test_emissive_nee.py	600	gpu	script
+denoise	test_denoise.py	600	gpu	script
+studio_render	test_studio_render.py	600	gpu	script
+wgsl_march	test_wgsl_march.py	900		script
+wgsl_finishes	test_wgsl_finishes.py	900		script
+production_limits	test_production_limits.py	900		script
+wgsl_thin_wall	test_wgsl_thin_wall.py	600	gpu	script
+low_res_mode	test_low_res_mode.py	300	gpu	script
+wgsl_grid	test_wgsl_grid.py	600	gpu	script
+wgsl_editor	test_wgsl_editor.py	600	gpu	script
+gpu_backends	test_gpu_backends.py	120		script
+wgsl_hdri	test_wgsl_hdri.py	600	gpu	script
+wgsl_refs	test_wgsl_refs.py	600	gpu	script
+wgpu_overlay	test_wgpu_overlay.py	300	gpu	script
+fluid_numpy	test_fluid_numpy.py	900		script
+wgsl_viewer	test_wgsl_viewer.py	600	gpu	script
+wgsl_headless	test_wgsl_headless.py	600	gpu	script
+light_env	test_light_env.py	600	gpu	script
+custom_sdf	test_custom_sdf.py	600	gpu	script
+wgsl_bake	test_wgsl_bake.py	600	gpu	script
+wgsl_printability	test_wgsl_printability.py	600	gpu	script
+field_splat	test_field_splat.py	120		script
+wgsl_field	test_wgsl_field.py	900	gpu	script
+wgsl_progressive	test_wgsl_progressive.py	600		script
+sdf_ir_fluid	test_sdf_ir_fluid.py	600		script
+sdf_ir_slang	test_sdf_ir_slang.py	1200		script
+direct_sdf_guide	test_direct_sdf_guide.py	300		script
+sdf_ir_slang_targets	test_sdf_ir_slang_targets.py	900		script
+sdf_ir_slang_scene	test_sdf_ir_slang_scene.py	1200		script
+sdf_ir_wgsl	test_sdf_ir_wgsl.py	300		script
+sdf_ir_wgsl_scene	test_sdf_ir_wgsl_scene.py	600		script
+scene_undo	test_scene_undo.py	120		script
+scene_io	test_scene_io.py	120		script
+export	test_export.py	180		script
+issue92_export_bounds	test_issue92_export_bounds.py	60		script
+issue122_single_part_export	test_issue122_single_part_export.py	60		script
+version_banner	test_version_banner.py	60		script
+issue178_spline_numpy	test_issue178_spline_numpy.py	180		script
+issue184_bisect_disc_warnings	test_issue184_bisect_disc_warnings.py	60		script
+section_stations	test_section_stations.py	120		script
+issue177_leaf_boxes	test_issue177_leaf_boxes.py	180		script
+issue186_tpms_bounds	test_issue186_tpms_bounds.py	180	gpu	script
+issue171_rounded_cylinder	test_issue171_rounded_cylinder.py	180		script
+issue176_scene_theme_roundtrip	test_issue176_scene_theme_roundtrip.py	120		script
+issue175_step_tessellated	test_issue175_step_tessellated.py	600	gpu,slow	script
+issue202_step_merge	test_issue202_step_merge.py	300	gpu	script
+issue174_grid_plate	test_issue174_grid_plate.py	600	gpu	script
+issue172_primitive_sdfs	test_issue172_primitive_sdfs.py	180		script
+lattice_invert_gpu	test_lattice_invert_gpu.py	600		script
+pipe_network	test_pipe_network.py	60		script
+direct_sdf_objects	test_direct_sdf_objects.py	60		script
+issue59_sdf_cache_sah	test_issue59_sdf_cache_sah.py	120		script
+fluid_sdf	test_fluid_sdf.py	180	slow	script
+fluid_export	test_fluid_export.py	300		script
+step_export	test_step_export.py	60		script
+taichi_step5	test_taichi_step5.py	120		script
+ray_cast	test_ray_cast.py	60		script
+scene_object_helpers	test_scene_object_helpers.py	90		script
+controls_scene_dirty	test_controls_scene_dirty.py	30		script
+controls_panel	test_controls_panel.py	60		script
+csg_sync_hazard	test_csg_sync_hazard.py	30		script
+issue26_slice_contour_gradient	test_issue26_slice_contour_gradient.py	180	slow	script
+issue50_hdri_skylight_ui	test_issue50_hdri_skylight_ui.py	30		script
+issue51_control_dependencies	test_issue51_control_dependencies.py	45		script
+material_editor	test_material_editor.py	30		script
+issue86_mesh_import_sdf	test_issue86_mesh_import_sdf.py	120		pytest
+issue89_references_render	test_issue89_references_render.py	60		script
+refimage_srgb	test_refimage_srgb.py	60		script
+issue134_hdri_srgb	test_issue134_hdri_srgb.py	60		script
+issue90_pointcloud_aabb	test_issue90_pointcloud_aabb.py	60		script
+issue95_module_imports	test_issue95_module_imports.py	120		script
+issue96_step_export_reporting	test_issue96_step_export_reporting.py	60		script
+heat_exchanger	test_heat_exchanger.py	600		script
+fractal_manifold	test_fractal_manifold.py	300		script
+evolving_section	test_evolving_section.py	600	slow	script
+coral_vent	test_coral_vent.py	900		script
+coral_cores	test_coral_cores.py	600		script
+issue208_min_feature_check	test_issue208_min_feature_check.py	300		script
+issue309_lattice_export	test_issue309_lattice_export.py	600		script
+issue310_build_record	test_issue310_build_record.py	300		script
+issue311_lattice_metrics	test_issue311_lattice_metrics.py	300		script
+issue98_printability_controls	test_issue98_printability_controls.py	300		script
+issue101_glass_see_through	test_issue101_glass_see_through.py	300	slow	script
+issue99_grid_edit_export	test_issue99_grid_edit_export.py	600		script
+release_review_fixes	test_release_review_fixes.py	300		script
+issue153_live_loading	test_issue153_live_loading.py	300		script
+displacement_maps	test_displacement_maps.py	600		script
+issue114_s1_materials_loads	test_issue114_s1_materials_loads.py	300		script
+issue114_s2_fea	test_issue114_s2_fea.py	600		script
+issue114_s4_lattice	test_issue114_s4_lattice.py	600		script
+issue114_s5_topology	test_issue114_s5_topology.py	900		script
+issue114_s6_overlay	test_issue114_s6_overlay.py	600		script
+example_basic_new	test_example_basic_new.py	900		script
+example_pipes	test_example_pipes.py	300		script
+midsole	test_midsole.py	120		script
+manifold	test_manifold.py	1200	slow	script
+advanced_renders	test_advanced_renders.py	1800		script
+conformal_cooling	test_conformal_cooling.py	900		script
+micromixer	test_micromixer.py	600		script
+example_pipe_fittings	test_example_pipe_fittings.py	300		script
+issue139_grid_bool_align	test_issue139_grid_bool_align.py	300		script
+issue140_fillet_smoothen	test_issue140_fillet_smoothen.py	300		script
+issue135_overhang_colour_bar	test_issue135_overhang_colour_bar.py	300		script
+issue130_plate_overhang	test_issue130_plate_overhang.py	300		script
+polyhedron_revolution	test_polyhedron_revolution.py	300		script
+window_title	test_window_title.py	60		script
+public_api	test_public_api.py	120		script
+bend_warp	test_bend_warp.py	60		script
+certified_bounds	test_certified_bounds.py	180		pytest
+eos_alsi10mg_material	test_eos_alsi10mg_material.py	30		pytest
+issue312_medical	test_issue312_medical.py	300		script
+library_boundary	test_library_boundary.py	300		script

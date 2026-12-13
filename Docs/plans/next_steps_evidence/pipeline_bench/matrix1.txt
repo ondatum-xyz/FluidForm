@@ -1,0 +1,34 @@
+--task bug_print --backend gpu
+--task stage --stage printability --res 64 --backend gpu
+--task stage --stage feature --res 256 --backend gpu
+--task sample --res 128 --backend gpu
+--task stage --stage mesh --res 128 --backend gpu
+--task stage --stage 3mf --res 128 --backend gpu
+--task stage --stage voxelize --res 128 --backend gpu
+--task stage --stage lattice --res 128 --backend gpu
+--task shared --res 128 --backend gpu
+--task sample --res 256 --backend gpu
+--task stage --stage mesh --res 256 --backend gpu
+--task stage --stage 3mf --res 256 --backend gpu
+--task stage --stage voxelize --res 256 --backend gpu
+--task stage --stage lattice --res 256 --backend gpu
+--task shared --res 256 --backend gpu
+--task bug_print --backend cpu
+--task stage --stage printability --res 64 --backend cpu
+--task stage --stage feature --res 256 --backend cpu
+--task sample --res 128 --backend cpu
+--task stage --stage mesh --res 128 --backend cpu
+--task stage --stage 3mf --res 128 --backend cpu
+--task stage --stage voxelize --res 128 --backend cpu
+--task stage --stage lattice --res 128 --backend cpu
+--task shared --res 128 --backend cpu
+--task sample --res 256 --backend cpu
+--task stage --stage mesh --res 256 --backend cpu
+--task stage --stage 3mf --res 256 --backend cpu
+--task stage --stage voxelize --res 256 --backend cpu
+--task stage --stage lattice --res 256 --backend cpu
+--task shared --res 256 --backend cpu
+--task stage --stage mesh_tol_half --res 128 --backend gpu
+--task stage --stage mesh_tol_005 --res 128 --backend gpu
+--task stage --stage mesh_tol_half --res 256 --backend gpu
+--task stage --stage mesh_tol_005 --res 256 --backend gpu

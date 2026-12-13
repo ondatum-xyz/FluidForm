@@ -1,0 +1,33 @@
+ci_push_main	Tests (py3.14)	suites=126	suite_seconds=1367	Results:  126 passed  |  0 failed  |  0 timed out  |  0 skipped
+## ci_push_main run 49054074625 job wall times
+Build and check the package	success	2026-12-13T02:00:44Z	2026-12-13T02:01:03Z
+Tests (py3.14)	success	2026-12-13T02:01:06Z	2026-12-13T02:24:18Z
+Smoke (macOS, py3.14)	success	2026-12-13T02:24:22Z	2026-12-13T02:25:15Z
+Smoke (macOS, py3.11)	success	2026-12-13T02:25:18Z	2026-12-13T02:26:11Z
+Fork PR (GitHub-hosted, py3.12)	skipped	2026-12-13T02:00:40Z	2026-12-13T02:00:39Z
+ci_pr	Tests (py3.14)	suites=126	suite_seconds=1125	Results:  126 passed  |  0 failed  |  0 timed out  |  0 skipped
+ci_pr	Tests (py3.11, minimum dependency versions)	suites=126	suite_seconds=1133	Results:  126 passed  |  0 failed  |  0 timed out  |  0 skipped
+## ci_pr run 49044534912 job wall times
+Build and check the package	success	2026-12-13T00:39:53Z	2026-12-13T00:40:21Z
+Smoke (macOS, py3.14)	success	2026-12-13T00:40:25Z	2026-12-13T00:41:16Z
+Smoke (macOS, py3.11)	success	2026-12-13T00:41:19Z	2026-12-13T00:42:11Z
+Tests (py3.14)	success	2026-12-13T00:42:14Z	2026-12-13T01:01:37Z
+Tests (py3.11, minimum dependency versions)	success	2026-12-13T01:01:41Z	2026-12-13T01:20:56Z
+Fork PR (GitHub-hosted, py3.12)	skipped	2026-12-13T00:14:26Z	2026-12-13T00:14:25Z
+weekly	Full suite (shard 4/4)	suites=33	suite_seconds=656	Results:  33 passed  |  0 failed  |  0 timed out  |  0 skipped
+weekly	Full suite (shard 1/4)	suites=33	suite_seconds=405	Results:  33 passed  |  0 failed  |  0 timed out  |  0 skipped
+weekly	Full suite (shard 3/4)	suites=33	suite_seconds=431	Results:  33 passed  |  0 failed  |  0 timed out  |  0 skipped
+weekly	Full suite (shard 2/4)	suites=33	suite_seconds=182	Results:  33 passed  |  0 failed  |  0 timed out  |  0 skipped
+## weekly run 49137798870 job wall times
+Full suite (shard 4/4)	success	2026-12-13T17:01:58Z	2026-12-13T17:13:16Z
+Full suite (shard 1/4)	success	2026-12-13T17:13:20Z	2026-12-13T17:20:26Z
+Full suite (shard 3/4)	success	2026-12-13T17:20:30Z	2026-12-13T17:28:01Z
+Full suite (shard 2/4)	success	2026-12-13T17:28:04Z	2026-12-13T17:31:28Z
+metal	Metal suites and goldens	suites=24	suite_seconds=109	Results:  24 passed  |  0 failed  |  0 timed out  |  0 skipped
+## metal run 49129525100 job wall times
+Metal suites and goldens	success	2026-12-13T15:44:04Z	2026-12-13T15:46:50Z
+software	D3D12 (WARP)	suites=27	suite_seconds=3042	Results:  27 passed  |  0 failed  |  0 timed out  |  0 skipped
+software	Vulkan (lavapipe)	suites=27	suite_seconds=555	Results:  27 passed  |  0 failed  |  0 timed out  |  0 skipped
+## software run 49139372634 job wall times
+D3D12 (WARP)	success	2026-12-13T17:16:37Z	2026-12-13T19:03:07Z
+Vulkan (lavapipe)	success	2026-12-13T17:16:38Z	2026-12-13T17:32:50Z

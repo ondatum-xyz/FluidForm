@@ -1,0 +1,14 @@
+--task sample --res 512 --backend gpu
+--task stage --stage mesh --res 512 --backend gpu
+--task stage --stage 3mf --res 512 --backend gpu
+--task stage --stage voxelize --res 512 --backend gpu
+--task stage --stage lattice --res 512 --backend gpu
+--task shared --stage nolattice --res 512 --backend gpu
+--task sample --res 512 --backend cpu
+--task stage --stage mesh --res 512 --backend cpu
+--task stage --stage 3mf --res 512 --backend cpu
+--task stage --stage voxelize --res 512 --backend cpu
+--task stage --stage lattice --res 512 --backend cpu
+--task shared --stage nolattice --res 512 --backend cpu
+--task stage --stage mesh_tol_005 --res 512 --backend gpu
+--task stage --stage mesh_tol_half --res 512 --backend gpu

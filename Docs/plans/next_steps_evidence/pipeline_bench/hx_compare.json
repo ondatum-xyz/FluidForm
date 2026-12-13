@@ -1,0 +1,54 @@
+{
+ "compare_h": 0.25,
+ "grid": [
+  510,
+  340,
+  408
+ ],
+ "variants": {
+  "gpu": {
+   "n_plugs": 8,
+   "n_erasers": 2,
+   "t_seal": 3.842868207997526,
+   "t_relieve": 7.38293175000581,
+   "housing_mm3": 127014.421875,
+   "wall_mm3": 34743.1875
+  },
+  "cpu": {
+   "n_plugs": 8,
+   "n_erasers": 5,
+   "t_seal": 8.406215625000186,
+   "t_relieve": 40.635534624991124,
+   "housing_mm3": 127014.421875,
+   "wall_mm3": 34744.296875
+  },
+  "gpu_h03": {
+   "n_plugs": 8,
+   "n_erasers": 5,
+   "t_seal": 1.6304573330126004,
+   "t_relieve": 2.8267612920026295,
+   "housing_mm3": 127014.421875,
+   "wall_mm3": 34744.296875
+  }
+ },
+ "diffs": {
+  "gpu_vs_cpu": {
+   "housing_diff_voxels": 0,
+   "wall_diff_voxels": 869,
+   "housing_diff_mm3": 0.0,
+   "wall_diff_mm3": 13.578125
+  },
+  "gpu_vs_gpu_h03": {
+   "housing_diff_voxels": 0,
+   "wall_diff_voxels": 869,
+   "housing_diff_mm3": 0.0,
+   "wall_diff_mm3": 13.578125
+  },
+  "cpu_vs_gpu_h03": {
+   "housing_diff_voxels": 0,
+   "wall_diff_voxels": 0,
+   "housing_diff_mm3": 0.0,
+   "wall_diff_mm3": 0.0
+  }
+ }
+}

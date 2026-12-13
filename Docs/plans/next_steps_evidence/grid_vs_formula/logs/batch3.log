@@ -1,0 +1,18 @@
+
+### 2026-12-14 09:39:10 cmd=/bin/bash /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/grid_vs_formula/batch3.sh
+### waited_for_lock=204.9s load_before=(4.70849609375, 5.34033203125, 6.77490234375)
+--- g_bake.py prims 256,128 (limit 60s)
+{"kind": "g_bake", "gpu": true, "scene": "prims", "grid_n": 256, "supported": true, "n_objects": 3, "grid_mib": 64.0, "bake_auto_first_s": 0.137, "bake_auto_s": 0.021, "bake_numpy_first_s": 1.088, "bake_numpy_s": 1.018, "gpu_vs_numpy_max_abs_diff": 4.76837158203125e-06, "scene_bake_sdf_grid_s": 0.023, "peak_rss_gib": 2.06}
+{"kind": "g_bake", "gpu": true, "scene": "prims", "grid_n": 128, "supported": false, "n_objects": 3, "grid_mib": 8.0, "bake_auto_first_s": 0.006, "bake_auto_s": 0.003, "bake_numpy_first_s": 0.132, "bake_numpy_s": 0.128, "gpu_vs_numpy_max_abs_diff": 3.337860107421875e-06, "scene_bake_sdf_grid_s": 0.003, "peak_rss_gib": 2.14}
+--- exit 0
+--- g_bake.py csg 256,128 (limit 60s)
+{"kind": "g_bake", "gpu": true, "scene": "csg", "grid_n": 256, "supported": true, "n_objects": 1, "grid_mib": 64.0, "bake_auto_first_s": 0.154, "bake_auto_s": 0.032, "bake_numpy_first_s": 8.163, "bake_numpy_s": 8.11, "gpu_vs_numpy_max_abs_diff": 4.291534423828125e-06, "scene_bake_sdf_grid_s": 0.034, "peak_rss_gib": 2.02}
+{"kind": "g_bake", "gpu": true, "scene": "csg", "grid_n": 128, "supported": false, "n_objects": 1, "grid_mib": 8.0, "bake_auto_first_s": 0.004, "bake_auto_s": 0.006, "bake_numpy_first_s": 1.002, "bake_numpy_s": 1.007, "gpu_vs_numpy_max_abs_diff": 3.814697265625e-06, "scene_bake_sdf_grid_s": 0.006, "peak_rss_gib": 2.02}
+--- exit 0
+--- g_bake.py lattice 256,128 (limit 60s)
+{"kind": "g_bake", "gpu": true, "scene": "lattice", "grid_n": 256, "supported": true, "n_objects": 1, "grid_mib": 64.0, "bake_auto_first_s": 0.128, "bake_auto_s": 0.013, "bake_numpy_first_s": 0.9, "bake_numpy_s": 0.822, "gpu_vs_numpy_max_abs_diff": 4.740897566080093e-06, "scene_bake_sdf_grid_s": 0.018, "peak_rss_gib": 2.08}
+{"kind": "g_bake", "gpu": true, "scene": "lattice", "grid_n": 128, "supported": false, "n_objects": 1, "grid_mib": 8.0, "bake_auto_first_s": 0.003, "bake_auto_s": 0.003, "bake_numpy_first_s": 0.112, "bake_numpy_s": 0.106, "gpu_vs_numpy_max_abs_diff": 5.140900611877441e-06, "scene_bake_sdf_grid_s": 0.003, "peak_rss_gib": 2.16}
+--- exit 0
+--- g_bake.py many 256,128 (limit 80s)
+--- exit 142
+### rc=0 wall=116.31s load_after=(6.0263671875, 5.5859375, 6.68310546875)

@@ -1,0 +1,147 @@
+__init__.py	-		0	0	0	0	
+_dicom_writer.py	-		78	0	2	0	
+_slang_targets.py	-		94	0	2	0	
+bench_sdf_ir_guard.py	-		105	0	0	0	
+bench_sdf_ir_wgsl.py	-		119	0	0	0	
+bench_traced_sdf_numpy.py	-		57	0	0	0	
+bench_traced_sdf_pipelines.py	-		58	0	0	0	
+ci_min_constraints.py	-		13	0	0	0	
+ci_release.py	-		94	0	0	0	
+ci_smoke.py	-		29	3	0	0	
+conftest.py	-		90	0	0	0	
+gpu_adapter_check.py	-		166	0	2	0	
+run_examples_headless.py	-		118	0	0	0	
+run_tests.py	-		1148	0	21	1	
+test_advanced_renders.py	advanced_renders		99	3	0	0	410.3
+test_bend_warp.py	bend_warp		145	11	0	0	0.3
+test_certified_bounds.py	certified_bounds		85	21	0	0	0.7
+test_conformal_cooling.py	conformal_cooling		452	31	4	0	49.8
+test_controls_panel.py	controls_panel		440	40	0	0	1.1
+test_controls_scene_dirty.py	controls_scene_dirty		206	12	0	0	0.1
+test_coral_cores.py	coral_cores		326	14	9	0	46.2
+test_coral_vent.py	coral_vent		648	60	4	1	59.1
+test_csg_sync_hazard.py	csg_sync_hazard		173	11	0	3	0.1
+test_custom_sdf.py	custom_sdf	gpu	391	42	5	1	1.6
+test_denoise.py	denoise	gpu	307	31	9	0	0.4
+test_direct_sdf_guide.py	direct_sdf_guide		219	19	5	0	0.5
+test_direct_sdf_objects.py	direct_sdf_objects		254	16	2	0	0.5
+test_displacement_maps.py	displacement_maps		314	25	3	0	2.4
+test_docs_site.py	docs_site		167	12	2	0	12.0
+test_emissive_nee.py	emissive_nee	gpu	225	15	2	0	6.4
+test_eos_alsi10mg_material.py	eos_alsi10mg_material		36	10	0	0	0.6
+test_evolving_section.py	evolving_section	slow	637	64	0	5	
+test_example_basic_new.py	example_basic_new		120	9	0	0	6.0
+test_example_pipe_fittings.py	example_pipe_fittings		138	6	1	0	2.8
+test_example_pipes.py	example_pipes		157	13	0	0	0.6
+test_export.py	export		257	14	0	0	1.0
+test_field_splat.py	field_splat		192	9	4	0	1.8
+test_fluid_export.py	fluid_export		230	9	8	0	2.0
+test_fluid_numpy.py	fluid_numpy		221	19	2	1	0.7
+test_fluid_sdf.py	fluid_sdf	slow	214	9	3	0	
+test_formula.py	formula	gpu	457	43	2	0	1.1
+test_fractal_manifold.py	fractal_manifold		291	22	0	1	1.6
+test_geometry_evaluate.py	geometry_evaluate		171	13	2	0	0.7
+test_goldens.py	-		80	2	7	0	
+test_gpu_backends.py	gpu_backends		148	17	1	0	0.1
+test_grid_ops.py	grid_ops		125	15	2	0	2.8
+test_grid_store.py	grid_store		312	41	6	0	46.7
+test_heat_exchanger.py	heat_exchanger		459	27	1	0	42.9
+test_issue101_glass_see_through.py	issue101_glass_see_through	slow	104	4	3	0	
+test_issue114_s1_materials_loads.py	issue114_s1_materials_loads		205	27	0	0	0.6
+test_issue114_s2_fea.py	issue114_s2_fea		237	27	0	0	10.8
+test_issue114_s4_lattice.py	issue114_s4_lattice		265	32	0	0	11.8
+test_issue114_s5_topology.py	issue114_s5_topology		224	23	0	0	45.6
+test_issue114_s6_overlay.py	issue114_s6_overlay		227	23	3	1	1.4
+test_issue122_single_part_export.py	issue122_single_part_export		96	4	0	0	0.4
+test_issue130_plate_overhang.py	issue130_plate_overhang		122	9	0	0	1.3
+test_issue134_hdri_srgb.py	issue134_hdri_srgb		108	8	0	0	0.5
+test_issue135_overhang_colour_bar.py	issue135_overhang_colour_bar		239	17	3	0	1.2
+test_issue139_grid_bool_align.py	issue139_grid_bool_align		134	14	0	0	14.4
+test_issue140_fillet_smoothen.py	issue140_fillet_smoothen		141	12	0	0	11.0
+test_issue153_live_loading.py	issue153_live_loading		158	21	0	0	0.1
+test_issue171_rounded_cylinder.py	issue171_rounded_cylinder		109	2	3	0	0.5
+test_issue172_primitive_sdfs.py	issue172_primitive_sdfs		180	2	3	0	0.6
+test_issue174_grid_plate.py	issue174_grid_plate	gpu	158	15	0	0	8.0
+test_issue175_step_tessellated.py	issue175_step_tessellated	gpu,slow	180	10	6	0	
+test_issue176_scene_theme_roundtrip.py	issue176_scene_theme_roundtrip		142	8	0	0	0.1
+test_issue177_leaf_boxes.py	issue177_leaf_boxes		143	5	0	1	2.1
+test_issue178_spline_numpy.py	issue178_spline_numpy		389	23	1	0	5.4
+test_issue184_bisect_disc_warnings.py	issue184_bisect_disc_warnings		110	5	0	0	0.3
+test_issue186_tpms_bounds.py	issue186_tpms_bounds	gpu	182	5	8	0	4.0
+test_issue202_step_merge.py	issue202_step_merge	gpu	213	16	4	0	1.4
+test_issue208_min_feature_check.py	issue208_min_feature_check		320	43	1	1	6.1
+test_issue26_slice_contour_gradient.py	issue26_slice_contour_gradient	slow	193	10	3	0	
+test_issue309_lattice_export.py	issue309_lattice_export		242	35	0	1	24.2
+test_issue310_build_record.py	issue310_build_record		219	35	0	0	2.5
+test_issue311_lattice_metrics.py	issue311_lattice_metrics		187	28	0	1	30.5
+test_issue312_medical.py	issue312_medical		454	46	9	0	128.4
+test_issue50_hdri_skylight_ui.py	issue50_hdri_skylight_ui		175	7	0	0	0.3
+test_issue51_control_dependencies.py	issue51_control_dependencies		313	21	0	0	0.1
+test_issue59_sdf_cache_sah.py	issue59_sdf_cache_sah		150	14	0	0	0.7
+test_issue86_mesh_import_sdf.py	issue86_mesh_import_sdf		341	17	1	0	9.4
+test_issue89_references_render.py	issue89_references_render		170	9	0	0	0.6
+test_issue90_pointcloud_aabb.py	issue90_pointcloud_aabb		143	6	0	0	0.1
+test_issue92_export_bounds.py	issue92_export_bounds		176	7	0	0	0.4
+test_issue95_module_imports.py	issue95_module_imports		211	13	0	0	1.2
+test_issue96_step_export_reporting.py	issue96_step_export_reporting		293	23	16	0	0.1
+test_issue98_printability_controls.py	issue98_printability_controls		491	51	5	0	2.6
+test_issue99_grid_edit_export.py	issue99_grid_edit_export		289	28	0	0	5.5
+test_lattice_invert_gpu.py	lattice_invert_gpu		144	3	2	0	0.6
+test_library_boundary.py	library_boundary		327	21	0	0	3.2
+test_light_env.py	light_env	gpu	122	9	1	0	0.9
+test_low_res_mode.py	low_res_mode	gpu	273	26	3	2	0.8
+test_manifold.py	manifold	slow	335	22	4	0	
+test_material_editor.py	material_editor		350	0	0	0	0.1
+test_mesh_voxelize_backends.py	mesh_voxelize_backends		107	4	4	0	5.1
+test_micromixer.py	micromixer		470	42	4	0	32.5
+test_midsole.py	midsole		298	32	4	0	2.1
+test_pipe_network.py	pipe_network		346	14	0	0	0.1
+test_polyhedron_revolution.py	polyhedron_revolution		143	12	0	0	0.8
+test_production_limits.py	production_limits		265	42	0	0	26.8
+test_public_api.py	public_api		100	14	0	0	1.5
+test_ray_cast.py	ray_cast		145	13	3	0	1.0
+test_refimage_srgb.py	refimage_srgb		108	6	2	0	0.6
+test_release.py	release		181	46	3	1	0.0
+test_release_review_fixes.py	release_review_fixes		149	13	0	0	0.2
+test_scene_io.py	scene_io		631	60	13	0	0.1
+test_scene_object_helpers.py	scene_object_helpers		177	18	3	0	0.7
+test_scene_sampling.py	scene_sampling		258	22	3	1	2.4
+test_scene_sdf.py	scene_sdf	gpu	373	19	1	0	3.1
+test_scene_undo.py	scene_undo		361	29	4	0	0.6
+test_sdf_ir.py	sdf_ir		240	12	0	0	0.7
+test_sdf_ir_domain.py	sdf_ir_domain		223	14	1	0	1.7
+test_sdf_ir_fluid.py	sdf_ir_fluid		314	24	9	0	5.7
+test_sdf_ir_fractal.py	sdf_ir_fractal		178	10	1	0	0.9
+test_sdf_ir_nodes.py	sdf_ir_nodes		373	28	1	1	2.7
+test_sdf_ir_pointcloud.py	sdf_ir_pointcloud		256	25	2	0	1.7
+test_sdf_ir_references.py	sdf_ir_references		156	7	1	0	0.8
+test_sdf_ir_sections.py	sdf_ir_sections		326	17	2	0	3.1
+test_sdf_ir_slang.py	sdf_ir_slang		160	6	3	0	0.1
+test_sdf_ir_slang_scene.py	sdf_ir_slang_scene		172	8	4	0	0.1
+test_sdf_ir_slang_targets.py	sdf_ir_slang_targets		145	6	3	0	0.1
+test_sdf_ir_wgsl.py	sdf_ir_wgsl		201	14	3	1	3.5
+test_sdf_ir_wgsl_scene.py	sdf_ir_wgsl_scene		1193	93	5	0	83.1
+test_sdf_primitives.py	sdf_primitives		750	0	0	0	0.0
+test_section_stations.py	section_stations		195	7	1	0	2.5
+test_step_export.py	step_export		243	24	6	1	0.0
+test_studio_render.py	studio_render	gpu	187	25	5	1	2.0
+test_taichi_step5.py	taichi_step5		122	20	0	0	1.7
+test_undo_stack.py	undo_stack		167	0	0	0	0.0
+test_version_banner.py	version_banner		96	6	0	0	0.1
+test_volumetric_scattering.py	volumetric_scattering	gpu	241	18	2	0	3.3
+test_wgpu_overlay.py	wgpu_overlay	gpu	116	8	3	0	0.6
+test_wgsl_bake.py	wgsl_bake	gpu	165	10	7	0	0.7
+test_wgsl_editor.py	wgsl_editor	gpu	437	25	3	0	29.9
+test_wgsl_field.py	wgsl_field	gpu	265	14	5	0	0.9
+test_wgsl_finishes.py	wgsl_finishes		344	19	4	0	58.7
+test_wgsl_grid.py	wgsl_grid	gpu	221	17	3	0	1.7
+test_wgsl_hdri.py	wgsl_hdri	gpu	221	8	3	0	1.9
+test_wgsl_headless.py	wgsl_headless	gpu	183	19	3	1	1.1
+test_wgsl_march.py	wgsl_march		145	10	3	0	19.0
+test_wgsl_path.py	wgsl_path		284	23	2	0	5.4
+test_wgsl_printability.py	wgsl_printability	gpu	197	12	3	0	1.9
+test_wgsl_progressive.py	wgsl_progressive		294	54	3	0	2.8
+test_wgsl_refs.py	wgsl_refs	gpu	247	11	3	0	1.6
+test_wgsl_thin_wall.py	wgsl_thin_wall	gpu	97	3	3	0	3.1
+test_wgsl_viewer.py	wgsl_viewer	gpu	452	50	3	1	2.8
+test_window_title.py	window_title		129	6	1	0	0.6

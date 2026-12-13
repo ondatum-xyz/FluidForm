@@ -1,0 +1,1 @@
+{"t": "08:52:14", "info": {"vendor": "", "architecture": "", "device": "Apple M4", "description": "", "stackgroup_min_size": "4", "stackgroup_max_size": "128", "vendor_id": "0", "device_id": "0", "adapter_type": "IntegratedGPU", "backend_type": "Metal"}, "wgpu": "0.31.0"}

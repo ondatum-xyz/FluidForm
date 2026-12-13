@@ -1,0 +1,9 @@
+WRITE_ONLY	fluidform/evolving_section.py:1056	self.face_speed	assigned 1x	test mentions 0
+TESTS_ONLY	fluidform/field.py:229	self._gpu_stats	assigned 1x	test mentions 1
+WRITE_ONLY	fluidform/fluid_system.py:22	self.num_cells	assigned 1x	test mentions 0
+WRITE_ONLY	fluidform/scene_renderer.py:268	self.curr_up	assigned 2x	test mentions 0
+WRITE_ONLY	fluidform/scene_renderer.py:269	self.curr_fov	assigned 2x	test mentions 0
+WRITE_ONLY	fluidform/scene_renderer.py:742	self.active_theme_diffuse	assigned 2x	test mentions 0
+WRITE_ONLY	fluidform/scene_renderer.py:743	self.active_theme_specular	assigned 2x	test mentions 0
+TESTS_ONLY	fluidform/scene_renderer.py:809	self._accum_count	assigned 2x	test mentions 1
+WRITE_ONLY	fluidform/undo_stack.py:25	self._max_depth	assigned 1x	test mentions 0

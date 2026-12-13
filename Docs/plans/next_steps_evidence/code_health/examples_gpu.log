@@ -1,0 +1,127 @@
+
+### 2026-12-14 09:31:27 cmd=/bin/bash -c  echo '>>> example_heat_exchanger.py --report'; /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/timed.py 230 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Examples/Advanced/example_heat_exchanger.py --report; ls -la /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp | awk 'NR>3{print "   out: "$5" "$9}'; rm -rf /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/*; echo '>>> example_conformal_cooling.py --report'; /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/timed.py 230 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Examples/Advanced/example_conformal_cooling.py --report; ls -la /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp | awk 'NR>3{print "   out: "$5" "$9}'; rm -rf /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/*;
+### waited_for_lock=554.0s load_before=(5.59765625, 5.19189453125, 7.60400390625)
+>>> example_heat_exchanger.py --report
+
+Gyroid counterflow exchanger vs compact shell-and-tube
+  duty: water 2.0 L/min each side, 60 C hot / 20 C cold in
+  At the duty: 2.4x the UA and 2.0x the heat moved (1592 W against 799 W), same port bores and mounting plate
+  counterflow section: 56 cm^3, 46 mm long, porosity hot 0.37 / cold 0.37, wetted 244 / 244 cm^2, wall 0.47 mm
+                                  gyroid      gyroid  shell & tube
+                                 at duty equal power       at duty
+  flow per side (L/min)             2.00        1.83          2.00
+  UA (W/K)                          55.9        53.1          23.4
+  effectiveness                     0.29        0.30          0.14
+  heat duty (W)                     1592        1495           799
+  h hot / cold (W/m2K)         4616/4615   4382/4381     1047/2831
+  dp hot (Pa)                        131         110            43
+  dp cold (Pa)                       253         212           251
+  pumping power (mW)                12.8         9.8           9.8
+  mass (kg)                        0.434                     1.038
+  envelope (L)                     0.460                     0.256
+  a shell-and-tube sized for that duty (19 tubes in a 50.8 mm shell, 330 mm long, UA 56.0 W/K, 13.6 mW): 1.77 kg and 0.72 L, 4.1x the printed part's mass and 1.6x its envelope
+  material-neutral: 2.3x the UA per litre of metal at the duty
+  printed in 316L instead: 1.30 kg, UA 52.8 W/K (2.3x the baseline's)
+  at equal pumping power: 5.4x the UA per kg, 1.3x per litre of envelope
+@@ rc=0 wall=3.6s limit=230s lines=21
+>>> example_conformal_cooling.py --report
+
+Conformal-cooled insert vs machined H13 insert with two baffles
+  PP tray, wall 2.5 mm, contact area 131 cm^2; water 30 C at 4 L/min
+                                 printed    machined
+  hottest surface (C)               46.6        78.6
+  coolest surface (C)               37.0        43.0
+  mean surface (C)                  41.1        66.8
+  spread, max - min (K)              9.6        35.6
+  cooling time (s)                  10.4        15.5
+  cycle time (s)                    15.4        20.5
+  heat flux (kW/m^2)                27.5        20.7
+  mass (kg)                         4.92        4.96
+  => 3.7x less surface temperature spread, 1.33x shorter cycle
+  The lattice core against a solid one: 21 cm^3 less steel melted (20 of 41 cm^3, about 1.8 h of a 12 cm^3/h machine, 0.17 kg), 0.1 kJ/K less to warm at start-up; hottest surface 46.6 C against 46.6 C solid, cycle 15.4 s against 15.4 s
+  conformal bore: Dh 4.1 mm, v 4.6 m/s, Re 23493, h 21258 W/m^2K; spiral 1.08 m, pressure drop 1.79 bar
+  baffled wells: Re 10805, h 7595 W/m^2K; Ø8 drillings: Re 13263, h 6896 W/m^2K
+@@ rc=0 wall=12.0s limit=230s lines=16
+### rc=0 wall=15.70s load_after=(5.6123046875, 5.21484375, 7.5693359375)
+
+### 2026-12-14 09:36:52 cmd=/bin/bash -c  echo '>>> example_conformal_cooling.py --stl out.stl'; /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/timed.py 230 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Examples/Advanced/example_conformal_cooling.py --stl out.stl; ls -la /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp | awk 'NR>3{print "   out: "$5" "$9}'; rm -rf /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/*; echo '>>> example_micromixer.py --report'; /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/timed.py 230 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Examples/Advanced/example_micromixer.py --report; ls -la /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp | awk 'NR>3{print "   out: "$5" "$9}'; rm -rf /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/*;
+### waited_for_lock=308.9s load_before=(4.265625, 5.40966796875, 7.04296875)
+>>> example_conformal_cooling.py --stl out.stl
+  wrote out.stl: 1,886,938 triangles
+@@ rc=0 wall=10.1s limit=230s lines=1
+   out: 94346984 out.stl
+>>> example_micromixer.py --report
+Multilamination micromixer vs PEEK tee + 0.5 x 0.5 mm channel, at 200 uL/min (1 : 3, 1.2 / 4.0 mPa s)
+  mixed viscosity 2.96 mPa s, D 3.38e-10 m^2/s, Re 2.3 in the narrow channel
+  stripe period at the end          62.5 um     tee     1000 um
+  length to 99 % mixed              39.8 mm     tee     4297 mm   -> 108x shorter
+  time to 99 % mixed               56.23 s      tee      322 s
+  pressure, mixing path              298 Pa     tee    19302 Pa (to mixed)
+  trees: sample 1.1 Pa, reagent 5.5 Pa (~0.6 mm of water: pumps, not one pressure, set 1 : 3)
+  sample   stripes within 0.000 % of their share (printed 25 um fat: 0.00 %)
+  reagent  stripes within 0.000 % of their share (printed 25 um fat: 4.47 %)
+  every stripe could be 11.3x thicker than modelled before the chip is only 2x shorter
+  narrow channel: a 4-leg snake, 65.6 mm of channel in 8.0 mm of chip, 99 % mixed even with every stripe 2x thicker than modelled (needs 65.4 mm)
+  Dean number in its turns 1.2: at this flow the turns don't stir, the snake's gain is length (residence) in a short chip
+  chip 13 x 32.0 x 84.1 mm (x, z, height); ports 1/4-28 flat-bottom, threads printed: inlets 4.5 mm, outlet 3.1 mm (check the drawing)
+@@ rc=0 wall=0.6s limit=230s lines=13
+### rc=0 wall=10.75s load_after=(4.30419921875, 5.37939453125, 7.0126953125)
+
+### 2026-12-14 09:41:37 cmd=/bin/bash -c  echo '>>> example_micromixer.py --stl out.stl'; /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/timed.py 230 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Examples/Advanced/example_micromixer.py --stl out.stl; ls -la /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp | awk 'NR>3{print "   out: "$5" "$9}'; rm -rf /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/*; echo '>>> example_manifold.py --stl out.stl'; /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/timed.py 230 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Examples/Advanced/example_manifold.py --stl out.stl; ls -la /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp | awk 'NR>3{print "   out: "$5" "$9}'; rm -rf /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/*;
+### waited_for_lock=274.6s load_before=(4.98681640625, 5.3701171875, 6.56591796875)
+>>> example_micromixer.py --stl out.stl
+Multilamination micromixer vs PEEK tee + 0.5 x 0.5 mm channel, at 200 uL/min (1 : 3, 1.2 / 4.0 mPa s)
+  mixed viscosity 2.96 mPa s, D 3.38e-10 m^2/s, Re 2.3 in the narrow channel
+  stripe period at the end          62.5 um     tee     1000 um
+  length to 99 % mixed              39.8 mm     tee     4297 mm   -> 108x shorter
+  time to 99 % mixed               56.23 s      tee      322 s
+  pressure, mixing path              298 Pa     tee    19302 Pa (to mixed)
+  trees: sample 1.1 Pa, reagent 5.5 Pa (~0.6 mm of water: pumps, not one pressure, set 1 : 3)
+  sample   stripes within 0.000 % of their share (printed 25 um fat: 0.00 %)
+  reagent  stripes within 0.000 % of their share (printed 25 um fat: 4.47 %)
+  every stripe could be 11.3x thicker than modelled before the chip is only 2x shorter
+  narrow channel: a 4-leg snake, 65.6 mm of channel in 8.0 mm of chip, 99 % mixed even with every stripe 2x thicker than modelled (needs 65.4 mm)
+  Dean number in its turns 1.2: at this flow the turns don't stir, the snake's gain is length (residence) in a short chip
+  chip 13 x 32.0 x 84.1 mm (x, z, height); ports 1/4-28 flat-bottom, threads printed: inlets 4.5 mm, outlet 3.1 mm (check the drawing)
+  wrote out.stl: 2,224,604 triangles
+@@ rc=0 wall=3.4s limit=230s lines=14
+   out: 111230284 out.stl
+>>> example_manifold.py --stl out.stl
+  ISO 4401-03 two-station manifold: 8 channels routed in 4000 steps, 13 struts; least web 3.0 mm, tightest bend r/D 1.7
+  Mass: 462 g printed vs 1233 g drilled (2.7x lighter)
+  Side ports (ISO 6149, drill and tap after printing): A1 M14x1.5, A2 M14x1.5, B1 M14x1.5, B2 M14x1.5, P M18x1.5, T M18x1.5
+  Mounting: 4 x M8 x 14 tapped from the base at x, z = (20, 12), (12, 58), (128, 12), (122, 58)
+  Pressure lost at 20 L/min per station (bar), drilled -> printed:
+    1A: 0.850 -> 0.325  (2.6x)
+    1B: 0.848 -> 0.352  (2.4x)
+    1P: 0.994 -> 0.251  (4.0x)
+    1T: 0.864 -> 0.170  (5.1x)
+    2A: 0.850 -> 0.334  (2.5x)
+    2B: 0.848 -> 0.324  (2.6x)
+    2P: 0.868 -> 0.306  (2.8x)
+    2T: 0.990 -> 0.115  (8.6x)
+  Fatigue, 0 -> 210 bar every shift (Goodman, infinite life): worst Y 136 MPa peak, factor 0.75 (drilled cross-hole 63 MPa, 2.35); infinite life up to 158 bar printed, 493 bar drilled
+  wrote out.stl: 590,350 triangles
+@@ rc=0 wall=76.3s limit=230s lines=15
+   out: 29517584 out.stl
+### rc=0 wall=79.73s load_after=(4.703125, 5.189453125, 6.38818359375)
+
+### 2026-12-14 09:47:16 cmd=/bin/bash -c  echo '>>> example_midsole.py --compare'; /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/timed.py 230 /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Examples/Advanced/example_midsole.py --compare; ls -la /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp | awk 'NR>3{print "   out: "$5" "$9}'; rm -rf /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/code_health/tmp/*;
+### waited_for_lock=259.0s load_before=(4.1767578125, 4.71142578125, 5.857421875)
+>>> example_midsole.py --compare
+  Midsole: 276 mm long, 110 mm across the ball, 80 mm at the heel; 34/26 mm stack
+  Grading for a 75 kg runner at 30% strain: peak pressure 391 kPa, solid fraction 0.10-0.33 (9% of the plan at the printable minimum)
+  166 cm^3 of TPU, about 199 g
+                                          graded    uniform 0.17    uniform 0.33     EVA 1.3 MPa
+  mass (g)                                   197             197             289             114
+  peak strain                               0.30            1.07            0.30            0.30
+  strain under the heel                     0.30            0.97            0.27            0.27
+  strain under the ball                     0.30            1.04            0.29            0.29
+  strain under the arch                     0.25            0.08            0.02            0.02
+  least margin to bottoming                +0.24           -0.31           +0.24           +0.41
+  plan bottomed out (%)                      0.0             7.8             0.0             0.0
+  strain spread, loaded area                1.0x            3.9x            3.9x            3.9x
+  At the same mass, a uniform lattice compresses 3.6x as much where the foot presses hardest and bottoms out; one stiff enough there is 1.5x the mass. EVA is lighter for the same peak compression but sinks 3.9x unevenly (see the docstring).
+@@ rc=0 wall=0.3s limit=230s lines=13
+### rc=0 wall=0.29s load_after=(4.1767578125, 4.71142578125, 5.857421875)
+### 1a gpu done

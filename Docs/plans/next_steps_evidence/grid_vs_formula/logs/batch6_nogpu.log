@@ -1,0 +1,41 @@
+
+### 2026-12-14 09:44:11 cmd=/bin/bash /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/grid_vs_formula/batch6_nogpu.sh
+### waited_for_lock=184.5s load_before=(4.08544921875, 4.91552734375, 6.1826171875)
+--- c_grid_edits.py 256 bake_box,offset_box+2,fillet_box_2,smoothen_box-2,bool_subtract (limit 200s)
+{"kind": "c_grid_edits", "gpu": false, "case": "bake_box", "grid_n": 256, "supported": true, "formula_route": "Box", "exactness": "exact", "bake_s": 0.597, "edit_s": 0.0, "redistance_calls": {"jfa_ok": 0, "jfa_none": 0, "scipy": 0}, "grid_edits": [], "voxel_mm": [0.1593, 0.0966, 0.0652], "verts": 300000, "area_mm2": 3957.6, "mc_err_mm": {"mean": 6.89701243839657e-05, "p50": 2.318737557516215e-07, "p99": 9.349748140152769e-07, "max": 0.01348039215686292, "max_voxels": 0.08461538461538572, "p99_voxels": 5.868764986434354e-06}, "rd_err_mm": {"mean": 0.008610960765283336, "p50": 0.007690941118726258, "p99": 0.012665800019799889, "max": 0.012665800019799889, "max_voxels": 0.07950225243197469, "p99_voxels": 0.07950225243197469}, "rd_bracketed_frac": 1.0, "peak_rss_gib": 2.05}
+{"kind": "c_grid_edits", "gpu": false, "case": "offset_box+2", "grid_n": 256, "supported": true, "formula_route": "no offset operator on objects (RoundedBox for this case)", "exactness": "exact", "bake_s": 0.511, "edit_s": 0.014, "rebaked_inside_edit": false, "redistance_calls": {"jfa_ok": 0, "jfa_none": 0, "scipy": 0}, "grid_edits": ["offset"], "voxel_mm": [0.175, 0.1123, 0.0809], "verts": 300000, "area_mm2": 5023.3, "mc_err_mm": {"mean": 7.117645696129526e-05, "p50": 3.3659093645610483e-07, "p99": 0.001193926210108609, "max": 0.001871216839273604, "max_voxels": 0.010692667652992023, "p99_voxels": 0.006822435486334909}, "rd_err_mm": {"mean": 0.010146968061492867, "p50": 0.009425648520975827, "p99": 0.017159998263299503, "max": 0.01901591844607875, "max_voxels": 0.10866239112045001, "p99_voxels": 0.09805713293314003}, "rd_bracketed_frac": 1.0, "peak_rss_gib": 2.32}
+  redistance: GPU jump flooding returned None (no warning logged) on (256, 256, 256) = 16.8M voxels (limit 33.6M), 0.00 s
+  redistance: SciPy fallback starts, rss 2.3 GiB
+  redistance: SciPy fallback done in 3.0 s, rss 3.0 GiB
+  redistance: GPU jump flooding returned None (no warning logged) on (256, 256, 256) = 16.8M voxels (limit 33.6M), 0.00 s
+  redistance: SciPy fallback starts, rss 3.0 GiB
+  redistance: SciPy fallback done in 2.6 s, rss 3.0 GiB
+  redistance: GPU jump flooding returned None (no warning logged) on (256, 256, 256) = 16.8M voxels (limit 33.6M), 0.00 s
+  redistance: SciPy fallback starts, rss 3.0 GiB
+  redistance: SciPy fallback done in 2.9 s, rss 3.0 GiB
+{"kind": "c_grid_edits", "gpu": false, "case": "fillet_box_2", "grid_n": 256, "supported": true, "formula_route": "RoundedBox(radius=2); no general fillet on objects", "exactness": "exact (all edges convex)", "bake_s": 0.512, "edit_s": 8.439, "rebaked_inside_edit": false, "redistance_calls": {"jfa_ok": 0, "jfa_none": 3, "scipy": 3}, "grid_edits": ["fillet"], "voxel_mm": [0.175, 0.1123, 0.0809], "verts": 273896, "area_mm2": 3699.6, "mc_err_mm": {"mean": 0.008861778406212627, "p50": 3.739899305799099e-07, "p99": 0.05460722119200412, "max": 0.10355091094970703, "max_voxels": 0.591719491141183, "p99_voxels": 0.31204126395430926}, "rd_err_mm": {"mean": 0.013090292445915405, "p50": 0.0052145670396857025, "p99": 0.06027555444487076, "max": 0.11057009696959952, "max_voxels": 0.6318291255405687, "p99_voxels": 0.3444317396849758}, "rd_bracketed_frac": 1.0, "peak_rss_gib": 3.02}
+  redistance: GPU jump flooding returned None (no warning logged) on (256, 256, 256) = 16.8M voxels (limit 33.6M), 0.00 s
+  redistance: SciPy fallback starts, rss 3.0 GiB
+  redistance: SciPy fallback done in 2.8 s, rss 3.1 GiB
+  redistance: GPU jump flooding returned None (no warning logged) on (256, 256, 256) = 16.8M voxels (limit 33.6M), 0.00 s
+  redistance: SciPy fallback starts, rss 3.1 GiB
+  redistance: SciPy fallback done in 2.7 s, rss 2.4 GiB
+{"kind": "c_grid_edits", "gpu": false, "case": "smoothen_box-2", "grid_n": 256, "supported": true, "formula_route": "RoundedBox(radius=2)", "exactness": "exact", "bake_s": 0.515, "edit_s": 5.521, "rebaked_inside_edit": false, "redistance_calls": {"jfa_ok": 0, "jfa_none": 2, "scipy": 2}, "grid_edits": ["smoothen"], "voxel_mm": [0.1593, 0.0966, 0.0652], "verts": 300000, "area_mm2": 3689.2, "mc_err_mm": {"mean": 0.0066826206863522, "p50": 3.2163134022766826e-07, "p99": 0.036276289573942355, "max": 0.063631845942137, "max_voxels": 0.3994122022214138, "p99_voxels": 0.2277034791718228}, "rd_err_mm": {"mean": 0.012648883762089405, "p50": 0.007691286475051129, "p99": 0.042435327221524766, "max": 0.06912423865041029, "max_voxels": 0.43388752875949843, "p99_voxels": 0.26636328471357085}, "rd_bracketed_frac": 1.0, "peak_rss_gib": 3.09}
+{"kind": "c_grid_edits", "gpu": false, "case": "bool_subtract", "grid_n": 256, "supported": true, "formula_route": "obj.subtraction(cyl, k=0)", "exactness": "max(d1,-d2): exact on the surface, a lower bound off it", "bake_s": 0.492, "edit_s": 1.072, "redistance_calls": {"jfa_ok": 0, "jfa_none": 0, "scipy": 0}, "grid_edits": ["bool_subtract"], "voxel_mm": [0.1593, 0.0966, 0.0652], "verts": 300000, "area_mm2": 4552.2, "mc_err_mm": {"mean": 0.0005508270046527946, "p50": 3.2163134022766826e-07, "p99": 0.005361177396693506, "max": 0.023570895058398378, "max_voxels": 0.1479526951357929, "p99_voxels": 0.033651698120783856}, "rd_err_mm": {"mean": 0.008672739758251231, "p50": 0.007691171356276172, "p99": 0.016804198030820672, "max": 0.025465320116344614, "max_voxels": 0.15984385549951696, "p99_voxels": 0.10547865840884361}, "rd_bracketed_frac": 1.0, "peak_rss_gib": 3.09}
+--- exit 0
+--- g_bake.py prims 256 (limit 40s)
+{"kind": "g_bake", "gpu": false, "scene": "prims", "grid_n": 256, "supported": true, "n_objects": 3, "grid_mib": 64.0, "bake_numpy_first_s": 1.096, "bake_numpy_s": 1.016, "scene_bake_sdf_grid_s": 1.008, "peak_rss_gib": 1.85}
+--- exit 0
+--- g_bake.py csg 256 (limit 50s)
+{"kind": "g_bake", "gpu": false, "scene": "csg", "grid_n": 256, "supported": true, "n_objects": 1, "grid_mib": 64.0, "bake_numpy_first_s": 8.111, "bake_numpy_s": 8.055, "scene_bake_sdf_grid_s": 8.11, "peak_rss_gib": 1.85}
+--- exit 0
+--- g_bake.py lattice 256 (limit 50s)
+{"kind": "g_bake", "gpu": false, "scene": "lattice", "grid_n": 256, "supported": true, "n_objects": 1, "grid_mib": 64.0, "bake_numpy_first_s": 0.912, "bake_numpy_s": 0.829, "scene_bake_sdf_grid_s": 0.819, "peak_rss_gib": 1.86}
+--- exit 0
+--- e_voxeliser.py csg 128 (limit 60s)
+{"kind": "e_voxeliser", "gpu": false, "scene": "csg", "N": 128, "n_objects": 1, "bake256_s": 8.172, "grid_voxel_mm": [0.2469, 0.0744, 0.1685], "voxelize_first_s": 1.049, "voxelize_s": 1.026, "cell_mm": [0.5328, 0.1547, 0.3609], "solid": 669216, "sample_formula_s": 1.01, "sample_share": 0.985, "sample_formula_no_ids_s": 1.0, "from_grid_s": 0.232, "grid_vs_formula_voxels_differ": 1316, "differ_frac_of_solid": 0.00197, "surface_voxels": 172028, "differ_frac_of_surface": 0.00765, "peak_rss_gib": 2.17}
+--- exit 0
+--- d_physics.py plate 96 (limit 60s)
+{"kind": "d_physics", "gpu": false, "part": "plate", "resolution": 96, "shape": [96, 28, 66], "voxels": 177408, "solid": 72066, "voxelise_first_s": 0.125, "voxelise_s": 0.0948, "prepare_s": 0.1201, "rasterise_s": 0.0253, "solve_s": 1.978, "converged": true, "iterations": 28, "voxelise_share": 0.04517, "max_disp_mm": 1.381857385655566, "peak_rss_gib": 0.64}
+--- exit 0
+### rc=0 wall=75.03s load_after=(5.62451171875, 5.12939453125, 6.14990234375)

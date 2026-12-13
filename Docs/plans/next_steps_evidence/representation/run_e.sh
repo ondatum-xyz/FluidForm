@@ -1,0 +1,3 @@
+#!/bin/zsh
+cd /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/next-steps/Docs/plans/next_steps_evidence/representation
+for c in "$@"; do /private/tmp/claude-501/s/741790559268/scratchpad/venv/bin/python exp_e.py $c; done
