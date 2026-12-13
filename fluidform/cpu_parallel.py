@@ -154,9 +154,16 @@ def map_rows(fn, points, threaded=True, chunk=None, serial_chunk=None):
     size = int(chunk or CHUNK)
     pool = _get_pool(w)
     starts = range(0, total, size)
-    # Each chunk runs in a copy of the caller's context, so np.errstate (a context
-    # variable) and the like apply on the pool threads as they would inline.
-    futures = [pool.submit(contextvars.copy_context().run, fn, points[s:s + size]) for s in starts]
+    # Each chunk runs in a copy of the caller's context (context variables apply on the
+    # pool threads as they would inline) under the caller's np.errstate, passed
+    # explicitly: NumPy before 2 keeps it per thread, not in a context variable.
+    err = np.geterr()
+
+    def run(q):
+        with np.errstate(**err):
+            return fn(q)
+
+    futures = [pool.submit(contextvars.copy_context().run, run, points[s:s + size]) for s in starts]
     out = _Out(total)
     try:
         for k, s in enumerate(starts):
