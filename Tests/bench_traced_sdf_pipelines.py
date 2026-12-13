@@ -1,4 +1,4 @@
-"""Traced SDF spike (Docs/plans/traced_sdf_spike.md): share groups, pipelines and shader modules
+"""Traced SDF formulas (Docs/plans/traced_sdf_spike.md): share groups, pipelines and shader modules
 for a scene of the converted nodes, and its preview and path-traced images (needs wgpu).
 
     python Tests/bench_traced_sdf_pipelines.py <repo root> <out.npy>
@@ -21,6 +21,12 @@ trees = [
     T(n.Union(n.TriangularPrism(0.5, 0.8), n.RoundedCylinder(0.4, 0.05, 0.8), 0.0), (0, 2, 0)),
     T(n.Union(n.Thread(0.5, 0.8, 0.2, 0.02, 0.08, True), n.Thread(0.4, 0.8, 0.2, 0.0, 0.08, False), 0.0), (0, 2, 3)),
     n.Box((10.0, 0.2, 10.0)),
+    # E2.2
+    T(n.Sphere(0.5), (6, 0, 0)), T(n.Sphere(0.4), (6, 0, 3)),
+    T(n.Intersect(n.Slab(0.2), n.Box((0.6, 1.0, 0.6)), 0.0), (6, 0, -3)),
+    T(n.Union(n.RoundCone(0.5, 0.2, 1.0), n.Cone(0.5, 0.2, 1.0), 0.1), (-6, 0, 0)),
+    T(n.Subtract(n.Pyramid(1.0, 1.0), n.HexPrism(0.3, 2.0), 0.0), (-6, 0, 3)),
+    T(n.Union(n.Octahedron(0.6), n.CutSphere(0.6, 0.2), 0.0), (-6, 0, -3)),
 ]
 dev = wgsl_run._get_device()
 sources = []

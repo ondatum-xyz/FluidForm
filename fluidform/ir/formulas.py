@@ -12,6 +12,7 @@ from __future__ import annotations
 from . import nodes as n
 from .formula import (abs, atan2, blend, clamp, cos, cross, floor, helper, leaf, length, max, min, mix,
                       point_map, select, sin, sqrt, vec2, vec4)
+from .formula import vec3
 
 TWO_PI = 6.283185307179586
 PI = 3.141592653589793
@@ -34,6 +35,118 @@ def rotate(v, q):
 
 
 # --- primitives -----------------------------------------------------------------
+
+@leaf(n.Sphere, "ir_sd_sphere")
+def sphere(p, radius):
+    return length(p) - radius
+
+
+@leaf(n.Box, "ir_sd_box")
+def box(p, half):
+    q = abs(p) - half
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0)
+
+
+@leaf(n.Slab, "ir_sd_slab")
+def slab(p, half):
+    return abs(p.y) - half
+
+
+@leaf(n.RoundCone, "ir_sd_round_cone")
+def round_cone(p, r1, r2, h):
+    qy = p.y + h * 0.5
+    b = (r1 - r2) / h
+    a = sqrt(max(1.0 - b * b, 0.0))
+    qx = length(p.xz)
+    k = qx * (-b) + qy * a
+    return select(select(qx * a + qy * b - r1, length(vec2(qx, qy - h)) - r2, k > a * h),
+                  length(vec2(qx, qy)) - r1, k < 0.0)
+
+
+@leaf(n.Cone, "ir_sd_cone")
+def cone(p, r1, r2, height):
+    h = height * 0.5
+    qx = length(p.xz)
+    qy = p.y
+    k2x = r2 - r1
+    k2y = 2.0 * h
+    cax = qx - min(qx, select(r2, r1, qy < 0.0))
+    cay = abs(qy) - h
+    t = clamp(((r2 - qx) * k2x + (h - qy) * k2y) / (k2x * k2x + k2y * k2y), 0.0, 1.0)
+    cbx = qx - r2 + k2x * t
+    cby = qy - h + k2y * t
+    s = select(1.0, -1.0, (cbx < 0.0) & (cay < 0.0))
+    return s * sqrt(min(cax * cax + cay * cay, cbx * cbx + cby * cby))
+
+
+@leaf(n.Pyramid, "ir_sd_pyramid")
+def pyramid(p, h, base):
+    b = max(base, 1e-6)
+    inv_b = 1.0 / b
+    h_n = h * inv_b
+    ax = abs(p.x * inv_b)
+    py = (p.y + h * 0.5) * inv_b
+    az = abs(p.z * inv_b)
+    m2 = h_n * h_n + 0.25
+    swap = az > ax
+    px = select(ax, az, swap) - 0.5
+    pz = select(az, ax, swap) - 0.5
+    qx = pz
+    qy = h_n * py - 0.5 * px
+    qz = h_n * px + 0.5 * py
+    s = max(-qx, 0.0)
+    t = clamp((qy - 0.5 * pz) / (m2 + 0.25), 0.0, 1.0)
+    u = qx + s
+    v = qx + 0.5 * t
+    w = qy - m2 * t
+    a = m2 * (u * u) + qy * qy
+    bv = m2 * (v * v) + w * w
+    d2 = select(0.0, min(a, bv), min(qy, -qx * m2 - qy * 0.5) <= 0.0)
+    sgn = select(1.0, -1.0, max(qz, -py) < 0.0)
+    d = sqrt((d2 + qz * qz) / m2) * sgn
+    mx = max(px, 0.0)
+    mz = max(pz, 0.0)
+    return select(select(d, max(d, -py), d < 0.0), sqrt(mx * mx + mz * mz + py * py), py < 0.0) * b
+
+
+@leaf(n.HexPrism, "ir_sd_hex_prism")
+def hex_prism(p, r, height):
+    kx = -0.8660254
+    ky = 0.5
+    kz = 0.57735027
+    ax = abs(p.x)
+    az = abs(p.z)
+    dot_val = min(kx * ax + ky * az, 0.0)
+    qx = ax - 2.0 * dot_val * kx
+    qz = az - 2.0 * dot_val * ky
+    dx = length(vec2(qx - clamp(qx, -kz * r, kz * r), qz - r)) * select(-1.0, 1.0, qz - r > 0.0)
+    return box2(dx, abs(p.y) - height * 0.5)
+
+
+@helper("ir_oct_edge")
+def oct_edge(a, b, c, s):
+    """Distance to the octahedron's edge in the region where ``a`` is the small axis."""
+    k = clamp(0.5 * (c - b + s), 0.0, s)
+    return length(vec3(a, b - s + k, c - k))
+
+
+@leaf(n.Octahedron, "ir_sd_octahedron")
+def octahedron(p, s):
+    q = abs(p)
+    m = q.x + q.y + q.z - s
+    return select(select(select(m * 0.57735027, oct_edge(q.z, q.x, q.y, s), 3.0 * q.z < m),
+                         oct_edge(q.y, q.z, q.x, s), 3.0 * q.y < m),
+                  oct_edge(q.x, q.y, q.z, s), 3.0 * q.x < m)
+
+
+@leaf(n.CutSphere, "ir_sd_cut_sphere")
+def cut_sphere(p, r, h):
+    w = sqrt(r * r - h * h)
+    qx = length(p.xz)
+    qy = p.y
+    s = (h - r) * qx * qx + w * w * (h + r - 2.0 * qy)
+    return select(select(length(vec2(qx - w, qy - h)), h - qy, qx < w), length(vec2(qx, qy)) - r, s < 0.0)
+
 
 @leaf(n.Torus, "ir_sd_torus")
 def torus(p, major, minor):
