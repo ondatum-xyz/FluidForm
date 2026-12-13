@@ -26,7 +26,7 @@ neighbourhoods don't touch, and applies them at once, all vectorised:
 Rounds stop after one removes little. Every round sweeps the whole mesh, so
 it costs about the same whatever it removes, and once a round removes under
 1% of the mesh (``min_fraction``) the later ones remove less still. On the
-parts and lattices measured, stopping there kept up to about 3% more
+parts and lattices measured, stopping there kept up to 4% more
 triangles than running on to 0.2% (the old stop), and saved the rounds that
 cost most for least: a gyroid lattice at a fine tolerance, already close to
 minimal, ran 11 rounds to remove 11% of its triangles where 4 remove 9%.
