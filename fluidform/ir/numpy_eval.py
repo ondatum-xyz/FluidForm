@@ -22,7 +22,21 @@ def evaluate(node: n.Node, points) -> np.ndarray:
     if p.ndim != 2 or p.shape[1] != 3:
         raise ValueError(f"points must have shape (N, 3), got {p.shape}")
     with np.errstate(invalid="ignore", divide="ignore"):
-        return _EVAL[type(node)](node, p)
+        try:
+            rule = _EVAL[type(node)]
+        except KeyError:
+            rule = _formula_rule(type(node))
+        return rule(node, p)
+
+
+def _formula_rule(t):
+    """The rule of a node class registered with a formula after this module was
+    imported (a test's, say), now added to ``_EVAL``."""
+    f = F.node_formula(t)
+    if f is None:
+        raise KeyError(t)
+    _EVAL[t] = rule = lambda node, p, f=f: f.numpy_node(node, p, evaluate)
+    return rule
 
 
 def _rotate(v, q):
@@ -170,16 +184,6 @@ def _grid_lattice(node, p):
 
 
 
-
-
-def _thread(node, p):
-    x, h, z = p[:, 0], p[:, 1], p[:, 2]
-    r = np.hypot(x, z)
-    phi = np.arctan2(z, x) - (2.0 * np.pi / node.pitch) * h
-    phi = phi - 2.0 * np.pi * np.floor(phi / (2.0 * np.pi) + 0.5)
-    r_surf = node.major_r + node.taper * h - node.depth * (np.abs(phi) / np.pi)
-    d_radial = (r - r_surf) if node.external else (r_surf - r)
-    return np.maximum(d_radial, np.abs(h) - node.half_len)
 
 
 def _trilinear(arr, base, frac):
@@ -378,9 +382,7 @@ def _shear(node, p):
     return evaluate(node.child, (p - c) @ np.asarray(node.matrix()).T + c)
 
 
-def _rnd(x):
-    """C round(): halves away from zero (the GPU backends' rounding)."""
-    return np.sign(x) * np.floor(np.abs(x) + 0.5)
+_rnd = F.ir_round   # C round(): halves away from zero (the GPU backends' rounding)
 
 
 def bend_points(q, k):
@@ -651,7 +653,6 @@ _EVAL = {
     n.Bend: _bend, n.Finish: _finish, n.Roughen: _roughen, n.Displace: _displace, n.Tile: _tile, n.PatternLinear: _pattern_linear,
     n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
     n.Shell: _shell, n.Custom: _custom,
-    n.Thread: _thread,
     n.RoundCone: _round_cone, n.Cone: _cone, n.Pyramid: _pyramid,
     n.HexPrism: _hex_prism, n.Octahedron: _octahedron,
     n.CutSphere: _cut_sphere,
@@ -662,6 +663,8 @@ _EVAL.update({t: (lambda node, p, f=f: f(evaluate(node.a, p), evaluate(node.b, p
               for t, f in F.BLENDS.items()})
 _EVAL.update({t: (lambda node, p, f=f: evaluate(node.child, f.numpy_map(node, p)))
               for t, f in F.MAPS.items()})
+_EVAL.update({t: (lambda node, p, f=f: f.numpy_node(node, p, evaluate))
+              for reg in (F.SCALE_MAPS, F.UNARIES, F.STATIC_NODES) for t, f in reg.items()})
 _EVAL.update({t: _tpms for t in LEVEL_SETS})
 _EVAL[n.CurvilinearGyroid] = _curvilinear
 _EVAL[n.GridSDF] = _grid_sdf

@@ -26,6 +26,8 @@ def cases(n):
             "Intersect (hard)": n.Intersect(n.Sphere(1.0), n.Sphere(0.5), 0.0),
             "Intersect (smooth)": n.Intersect(n.Sphere(1.0), n.Sphere(0.5), 0.2),
             "Transform (of a Sphere)": n.Transform(n.Sphere(1.0), (0.1, 0.2, 0.3), Q),
+            "Thread (external)": n.Thread(1.0, 1.5, 0.3, 0.02, 0.15, True),
+            "Thread (internal)": n.Thread(1.0, 1.5, 0.3, 0.02, 0.15, False),
             "Sphere (the operators' child, unchanged)": n.Sphere(1.0)}
 
 
