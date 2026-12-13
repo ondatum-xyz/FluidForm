@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
+  bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
+  `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
+  once per candidate direction. On a 256-cell gyroid and Schwarz P lattice the feature-size check goes
+  from 60 s to 11 s, and a 50-direction orientation search from 5.4 s to 0.38 s on the CPU (2.6 s to
+  1.1 s with a GPU). Results are bitwise identical.
 - **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
   (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
   being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
