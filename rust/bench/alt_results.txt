@@ -1,0 +1,83 @@
+# bench_alt.py (Apple Silicon, 10 cores, shared machine; best-of, alternated rounds)
+load: 10:50  up  4:34, 1 user, load averages: 8.00 6.52 5.70 | numba 0.68.1  numexpr 2.14.2
+# sphere: numba codegen compile (first call) 0.2s for 7 instrs
+# sphere: 7 instrs; numexpr 1 exprs built in 0.00s; numba interp first call 1.48s
+sphere   rand2M   numpy           1T   wall   0.0256s cpu    0.03s  x  22.5 vs rust-allT
+sphere   rand2M   rust            1T   wall   0.0034s cpu    0.00s  x   3.0 vs rust-allT
+sphere   rand2M   rust            allT wall   0.0011s cpu    0.01s  x   1.0 vs rust-allT
+sphere   rand2M   numexpr         1T   wall   0.0091s cpu    0.01s  x   8.0 vs rust-allT
+sphere   rand2M   numexpr         allT wall   0.0046s cpu    0.01s  x   4.1 vs rust-allT
+sphere   rand2M   numexpr-blk64k  1T   wall   0.0085s cpu    0.01s  x   7.5 vs rust-allT
+sphere   rand2M   numexpr-blk64k  allT wall   0.0078s cpu    0.02s  x   6.9 vs rust-allT
+sphere   rand2M   numba-interp    1T   wall   0.0040s cpu    0.00s  x   3.5 vs rust-allT
+sphere   rand2M   numba-interp    allT wall   0.0017s cpu    0.01s  x   1.5 vs rust-allT
+sphere   rand2M   numba-codegen   1T   wall   0.0019s cpu    0.00s  x   1.7 vs rust-allT
+sphere   rand2M   numba-codegen   allT wall   0.0009s cpu    0.00s  x   0.8 vs rust-allT
+sphere   grid256  numpy           1T   wall   0.1751s cpu    0.17s  x  15.2 vs rust-allT
+sphere   grid256  rust            1T   wall   0.0304s cpu    0.03s  x   2.6 vs rust-allT
+sphere   grid256  rust            allT wall   0.0115s cpu    0.06s  x   1.0 vs rust-allT
+sphere   grid256  numexpr         1T   wall   0.0784s cpu    0.08s  x   6.8 vs rust-allT
+sphere   grid256  numexpr         allT wall   0.0447s cpu    0.12s  x   3.9 vs rust-allT
+sphere   grid256  numexpr-blk64k  1T   wall   0.0694s cpu    0.07s  x   6.0 vs rust-allT
+sphere   grid256  numexpr-blk64k  allT wall   0.0692s cpu    0.17s  x   6.0 vs rust-allT
+sphere   grid256  numba-interp    1T   wall   0.0341s cpu    0.03s  x   3.0 vs rust-allT
+sphere   grid256  numba-interp    allT wall   0.0105s cpu    0.06s  x   0.9 vs rust-allT
+sphere   grid256  numba-codegen   1T   wall   0.0168s cpu    0.02s  x   1.5 vs rust-allT
+sphere   grid256  numba-codegen   allT wall   0.0088s cpu    0.05s  x   0.8 vs rust-allT
+# union50: numba codegen compile (first call) 62.0s for 2793 instrs
+# union50: 2793 instrs; numexpr 638 exprs built in 0.07s; numba interp first call 0.00s
+union50  rand2M   numpy           1T   wall   2.9999s cpu    2.98s  x  16.9 vs rust-allT
+union50  rand2M   rust            1T   wall   0.9408s cpu    0.94s  x   5.3 vs rust-allT
+union50  rand2M   rust            allT wall   0.1771s cpu    1.44s  x   1.0 vs rust-allT
+union50  rand2M   numexpr         1T   wall   2.5315s cpu    2.52s  x  14.3 vs rust-allT
+union50  rand2M   numexpr         allT wall   0.8361s cpu    5.82s  x   4.7 vs rust-allT
+union50  rand2M   numexpr-blk64k  1T   wall   2.4412s cpu    2.43s  x  13.8 vs rust-allT
+union50  rand2M   numexpr-blk64k  allT wall   2.1067s cpu    8.36s  x  11.9 vs rust-allT
+union50  rand2M   numba-interp    1T   wall   1.8218s cpu    1.82s  x  10.3 vs rust-allT
+union50  rand2M   numba-interp    allT wall   0.3159s cpu    2.37s  x   1.8 vs rust-allT
+union50  rand2M   numba-codegen   1T   wall   0.9244s cpu    0.92s  x   5.2 vs rust-allT
+union50  rand2M   numba-codegen   allT wall   0.1793s cpu    1.31s  x   1.0 vs rust-allT
+union50  grid256  numpy           1T   wall  25.4215s cpu   25.26s  x  19.7 vs rust-allT
+union50  grid256  rust            1T   wall   6.9045s cpu    6.88s  x   5.4 vs rust-allT
+union50  grid256  rust            allT wall   1.2887s cpu   11.06s  x   1.0 vs rust-allT
+union50  grid256  numexpr         1T   wall  20.1513s cpu   20.07s  x  15.6 vs rust-allT
+union50  grid256  numexpr         allT wall   5.9889s cpu   44.74s  x   4.6 vs rust-allT
+union50  grid256  numexpr-blk64k  1T   wall  18.2038s cpu   18.13s  x  14.1 vs rust-allT
+union50  grid256  numexpr-blk64k  allT wall  15.2146s cpu   65.08s  x  11.8 vs rust-allT
+union50  grid256  numba-interp    1T   wall  10.9242s cpu   10.89s  x   8.5 vs rust-allT
+union50  grid256  numba-interp    allT wall   1.9167s cpu   16.38s  x   1.5 vs rust-allT
+union50  grid256  numba-codegen   1T   wall   5.5003s cpu    5.48s  x   4.3 vs rust-allT
+union50  grid256  numba-codegen   allT wall   1.0779s cpu    9.05s  x   0.8 vs rust-allT
+load: 10:57  up  4:42, 1 user, load averages: 8.48 7.56 6.47
+load: 10:57  up  4:42, 1 user, load averages: 8.48 7.56 6.47 | numba 0.68.1  numexpr 2.14.2
+# mix120: 6147 instrs; numexpr 1325 exprs built in 0.14s; numba interp first call 1.29s
+mix120   rand2M   numpy           1T   wall   6.5235s cpu    6.49s  x  16.2 vs rust-allT
+mix120   rand2M   rust            1T   wall   2.2321s cpu    2.22s  x   5.6 vs rust-allT
+mix120   rand2M   rust            allT wall   0.4019s cpu    3.46s  x   1.0 vs rust-allT
+mix120   rand2M   numexpr         1T   wall   5.3772s cpu    5.35s  x  13.4 vs rust-allT
+mix120   rand2M   numexpr         allT wall   1.7290s cpu   13.83s  x   4.3 vs rust-allT
+mix120   rand2M   numexpr-blk64k  1T   wall   5.1502s cpu    5.14s  x  12.8 vs rust-allT
+mix120   rand2M   numexpr-blk64k  allT wall   3.9171s cpu   17.18s  x   9.7 vs rust-allT
+mix120   rand2M   numba-interp    1T   wall   4.1571s cpu    4.14s  x  10.3 vs rust-allT
+mix120   rand2M   numba-interp    allT wall   0.6794s cpu    5.71s  x   1.7 vs rust-allT
+mix120   grid256  numpy           1T   wall  54.9445s cpu   54.65s  x  17.6 vs rust-allT
+mix120   grid256  rust            1T   wall  16.3942s cpu   16.34s  x   5.3 vs rust-allT
+mix120   grid256  rust            allT wall   3.1220s cpu   26.63s  x   1.0 vs rust-allT
+mix120   grid256  numexpr         1T   wall  42.6430s cpu   42.46s  x  13.7 vs rust-allT
+mix120   grid256  numexpr         allT wall  13.3522s cpu  104.85s  x   4.3 vs rust-allT
+mix120   grid256  numexpr-blk64k  1T   wall  40.9899s cpu   40.76s  x  13.1 vs rust-allT
+mix120   grid256  numexpr-blk64k  allT wall  32.8989s cpu  135.65s  x  10.5 vs rust-allT
+mix120   grid256  numba-interp    1T   wall  24.6490s cpu   24.53s  x   7.9 vs rust-allT
+mix120   grid256  numba-interp    allT wall   4.3442s cpu   37.03s  x   1.4 vs rust-allT
+load: 11:09  up  4:54, 1 user, load averages: 9.30 8.33 7.36
+
+# check_alt.py (bitwise vs numpy_eval, 500k pts incl. 0/1e-300/inf/nan). numexpr rows here used the default optimization='moderate'; with optimization='none' (now the default in alt.py) all scenes are max_ulps=0 mismatches=0
+sphere   numexpr  (1 exprs, build 0.01s) max_ulps=0 mismatches=0 nan ref/got=1/1 | blocked max_ulps=0 mismatches=0 nan ref/got=1/1
+sphere   nb-interp (first call 1.57s) max_ulps=0 mismatches=0 nan ref/got=1/1
+sphere   nb-codegen (compile 0.15s) max_ulps=0 mismatches=0 nan ref/got=1/1
+union50  numexpr  (638 exprs, build 0.11s) max_ulps=64 mismatches=1488 nan ref/got=2/2 | blocked max_ulps=64 mismatches=1488 nan ref/got=2/2
+union50  nb-interp (first call 0.00s) max_ulps=0 mismatches=0 nan ref/got=2/2
+union50  nb-codegen (compile 64.44s) max_ulps=0 mismatches=0 nan ref/got=2/2
+mix120   numexpr  (1325 exprs, build 0.35s) max_ulps=6533 mismatches=24704 nan ref/got=2/2 | blocked max_ulps=6533 mismatches=24704 nan ref/got=2/2
+mix120   nb-interp (first call 0.00s) max_ulps=0 mismatches=0 nan ref/got=2/2
+mix120   nb-codegen (compile 492.38s) max_ulps=0 mismatches=0 nan ref/got=2/2
