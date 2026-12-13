@@ -357,18 +357,49 @@ class _Level:
         return u
 
 
+# Coarsest multigrid level. It is factorised directly (SuperLU), and topology
+# optimisation rebuilds the hierarchy, so refactorises it, on every iteration:
+# that factorisation used to be about half of a topology run.
+#
+# Elements below which a level is solved directly instead of coarsened further.
+_MG_COARSEST = 6000
+# A part whose levels are still 3D (every axis more than two voxels thick) keeps
+# coarsening down to this many elements: the direct solve's cost grows quickly
+# with size. Each extra level roughly doubles the CG iterations, though, so a
+# coarse level already this small is cheaper to factorise than to coarsen
+# again (at 500 the structural-optimisation bridge, coarse level 1200
+# elements, ran slower). A plate (an axis two voxels or fewer) stops at
+# _MG_COARSEST: coarser, nearly 2D levels make its CG take many more
+# iterations (the thin-plate test went from 24 to 186).
+_MG_COARSEST_3D = 2000
+# How SuperLU factorises the coarse level. The stiffness matrix is symmetric
+# positive definite, so: minimum-degree ordering on A^T + A (a symmetric
+# ordering, against the default COLAMD's column-only one), and pivots taken on
+# the diagonal (SymmetricMode, threshold 0) so the factor keeps the fill that
+# ordering predicts. With partial pivoting the high-contrast designs of later
+# topology iterations pivot off the diagonal and the fill doubles. Together
+# about half the default's factorisation time, same solution to rounding.
+_MG_COARSE_SPLU = dict(permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0,
+                       options=dict(SymmetricMode=True))
+
+
 class _Multigrid:
     """A geometric multigrid V-cycle, used as the conjugate-gradient preconditioner."""
-
-    COARSEST = 6000   # elements: below this the level is solved directly
 
     def __init__(self, sysm: _System, grid: VoxelGrid, stiffness, fixed_nodes, nu):
         self.levels = [_Level.__new__(_Level)]
         top = self.levels[0]
         top.sys, top.shape, top.node_shape, top.cell = sysm, grid.shape, grid.node_shape, grid.cell
-        while len(self.levels[-1].sys.scale) > self.COARSEST and max(self.levels[-1].shape) > 2:
+        while self._coarsen_further(self.levels[-1]):
             self.levels.append(self.levels[-1].coarsen(nu))
         self._factor()
+
+    @staticmethod
+    def _coarsen_further(level) -> bool:
+        if max(level.shape) <= 2:
+            return False
+        n = len(level.sys.scale)
+        return n > _MG_COARSEST or (n > _MG_COARSEST_3D and min(level.shape) > 2)
 
     def _factor(self):
         import scipy.sparse as sp
@@ -380,7 +411,7 @@ class _Multigrid:
         K = sp.coo_matrix((vals, (rows, cols)), shape=(s.ndof, s.ndof)).tocsc()
         self.cfree = np.nonzero(s.free)[0]
         Kf = K[self.cfree][:, self.cfree].tocsc()
-        self.lu = spla.splu(Kf) if len(self.cfree) else None
+        self.lu = spla.splu(Kf, **_MG_COARSE_SPLU) if len(self.cfree) else None
 
     def _cycle(self, lvl, b):
         L = self.levels[lvl]
