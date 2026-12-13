@@ -1,0 +1,74 @@
+# rust/bench/threaded_numpy.py raw output — Apple Silicon 10 cores (4P+6E), machine shared with other work (see load lines)
+# cmd: python threaded_numpy.py bench rand2M 3
+== rand2M N=2000000 reps(best-of)=3  numpy 2.5.5  /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/agent-a5b23046d18ecfc14/fluidform/__init__.py
+-- union50 [2793 instr]  load: 11:15  up 5 hrs, 1 user, load averages: 5.12 6.07 6.48
+   round 0 done  load: 11:16  up 5 hrs, 1 user, load averages: 6.88 6.41 6.59
+   round 1 done  load: 11:16  up  5:01, 1 user, load averages: 7.65 6.61 6.66
+   round 2 done  load: 11:17  up  5:01, 1 user, load averages: 8.68 6.97 6.79
+   config                         best s  vs np1 vs rustAll   all runs
+   numpy single                    3.100   1.00x     17.70x slower   3.100 3.243 3.556
+   numpy thr w= 4 chunk=64k        1.772   1.75x     10.12x slower   1.812 1.772 1.946
+   numpy thr w= 4 chunk=256k       1.731   1.79x      9.88x slower   1.731 1.811 2.162
+   numpy thr w= 4 chunk=1024k      2.214   1.40x     12.64x slower   2.214 2.370 3.241
+   numpy thr w= 8 chunk=64k        1.948   1.59x     11.12x slower   1.948 1.970 2.837
+   numpy thr w= 8 chunk=256k       1.761   1.76x     10.06x slower   1.761 1.794 2.403
+   numpy thr w= 8 chunk=1024k      2.286   1.36x     13.05x slower   2.286 2.383 3.247
+   numpy thr w=10 chunk=64k        2.051   1.51x     11.72x slower   2.051 2.170 2.689
+   numpy thr w=10 chunk=256k       1.880   1.65x     10.73x slower   1.880 2.068 2.484
+   numpy thr w=10 chunk=1024k      2.325   1.33x     13.28x slower   2.325 2.693 3.190
+   rust 1T                         0.947   3.27x      5.41x slower   0.947 1.071 1.057
+   rust allT                       0.175  17.70x      1.00x slower   0.175 0.208 0.206
+   threaded results bitwise identical to single call: yes (asserted)
+-- mix120 [6147 instr]  load: 11:17  up  5:01, 1 user, load averages: 8.68 6.97 6.79
+   round 0 done  load: 11:18  up  5:02, 1 user, load averages: 11.26 8.03 7.19
+   round 1 done  load: 11:19  up  5:03, 1 user, load averages: 9.32 8.01 7.23
+   round 2 done  load: 11:20  up  5:04, 1 user, load averages: 7.93 7.82 7.21
+   config                         best s  vs np1 vs rustAll   all runs
+   numpy single                    7.158   1.00x     15.94x slower   9.629 7.158 7.347
+   numpy thr w= 4 chunk=64k        4.325   1.65x      9.63x slower   5.486 4.325 4.375
+   numpy thr w= 4 chunk=256k       4.452   1.61x      9.91x slower   6.246 4.452 4.560
+   numpy thr w= 4 chunk=1024k      5.412   1.32x     12.05x slower   7.734 5.412 5.757
+   numpy thr w= 8 chunk=64k        4.773   1.50x     10.63x slower   6.117 4.773 5.079
+   numpy thr w= 8 chunk=256k       4.478   1.60x      9.97x slower   5.493 4.478 4.573
+   numpy thr w= 8 chunk=1024k      5.556   1.29x     12.37x slower   6.146 5.556 5.715
+   numpy thr w=10 chunk=64k        5.057   1.42x     11.26x slower   5.682 5.057 5.069
+   numpy thr w=10 chunk=256k       4.540   1.58x     10.11x slower   4.540 4.658 4.765
+   numpy thr w=10 chunk=1024k      5.483   1.31x     12.21x slower   5.483 5.987 6.349
+   rust 1T                         2.619   2.73x      5.83x slower   2.718 2.619 2.839
+   rust allT                       0.449  15.94x      1.00x slower   0.548 0.449 0.507
+   threaded results bitwise identical to single call: yes (asserted)
+load: 11:20  up  5:04, 1 user, load averages: 7.93 7.82 7.21
+
+# cmd: CHUNKS=262144 python threaded_numpy.py bench grid256 2   (chunk sweep + best-of-3 cut for time; 256k was best/near-best at 2M)
+== grid256 N=16777216 reps(best-of)=2  numpy 2.5.5  /Users/joshuagibbins/Documents/Coding/FluidForm/.claude/worktrees/agent-a5b23046d18ecfc14/fluidform/__init__.py
+-- union50 [2793 instr]  load: 11:21  up  5:05, 1 user, load averages: 7.08 7.56 7.15
+   round 0 done  load: 11:22  up  5:06, 1 user, load averages: 10.58 8.32 7.46
+   round 1 done  load: 11:24  up  5:08, 1 user, load averages: 12.80 9.48 7.99
+   config                         best s  vs np1 vs rustAll   all runs
+   numpy single                   30.457   1.00x     20.31x slower   30.457 30.621
+   numpy thr w= 4 chunk=256k      17.870   1.70x     11.92x slower   17.870 19.827
+   numpy thr w= 8 chunk=256k      17.887   1.70x     11.93x slower   17.887 18.889
+   numpy thr w=10 chunk=256k      18.039   1.69x     12.03x slower   18.039 20.779
+   rust 1T                         7.427   4.10x      4.95x slower   7.427 8.499
+   rust allT                       1.500  20.31x      1.00x slower   1.500 1.766
+   threaded results bitwise identical to single call: yes (asserted)
+-- mix120 [6147 instr]  load: 11:24  up  5:08, 1 user, load averages: 12.80 9.48 7.99
+   round 0 done  load: 11:28  up  5:12, 1 user, load averages: 12.15 10.17 8.55
+   round 1 done  load: 11:32  up  5:16, 1 user, load averages: 14.37 10.98 9.16
+   config                         best s  vs np1 vs rustAll   all runs
+   numpy single                   65.644   1.00x     14.74x slower   65.644 78.670
+   numpy thr w= 4 chunk=256k      45.541   1.44x     10.23x slower   45.541 45.832
+   numpy thr w= 8 chunk=256k      43.030   1.53x      9.66x slower   43.030 48.532
+   numpy thr w=10 chunk=256k      44.331   1.48x      9.95x slower   44.331 48.482
+   rust 1T                        19.385   3.39x      4.35x slower   20.250 19.385
+   rust allT                       4.453  14.74x      1.00x slower   4.552 4.453
+   threaded results bitwise identical to single call: yes (asserted)
+load: 11:32  up  5:16, 1 user, load averages: 14.37 10.98 9.16
+
+# cmd: python threaded_numpy.py mem <scene> rand2M <workers> 262144   (one subprocess each, ru_maxrss)
+mem union50 rand2M workers=0 chunk=256k: peak RSS 513 MiB (after input alloc 85 MiB)
+mem union50 rand2M workers=4 chunk=256k: peak RSS 366 MiB (after input alloc 85 MiB)
+mem union50 rand2M workers=10 chunk=256k: peak RSS 496 MiB (after input alloc 85 MiB)
+mem mix120 rand2M workers=0 chunk=256k: peak RSS 578 MiB (after input alloc 85 MiB)
+mem mix120 rand2M workers=4 chunk=256k: peak RSS 362 MiB (after input alloc 85 MiB)
+mem mix120 rand2M workers=10 chunk=256k: peak RSS 535 MiB (after input alloc 85 MiB)
