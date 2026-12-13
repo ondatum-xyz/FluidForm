@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
+  template (the same text), and models over a million vertices and triangles are deflated on a
+  thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
+  (`zipfile` can't take pre-compressed data). The file holds the same text, is the same size to
+  within a few hundred bytes, and small models give the same bytes as before. STL from
+  `MarchingCubes` is written in chunks on a few threads, byte for byte what trimesh wrote, without
+  trimesh's cache hashing the whole mesh first.
 - **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
   (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
   being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
