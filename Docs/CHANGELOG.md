@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Mesh simplification stops after a round that removes under 1%** (`mesh_simplify.simplify`,
+  `min_fraction`, was 0.2%). Each round sweeps the whole mesh, so a lattice that barely simplifies at a
+  fine tolerance spent most of its time on rounds that removed almost nothing: a 128³ gyroid lattice at
+  `tolerance=0.05` now runs 4 rounds instead of 11, for 2% more triangles. Ordinary parts keep up to about
+  3% more triangles. The tolerance guarantee is unchanged (stopping sooner only collapses fewer edges).
+  `min_fraction=0.002`, or `with mesh_simplify.stopping(0.002):` round an export, gives the old meshes;
+  build records keep the value (`simplify_min_fraction`), and records from before rebuild with 0.002.
 - **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
   (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
   being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
