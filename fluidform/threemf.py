@@ -108,7 +108,7 @@ def write_3mf(path, parts, z_up=True, name="FluidForm") -> str:
     """
     text = _model_text(parts, z_up, name)
     rows = sum(len(mesh.vertices) + len(mesh.faces) for _, mesh, _ in parts)
-    if rows > _PARALLEL_ROWS and (os.cpu_count() or 1) > 1:
+    if rows > _PARALLEL_ROWS and (os.cpu_count() or 1) > 1 and isinstance(path, (str, os.PathLike)):
         _write_zip_parallel(path, text)
         return str(path)
     info = zipfile.ZipInfo(_MODEL, _DATE)
