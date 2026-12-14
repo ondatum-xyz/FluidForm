@@ -406,6 +406,12 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "mesh_writers",
+        "file":    "test_mesh_writers.py",
+        "desc":    "Fast mesh writers: 3MF row template gives the same text; parallel deflate gives the zipfile bytes in one block and a valid zip with the same model text in many; ZIP64 records match zipfile's; STL byte-identical to trimesh's export",
+        "timeout": 180,
+    },
+    {
         "name":    "issue92_export_bounds",
         "file":    "test_issue92_export_bounds.py",
         "desc":    "Issue #92 regression: export_sdf_to_stl/export_multi_material_stl use tight BVH bounds (not the ±50 fallback) when no build_volume is set",

@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
+  template (the same text), and models over a million vertices and triangles are deflated on a
+  thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
+  (`zipfile` can't take pre-compressed data). The file holds the same text, is the same size to
+  within a few hundred bytes, and small models give the same bytes as before. STL from
+  `MarchingCubes` is written in chunks on a few threads, byte for byte what trimesh wrote, without
+  trimesh's cache hashing the whole mesh first.
 - **Mesh simplification stops after a round that removes under 1%** (`mesh_simplify.simplify`,
   `min_fraction`, was 0.2%). Each round sweeps the whole mesh, so a lattice that barely simplifies at a
   fine tolerance spent most of its time on rounds that removed almost nothing: a 128³ gyroid lattice at
