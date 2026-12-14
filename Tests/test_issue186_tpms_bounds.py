@@ -40,11 +40,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
 
-from fluidform.ir import nodes as n, numpy_eval
+from fluidform.ir import formula, formulas, nodes as n, numpy_eval
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
-SKIP = "\033[33mSKIP\033[0m"
 
 _failures: list[str] = []
 
@@ -73,7 +72,8 @@ def _grad_norm(f, P, h=1e-5):
 def test_gradient_bound():
     print("1  max |grad val| <= GRAD, NORM * GRAD <= 1")
     for t in TPMS:
-        f = numpy_eval.LEVEL_SETS[t]
+        ls = formulas.LEVEL_SETS[t]
+        f = lambda x, y, z, ls=ls: ls(formula.NVec((x, y, z)))      # noqa: E731
         P = RNG.uniform(0.0, 2.0 * np.pi, (400_000, 3))
         g = _grad_norm(f, P)
         # climb from the steepest samples (a few gradient-ascent steps on |grad|^2)
@@ -155,7 +155,7 @@ def test_wgsl_matches_numpy():
     print("5  WGSL lowering = NumPy")
     from fluidform.ir import wgsl_run
     if not wgsl_run.available():
-        print(f"  {SKIP}  no wgpu adapter")
+        print(f"  [SKIP] no wgpu adapter")
         return
     pts = RNG.uniform(-1.5, 1.5, (20_000, 3)).astype(np.float32)
     for t in TPMS:

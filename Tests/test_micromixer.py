@@ -35,6 +35,8 @@ S9  The headline: at least 2x shorter to 99 % mixed than the PEEK tee and
     STRIPE_MARGIN thicker, and every stripe within 1 % of its share from
     the tree networks (5 % printed 25 um fat)
 S10 Every part's field is LIPSCHITZ-Lipschitz, so the tracer can't tunnel
+S11 export_stl gives the same mesh on NumPy and the GPU (a sample on a flat
+    face counts as outside on both)
 
 Run:
     python Tests/run_tests.py micromixer
@@ -121,7 +123,7 @@ def test_parity_bounds():
         P[np.arange(len(P)), face] = np.where(side == 0, lo[face] - 0.05, hi[face] + 0.05)
         _assert(np.asarray(o.evaluate(P, backend="numpy")).min() > 0.0, f"{o.name}: positive outside its bounds")
     if not WGSL:
-        print("  (no wgpu adapter: parity skipped)")
+        print("  [SKIP] no wgpu adapter: parity skipped")
 
 
 def test_ports():
@@ -456,10 +458,32 @@ def test_lipschitz():
         _assert(r.max() <= o.LIPSCHITZ + 1e-3, f"{o.name}: |grad| <= {o.LIPSCHITZ}", f"max {r.max():.4f}")
 
 
+def test_export_backends():
+    print("\nS11 The STL is the same mesh on both backends")
+    import tempfile
+    # The flat faces sit on round coordinates. A sample exactly on one is 0 on NumPy and +-1e-8 in the
+    # GPU's float32, which marching cubes cuts differently (the meshes were 8,332 triangles apart at
+    # 0.1 mm): export_stl calls such a sample outside on both. At 0.4 mm faces do land on sample planes.
+    step = 0.4
+    if not WGSL:
+        print("  [SKIP] no wgpu adapter: the NumPy mesh has nothing to be compared with")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        meshes = {be: E.export_stl(str(Path(tmp) / f"{be}.stl"), step=step, backend=be) for be in ("numpy", "wgsl")}
+    n, w = meshes["numpy"], meshes["wgsl"]
+    # Not triangle for triangle: the fields agree to 5e-6 mm, so a sample that close to a curved wall
+    # can still fall either side. The faces on sample planes were 0.4 % of the mesh.
+    off = abs(len(n.faces) - len(w.faces)) / len(n.faces)
+    _assert(len(n.faces) > 10_000 and off < 2e-4, "the same number of triangles, to 0.02 %",
+            f"{len(n.faces):,} and {len(w.faces):,}")
+    _assert(abs(n.area - w.area) < 1e-4 * n.area and abs(n.volume - w.volume) < 1e-4 * abs(n.volume),
+            "and the same area and volume, to 0.01 %", f"area {n.area:.3f} / {w.area:.3f} mm2")
+
+
 if __name__ == "__main__":
     import time
     for t in (test_parity_bounds, test_ports, test_reach_and_slots, test_sealed, test_sizes, test_overhang,
-              test_islands, test_drain, test_headline, test_lipschitz):
+              test_islands, test_drain, test_headline, test_lipschitz, test_export_backends):
         t0 = time.time()
         t()
         print(f"  ({time.time() - t0:.1f} s)")

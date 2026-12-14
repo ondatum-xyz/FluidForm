@@ -2,6 +2,7 @@ import logging
 import math
 import numpy as np
 import trimesh
+from ._deprecation import renamed_argument, renamed_method
 from .geometry_object import GeometryObject
 from .vec import Vec
 
@@ -299,21 +300,24 @@ class MeshObject(GeometryObject):
         # scatter and SDF() must all agree on this -- they did not before
         # (issue #86), leaving the band a half-voxel out.
         self.spacing = self.grid_size.to_numpy().astype(np.float64) / (grid_res - 1)
-        # Written in place by voxelize_mesh(), so the IR's Grid sees a re-bake.
+        # Written in place by voxelise_mesh(), so the IR's Grid sees a re-bake.
         self.mesh_sdf_grid = np.zeros((grid_res, grid_res, grid_res), np.float32)
         
         # Pre-compute the SDF grid
-        self.voxelize_mesh()
+        self.voxelise_mesh()
 
-    def export_mesh(self, file_path):
+    @renamed_argument("file_path", "path")
+    def export_mesh(self, path):
         """
         Exports the current mesh to a file (STL, 3MF, OBJ, etc.)
         Format is inferred from the file extension.
         """
-        self.mesh.export(file_path)
-        log.info(f"[FluidForm] Mesh exported to {file_path}")
+        self.mesh.export(path)
+        log.info(f"[FluidForm] Mesh exported to {path}")
 
-    def voxelize_mesh(self):
+    voxelize_mesh = renamed_method("voxelize_mesh", "voxelise_mesh")
+
+    def voxelise_mesh(self):
         # The band voxelisation is the primary path; it needs scipy only for the
         # (cheap) connected-component sign pass. Without scipy, fall back to
         # the dense trimesh path, which is exact but orders of magnitude

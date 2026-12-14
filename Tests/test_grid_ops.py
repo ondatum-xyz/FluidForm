@@ -10,6 +10,9 @@ Tests/test_grid_ops.py
   G4  offset / shell / filters on a known field
   G5  booleans combine two grids by world position (min, max(g, -d), max)
   G6  Scene edits (offset, shell, smoothen) run end to end and keep the surface
+  G7  the NumPy re-distancing equals a dense reference and stays under 40 bytes a voxel
+  G8  the GPU path's size limit is the device's; a grid past it, or a failure on the
+      device, falls back to NumPy with a warning (it used to fall back silently)
 
 Run standalone:
     python Tests/test_grid_ops.py
@@ -115,8 +118,108 @@ def test_scene():
           and abs(after - before) / before < 0.10, f"{before:.0f} -> {after:.0f} voxels")
 
 
+def _dense_reference(g, gmin, gmax):
+    """Re-distancing as it was written before the seeds' offsets were worked out at the seeds only:
+    gradients for every voxel (114 bytes a voxel at its peak, against 28)."""
+    import scipy.ndimage as ndi
+    n = np.array(g.shape)
+    gmin, gmax = np.asarray(gmin, np.float64), np.asarray(gmax, np.float64)
+    h = (gmax - gmin) / (n - 1.0)
+    seed = np.zeros(g.shape, bool)
+    for a in range(3):
+        hi = tuple(slice(1, None) if i == a else slice(None) for i in range(3))
+        lo = tuple(slice(None, -1) if i == a else slice(None) for i in range(3))
+        diff = (g[hi] < 0.0) != (g[lo] < 0.0)
+        seed[hi] |= diff
+        seed[lo] |= diff
+    pad = np.pad(g, 1, mode="edge")
+    grad = np.stack([(pad[2:, 1:-1, 1:-1] - pad[:-2, 1:-1, 1:-1]) / (2.0 * h[0]),
+                     (pad[1:-1, 2:, 1:-1] - pad[1:-1, :-2, 1:-1]) / (2.0 * h[1]),
+                     (pad[1:-1, 1:-1, 2:] - pad[1:-1, 1:-1, :-2]) / (2.0 * h[2])], -1)
+    g2 = (grad * grad).sum(-1)
+    step = np.where((g2 > 1e-12)[..., None], g[..., None] * grad / np.maximum(g2, 1e-12)[..., None], 0.0)
+    lim = float(np.linalg.norm(h))
+    m = np.linalg.norm(step, axis=-1)
+    step = (step * np.where(m > lim, lim / np.maximum(m, 1e-30), 1.0)[..., None]).astype(np.float32)
+    ix, iy, iz = ndi.distance_transform_edt(~seed, sampling=tuple(h), return_distances=False, return_indices=True)
+    point = gmin + np.stack([ix, iy, iz], -1) / (n - 1.0) * (gmax - gmin) - step[ix, iy, iz]
+    ax = [np.linspace(gmin[a], gmax[a], g.shape[a]) for a in range(3)]
+    p = np.stack(np.meshgrid(*ax, indexing="ij"), -1)
+    out = np.linalg.norm(point - p, axis=-1)
+    return np.where(g < 0.0, -out, out).astype(np.float32)
+
+
+def test_redistance_fallback():
+    print("G7-G8 the NumPy fallback's memory, and saying when the GPU path is not used")
+    import logging
+    import tracemalloc
+    rng = np.random.default_rng(3)
+    g, _ = sphere_grid((0.1, -0.2, 0.0), 1.0, scale=1.7)
+    g = (np.minimum(g, sphere_grid((1.9, 1.9, 0.0), 0.5)[0]) + 0.01 * rng.standard_normal(g.shape)).astype(np.float32)
+    got = grid_ops.redistance(g, LO, HI, backend="numpy")
+    want = _dense_reference(g, LO, HI)
+    close = float(np.abs(got - want).max())
+    check("equal to the dense reference (a surface cut by the grid's edge, noise)", close < 1e-5, f"max {close:.1e}")
+    big, _ = sphere_grid((0, 0, 0), 1.0)
+    big = np.kron(big, np.ones((3, 3, 3), np.float32))          # 144^3
+    tracemalloc.start()
+    grid_ops.redistance(big, LO, HI, backend="numpy")
+    per = tracemalloc.get_traced_memory()[1] / big.size
+    tracemalloc.stop()
+    check("peak memory under 40 bytes a voxel (was 114)", per < 40.0, f"{per:.0f}")
+
+    class Capture(logging.Handler):
+        def __init__(self):
+            super().__init__()
+            self.lines = []
+
+        def emit(self, record):
+            self.lines.append(record.getMessage())
+
+    cap = Capture()
+    log = logging.getLogger("fluidform")
+    log.addHandler(cap)
+    try:
+        if not wgsl_run.available():
+            print("  [SKIP] the warnings need a wgpu adapter (without one the NumPy path is the normal one)")
+            out = grid_ops.redistance(g, LO, HI)
+            check("no adapter: NumPy, without a warning", np.array_equal(out, got) and not cap.lines, f"{cap.lines}")
+            return
+        keep = grid_ops._jfa_max_voxels
+        most = keep(wgsl_run._get_device())
+        check("the size limit is the device's (at least the 128 MiB default's 33.5M voxels)", most >= (128 << 20) // 4,
+              f"{most:,} voxels")
+        grid_ops._jfa_max_voxels = lambda dev: g.size - 1
+        try:
+            out = grid_ops.redistance(g, LO, HI)
+        finally:
+            grid_ops._jfa_max_voxels = keep
+        check("a grid past the limit: the NumPy result, with a warning that says so",
+              np.array_equal(out, got) and len(cap.lines) == 1 and "past what the GPU" in cap.lines[0], f"{cap.lines}")
+        cap.lines.clear()
+        try:
+            grid_ops.redistance(g, LO, HI, backend="wgsl")
+            raised = False
+        except RuntimeError:
+            raised = True
+        check('backend="wgsl" on the device: no warning, no error', not raised and not cap.lines, f"{cap.lines}")
+
+        def boom(dev):
+            raise ValueError("device lost")
+        grid_ops._jfa_max_voxels = boom
+        try:
+            out = grid_ops.redistance(g, LO, HI)
+        finally:
+            grid_ops._jfa_max_voxels = keep
+        check("a failure on the device: the NumPy result, with a warning naming it",
+              np.array_equal(out, got) and len(cap.lines) == 1 and "device lost" in cap.lines[0], f"{cap.lines}")
+    finally:
+        log.removeHandler(cap)
+
+
 if __name__ == "__main__":
     test_redistance()
+    test_redistance_fallback()
     test_simple_ops()
     test_booleans()
     test_scene()

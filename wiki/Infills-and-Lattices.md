@@ -254,11 +254,11 @@ Things to know:
 - Sizes are accurate to one or two voxels. A curved pore whose centre falls between voxel centres reads up to about two voxels small. Aim for ten voxels across the features that matter.
 - Pores are found by labelling the void with 6-connectivity (face neighbours only), so pores that touch only at an edge or a corner count as separate. The solid is not labelled.
 - The surface is meshed by marching cubes one voxel past the region and clipped at its faces, so no shell of area is lost at the boundary: the gyroid minimal surface measures within 0.2% of Schoen's constant at 32 voxels a period.
-- The cost grows with the resolution cubed and with the size of the largest pore in voxels: about ten seconds at 96 for the example above.
+- The cost grows with the resolution cubed and with the size of the largest pore in voxels: about three seconds at 96 for the example above, and about a minute and 3 GiB of memory at 256 for three periods of it. The sizes are measured block by block on four threads.
 
 ## Fine lattices and the baked grid
 
-A lattice with `period` below 4 mm sets its `bakeable` attribute to `False`. Such a lattice is left out of the scene's baked distance grid, because the grid cannot resolve it, and is evaluated directly instead. The practical effect is that grid edits do not act on it. See [Grid Edits](Grid-Edits.md).
+A lattice with `period` below 4 mm sets its `bakeable` attribute to `False`. Such a lattice is left out of the scene's baked distance grid, because the grid cannot resolve it, and is evaluated directly instead. The practical effect is that grid edits do not act on it. The same holds for an object built from such a lattice with `union`, `subtraction` or `intersection`, whichever of the two the method was called on. See [Grid Edits](Grid-Edits.md).
 
 ## See also
 

@@ -208,7 +208,10 @@ def environment(scene, fields):
     hdri_on, exposure = fields["hdri"]
     return Environment(_vec(scene.active_theme_bg), _vec(scene.active_theme_sky), bool(scene.use_gradient),
                        sky_on, sky_col, sky_int, _hdri_image(scene) if hdri_on else None, exposure,
-                       float(scene.light_env_scale), float(scene.exposure))
+                       float(scene.light_env_scale), float(scene.exposure),
+                       shadow_catcher=bool(getattr(scene, "shadow_catcher", False)),
+                       catcher_height=scene._shadow_catcher_height() if getattr(scene, "shadow_catcher", False) else 0.0,
+                       catcher_strength=float(getattr(scene, "shadow_catcher_strength", 1.0)))
 
 
 def _fingerprint(x):

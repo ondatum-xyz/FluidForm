@@ -78,7 +78,7 @@ def _random(n):
 def test_parity():
     print("\nS1  WGSL vs NumPy")
     if not _wgsl_available():
-        print("  (no wgpu adapter: skipped)")
+        print("  [SKIP] no wgpu adapter")
         return
     for cut in (False, True):
         sole = em.build_midsole(cut=cut)

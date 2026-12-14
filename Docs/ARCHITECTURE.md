@@ -246,15 +246,17 @@ Scene.render() / show() / pick_object_at() / render_image()
 ```
 
 - One render mode: a progressive path tracer (a cheap preview while the camera moves). `Scene(rt_enabled=...)`
-  and `Scene(backend="wgsl")` are accepted for old scripts and ignored; `backend="taichi"` raises.
-  `set_render_tier` and `fluidform.init()` are deprecated no-ops that warn (removed in the next release).
+  is ignored and warns (to be removed); `Scene(backend="wgsl")` is accepted and ignored; `backend="taichi"` raises.
 - `Scene.render_image(samples, camera, seed, bounces)` path-traces to a float image on a headless scene; the
   same seed repeats the image. A window needs wgpu with an adapter, rendercanvas and glfw; a headless scene needs
   wgpu only when it renders (building, exporting and voxelising it need none).
 - `Scene.ray_cast(origin, direction)` sphere-traces one ray on the same WGSL scene (`WgslScene.trace_ray`).
 - The grid bake (`bake_sdf_grid`), the grid edits (`offset`, `shell`, `fillet`, `smoothen`, filters,
   booleans; `fluidform/grid_ops.py`), `closest_point` / `surface_normal`, the voxeliser and marching
-  cubes evaluate the IR on NumPy (`fluidform/scene_sampling.py`).
+  cubes evaluate the IR on NumPy (`fluidform/scene_sampling.py`). Without a GPU, large evaluations run in
+  256k-point chunks on a thread pool of `min(4, cpu_count)` workers (`fluidform/cpu_parallel.py`; NumPy's
+  ufuncs release the GIL), bitwise equal to one call; trees holding a `CustomSDF` that hasn't set
+  `THREAD_SAFE = True` stay on the calling thread.
 
 **Fluid simulation controls** (Python-side, on Scene):
 - `fluid_paused: bool` — pause/resume automatic physics stepping
@@ -312,14 +314,23 @@ Particle fluid simulation on NumPy (`positions`, `velocities`, `particle_colors`
 
 ---
 
-## Physics (planned: structural optimisation)
+## Physics: `fluidform/physics/` (structural optimisation)
 
-The rocket-engine physics package that lived in `fluidform/physics/` (gas
-models, nozzle flow, combustion, heat transfer, pipe hydraulics, an engine
-optimiser) was removed in October 2026: nothing in the library used it, and
-propulsion analysis belongs in the projects that need it. A new
-`fluidform/physics/` is planned for **structural optimisation** of the
-geometry FluidForm builds; see `ROADMAP.md` → *Structural Optimisation*.
+Analysis of the parts FluidForm builds, on a voxel grid of the part (cell centres, sampled from the
+formula by `physics.voxelise`). Everything runs on the CPU (NumPy and SciPy); units are mm, N, MPa.
+The API is experimental and may move to its own package.
+
+| Module | What it holds |
+|--------|---------------|
+| `materials.py` | `MechanicalMaterial` and presets (`PLA`, `SS316L`, ...), set as `obj.mechanical` |
+| `loads.py` | `LoadCase` with `FixedSupport`, `Force`, `Pressure`, `Gravity`, rasterised onto the grid's nodes |
+| `fea.py` | Linear-elastic hexahedral finite elements (`analyse`, `solve`): conjugate gradients with a geometric multigrid preconditioner; displacement, von Mises stress, safety factor, compliance |
+| `lattice.py` | `grade_lattice`: a TPMS infill sized from place to place by the stress it carries |
+| `topology.py` | `optimise_topology`: the stiffest part in a design space for a given amount of material |
+| `view.py`, `panel.py` | The stress overlay (`show_stress`) and the Build tab's analysis panel |
+
+The rocket-engine physics package that used this name until October 2026 was removed: nothing in the
+library used it.
 
 ---
 
@@ -340,15 +351,6 @@ Tests/
 ```
 
 `run_tests.py` runs each suite in a fresh subprocess with a configurable timeout.
-
----------|--------------|
-| A | Intersection CSG SDF values at known probe points |
-| B | Depth variance for 50mm and 200mm Box∩Gyroid |
-| C | Radial uniformity of hit rate across image rings |
-| D | Near vs far camera: depth-std ratio diagnoses LOD artifact |
-| E | Step exhaustion rate (`vis_id == -1` inside scene AABB) |
-| F | Normal/shading variation on gyroid vs plain box |
-| G | Full ComplexGyroid benchmark regression (200mm, period=8) |
 
 ---
 
@@ -371,9 +373,9 @@ scene.show()                         # 6. the wgpu window presents the frame and
 
 ### Add a new primitive
 
-Outside the package, write it as a `CustomSDF` (WGSL plus a NumPy twin). Inside it, add an IR node:
-see the checklist in [DIRECT_SDF_TO_IR.md](DIRECT_SDF_TO_IR.md) §4 (`ir/nodes.py`, `ir/numpy_eval.py`,
-`ir/wgsl_emit.py`, `ir/analysis.py`, `ir/from_objects.py`, tests).
+Outside the package, write it as a `CustomSDF` (one Python function, `sdf_formula`; or WGSL plus a NumPy twin). Inside it, add an IR node:
+see the checklist in [DIRECT_SDF_TO_IR.md](DIRECT_SDF_TO_IR.md) §4 (`ir/nodes.py`, the formula in
+`ir/formulas.py`, `ir/analysis.py`, `ir/from_objects.py`, tests).
 
 ### Add a new rendering feature
 
@@ -383,194 +385,55 @@ There is one render mode, so there is no dispatch to extend.
 
 ---
 
-## RISC Optimisation Overhaul
+## The baked SDF grid
 
-> **History.** This section describes the pre-0.4 Taichi renderer (its kernels,
-> `type_id` dispatch and `ti.field` grid). The grid ops it introduced survive as
-> NumPy (`fluidform/grid_ops.py`, the grid a NumPy array in `GridStore`), and the
-> renderer is now the WGSL path tracer; the rest is kept as the design record.
+By default the renderer evaluates each object's formula at every march step, and so do the exporters
+and the checks. The scene can also hold its geometry as samples: a dense 256³ float32 grid over the
+scene's box (`GridStore` in `fluidform/grid_store.py`, a NumPy array with a cached GPU copy). The idea
+comes from [PicoGK](https://github.com/leap71/PicoGK): once the geometry is a sampled distance field, a
+small set of operators works on any shape.
 
-Inspired by [PicoGK](https://github.com/leap71/PicoGK) and the RISC-for-geometry
-argument in Lissner/Kayser, *[The Power of Reduced Instruction Sets](https://jlk.ae/2023/12/06/the-power-of-reduced-instruction-sets/)*.
-Phases 1–8 and 10–16 are implemented, including Phase 6's compile-time
-teardown (below). Phase 9 (sparse grid) was implemented and then reverted —
-see *Storage* below. Full tracker and phase-by-phase status in
-`ROADMAP.md` → *RISC Optimisation Overhaul*.
+The grid is used in two cases:
 
-### Motivation
+- **`Scene(sdf_cache=True)`** (or `scene.sdf_cache = True`, or the panel's SDF Cache box). A march step
+  is then one trilinear lookup whatever the scene holds. It pays for scenes of many expensive objects;
+  it is off by default because the grid softens sharp edges, which reflections make visible.
+- **Grid edits.** `offset`, `shell`, `fillet`, `smoothen`, the booleans and the filters change the samples
+  (`fluidform/grid_ops.py`), so afterwards the grid is the only place the edited shape exists. The
+  renderer, the exporters and `sample_grid(rendered=True)` read it. Calling one turns the cache on.
 
-FluidForm's hot path today is a live analytic SDF tree evaluated per ray step:
+| Operation | Method | What it does |
+|-----------|--------|--------------|
+| Bake | `bake_sdf_grid()` | Samples the bakeable objects' formulas into the grid (done lazily when it is stale) |
+| Booleans | `bool_add`, `bool_subtract`, `bool_intersect` | Combine with another scene's grid, sampled by world position |
+| Offset | `offset(mm)`, `shell(thickness)` | Grow or shrink the surface; hollow to a wall |
+| Rounding | `fillet(r)`, `smoothen(mm)` | Offsets out and back, re-distanced by jump flooding on the GPU (SciPy without one) |
+| Filters | `gaussian(sigma)`, `median(r)`, `mean(r)` | Smooth the samples |
 
-```
-render_visibility → sphere trace → scene_sdf_with_id_bvh
-  → BVH traversal → evaluate_single_sdf → evaluate_primitive
-    → 32-way if/elif on type_id → one of ~30 _sdf_* functions
-```
+Things to know:
 
-Three costs compound:
+- **Any change to an object rebakes the grid from the formulas and discards the edits.** There is no
+  incremental rebake. `Scene.has_grid_edits` says whether edits are pending.
+- **Not every object is baked.** An object whose `bakeable` is false (a mesh or scan, which is a grid
+  already; a lattice finer than `Lattice.BAKEABLE_MIN_PERIOD`; fluids, point clouds, references) is
+  evaluated from its formula beside the grid, and grid edits do not act on it.
+- **Resolution is fixed at 256 samples per axis** of the scene's box plus a two-voxel margin, so cells
+  are not cubes for a box that is not a cube. `Scene.grid_detail = f` adds a detail layer
+  (`grid_store.bake_detail`): in the cells the surface crosses, bricks of samples at 1/f of the pitch,
+  for memory that grows with the surface's area. A grid edit drops the layer.
+- **The grid is dense.** A sparse grid is not built; see `ROADMAP.md`, Phase 9, for when it would be.
+- **Queries.** `Scene.ray_cast` traces the scene on the GPU; `closest_point` and `surface_normal`
+  evaluate the formulas on NumPy.
 
-1. **Compile time.** Every kernel that calls `evaluate_primitive` inlines all
-   30+ primitive SDF bodies. Adding a primitive taxes every kernel's cold JIT
-   budget. The SDF chain is the largest Taichi compile unit in the repo.
-2. **Runtime per step.** Every ray step re-evaluates the full analytic tree
-   (BVH culls objects, not primitive branches).
-3. **Dispatch branching.** The `if/elif` type_id ladder is a branchy kernel —
-   warps diverge wherever neighbouring pixels hit different primitive types.
+Separately, some objects hold a sampled field of their own and enter the scene through the IR's
+`GridSDF` node (`MeshObject`, `ScanObject`, `RevolutionSolid`, the segment-baked splines and sweeps).
+That is how meshes and scans become SDF objects; it does not depend on the scene's cache.
 
-PicoGK's answer: collapse every geometric input (primitives, meshes, lattices,
-implicits) into a single **narrow-band sparse voxel SDF field**, then expose a
-tiny universal operator set on that field. Per-primitive code runs **once**,
-at bake time, into the grid. Rendering reads trilinear samples from the grid —
-one memory lookup, no dispatch.
+### PicoGK correspondence
 
-As of Phase 6, the grid is the **unconditional** primary render path.
-`sync_objects_to_gpu` always sets `use_sdf_cache=1` for any scene that contains
-at least one bakeable object. The sphere-march inner loop calls `sample_sdf_grid`
-with no branch; `scene_sdf_with_id_bvh` is only reached inside
-`if has_analytic_layer` (non-bakeable objects) or once per pixel at hit time.
-Grid invalidation (`_grid_dirty`) is paired with `_bvh_dirty` and rebaked lazily
-at render start.
-
-### The RISC Instruction Set
-
-All operations act on `sdf_grid` — a 256³ dense SDF grid (see *Storage* below
-for why it's dense rather than sparse).
-
-| Category | Op | Status | Purpose |
-|----------|-----|--------|---------|
-| **Bake** | `bake_sdf_grid()` | ✅ | Voxelise all bakeable objects into the grid |
-| **Bool** | `bool_add(other)` | ✅ | min(a, b); b sampled at a's voxel positions, a's grid grown to cover b |
-| | `bool_subtract(other)` | ✅ | max(a, -b), b sampled by world position |
-| | `bool_intersect(other)` | ✅ | max(a, b), b sampled by world position |
-| **Offset** | `offset(mm)` | ✅ | Dilate (+) or erode (−) |
-| | `shell(thickness)` | ✅ | Hollow shell |
-| | `fillet(r)` | ✅ | Round convex and concave edges to `r` (offsets re-distanced by jump flooding) |
-| | `smoothen(mm)` | ✅ | `mm > 0` closes gaps, `mm < 0` removes thin features (re-distanced double offset) |
-| **Filter** | `gaussian(sigma)` | ✅ | Separable 3D Gaussian blur |
-| | `median(r)` | ✅ | Median filter (radius 1-2) |
-| | `mean(r)` | ✅ | Box blur |
-| **Query** | `ray_cast(o, d)` | ✅ | Grid-accelerated ray → surface hit |
-| | `closest_point(p)` | ✅ | Nearest surface point to `p` |
-| | `surface_normal(p)` | ✅ | Gradient at `p` (tetrahedron stencil) |
-| | `as_mesh(res)` | — | Marching cubes (existing `MarchingCubes.py`) |
-
-Render kernels (visibility, shading, RT path tracer, soft/hard shadows)
-treat the grid as the primary SDF source, but the call is not unconditional:
-each kernel hoists `use_grid = self.use_sdf_cache[None]` once per invocation
-(a Taichi field read is a GPU memory load, so it's read once rather than
-per-step) and branches `if use_grid == 1: d = self.sample_sdf_grid(p)`
-(commit `9168564`, SceneRenderer.py:3298, 3445, 4365) — this skips 8 texture
-reads/step on analytic-only scenes where the cache is off. `scene_sdf_with_id_bvh`
-runs when `has_analytic_layer` is set (non-bakeable objects present) *or*
-`use_grid == 0`, and always at per-pixel hit-ID resolution time (Phase 6).
-For scenes mixing bakeable and non-bakeable objects, both paths run every
-step — see `Docs/ROADMAP.md` (Phase 19) for the case this makes worth an
-early-exit optimization.
-
-### Storage
-
-`sdf_grid` is a dense `ti.field(f32, shape=(256,256,256))` — 64 MB. A
-block-sparse `ti.root.pointer` layout (8³ blocks) was implemented (Phase 9)
-to cut this to ~15–40 MB and make 512³ feasible, then **reverted**
-(commit `a1a52f8`): `ti.root.pointer` SNodes aren't supported on the Metal
-or CPU backends this project actually ships on. See `Docs/ROADMAP.md`
-Phase 9 for the full status and what a Metal/CPU-compatible retry would
-need to look like. The dense 256³ grid is sufficient for current scene
-complexity.
-
-### Analytic fallback for non-bakeable objects
-
-Some geometry must stay analytic to preserve fidelity:
-
-- **TPMS infills** at fine periods (< `Lattice.BAKEABLE_MIN_PERIOD`, currently
-  4 mm, raised from 2 mm in Phase 10; see `fluidform/infills.py`) — baking would need
-  1024³+ grids.
-- **Fluids** — particle positions change every frame.
-- **References** — interactively edited, bake budget too high per frame.
-
-Each `GeometryObject` grows a `bakeable: bool` flag (default `True` for
-primitives, `False` for `Infills.*` and `FluidSystem`). The render path
-becomes:
-
-```
-sphere_trace step (Phase 6 — unconditional grid):
-  d = sample_sdf_grid(p)                   # always: O(1) trilinear lookup
-  if has_analytic_layer:                   # only when refs/meshes/fluids present
-    d_a, _ = scene_sdf_with_id_bvh(p)     # BVH for non-bakeable contribution
-    d = min(d, d_a)
-
-on hit:
-  _, hit_id = scene_sdf_with_id_bvh(p)    # one BVH call per pixel for obj ID
-```
-
-When no non-bakeable objects exist (`has_analytic_layer=0`), the BVH path in
-the inner loop is compiled away — the hot loop is just a trilinear sample and
-a step advance.
-
-### Grid-backed primitives (type_id = 33)
-
-Distinct from the `bakeable` flag above: `Polyhedron`, `Spline`, `Sweep`,
-`LineSegments`, `RevolutionSolid`, and `MeshObject` all stay `bakeable=True`
-(they participate in the scene's dense 256³ bake normally) but each *also*
-maintains its own private baked SDF grid, built at construction time in
-Python (quickhull planes for `Polyhedron`, Catmull-Rom spine segments for
-`Spline`/`Sweep`, trimesh voxelization for `MeshObject`, etc.) — the scene
-grid samples *that* grid rather than an analytic formula. They share one
-`type_id` (33) rather than each getting its own slot in the 30-way dispatch;
-`evaluate_primitive`'s `type_id==33` branch resolves `params.x` (an index
-into `Scene.grid_objects`, assigned in `sync_objects_to_gpu`) through a
-`ti.static`-unrolled loop and calls that object's own `SDF(p)` directly —
-identical in shape to the `FluidSystem`/`type_id=32` branch from Phase 11.
-CSG aux operands need the same slot (`_collect_grid_objects()` walks
-`csg_other` as well as `Scene.objects`), and each object's world-space AABB
-for the scene BVH comes from its own `grid_min`/`grid_max` (or
-`bounds_min`/`bounds_max` for `MeshObject`) rather than the generic
-`center + bounds/radius` fallback, which doesn't apply to these types (see
-the reachability audit above for why this was previously broken).
-
-### Invalidation
-
-`sync_objects_to_gpu()` sets both `_bvh_dirty` and `_grid_dirty`.
-`_ensure_grid_clean()` runs at the top of `render()` — if the grid is dirty
-and `use_sdf_cache` is enabled, it rebuilds the BVH then rebakes the grid.
-First-frame bake cost is paid once (~15s for 256³ with 3 objects on Metal);
-steady-state cost is zero because the flag stays clean while the camera moves.
-
-### Compile-time win (Phase 6)
-
-The `evaluate_primitive` if/elif chain is no longer on the hot path of any
-render kernel. `evaluate_primitive` is now called **only** by `bake_sdf_grid`
-(compiled once) and via the `has_analytic_layer` conditional path and per-pixel
-hit-ID resolution (each called at most once per pixel, not per march step).
-
-Every render kernel's inner sphere-march loop now compiles to a single
-trilinear sample (`sample_sdf_grid`) plus step-advance — the 32-way dispatch
-no longer bloats the inner loop IR. Adding a new primitive only recompiles the
-bake kernel. (The static regression gate in `test_shading_compile_perf.py` retired with
-Taichi's renderer.)
-
-### CSG composition
-
-Python-side CSG uses closure chaining: `a.union(b).subtraction(c.intersection(d))`
-composes arbitrary-depth trees at definition time. Each call wraps the
-previous SDF in a new closure. The GPU `aux_*` 2-operand path on `ObjectData`
-is bypassed for bakeable scenes (the grid bake evaluates the closure-chained SDF
-directly). A flat `csg_nodes[]` GPU array for runtime CSG is deferred to
-future need.
-
-### What this does NOT change
-
-- Taichi as the GPU runtime. No move to CUDA/Vulkan directly.
-- Standard vs Ray Trace mode selection. Both consume the voxel field.
-- Scene API, example scripts.
-- TPMS infills **by default** — `bakeable=False` keeps analytic fidelity.
-- Material editor, undo stack, scene I/O — all untouched.
-
-### Reference: PicoGK correspondence
-
-| FluidForm concept | PicoGK equivalent |
-|-------------------|-------------------|
-| `sdf_grid` (dense → sparse narrow-band) | `Voxels` field |
+| FluidForm | PicoGK |
+|-----------|--------|
+| The scene grid (`GridStore`) | `Voxels` field |
 | `bake_sdf_grid` | `RenderImplicit` / `RenderLattice` / `RenderMesh` |
 | `scene.offset(mm)` | `Voxels.Offset(fDistMM)` |
 | `scene.shell(t)` | `Voxels.voxShell(fOffset)` |

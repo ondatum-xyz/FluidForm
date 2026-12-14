@@ -99,12 +99,12 @@ A threshold puts the surface where the intensity crosses one value. Things to kn
 
 ## The example
 
-`Examples/Advanced/example_ct_vertebra.py` takes one lumbar vertebra from an open CT and turns it into a print model: a 1 mm solid skin around a gyroid core (4 mm cell, about 29% solid).
+`Examples/Features/example_ct_vertebra.py` takes one lumbar vertebra from an open CT and turns it into a print model: a 1 mm solid skin around a gyroid core (4 mm cell, about 29% solid).
 
 The scan is a CT angiogram of the abdomen, published with a CC0 licence on Zenodo (doi:10.5281/zenodo.18225140): 107 slices of 512 × 512 at 0.879 mm, 2.5 mm apart. The example downloads it once (24.7 MB, checked against its published MD5) into `~/.cache/fluidform`, or `$FLUIDFORM_DATA` if set.
 
 ```bash
-python Examples/Advanced/example_ct_vertebra.py --report
+python Examples/Features/example_ct_vertebra.py --report
 ```
 
 ```text

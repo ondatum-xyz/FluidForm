@@ -69,7 +69,7 @@ def _is_red(color):
 
 def test_ray_traced_glass_is_transparent():
     if not _wgpu():
-        print("SKIP wgpu unavailable")
+        print("  [SKIP] wgpu unavailable")
         return
     _glass()
     through_glass = _behind_box(_ray_traced())
@@ -83,7 +83,7 @@ def test_ray_traced_glass_is_transparent():
 
 def test_opaque_slab_hides_the_box():
     if not _wgpu():
-        print("SKIP wgpu unavailable")
+        print("  [SKIP] wgpu unavailable")
         return
     _glass()
     SLAB.material = _mat((0.95, 0.95, 0.95))

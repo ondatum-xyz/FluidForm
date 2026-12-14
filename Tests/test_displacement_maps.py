@@ -273,7 +273,7 @@ def test_gpu():
     print("\n6  on the GPU")
     from fluidform.ir import wgsl_run
     if not wgsl_run.available():
-        print("  SKIP  no GPU (wgpu)")
+        print("  [SKIP] no GPU (wgpu)")
         return
     rng = np.random.default_rng(1)
     worst = 0.0

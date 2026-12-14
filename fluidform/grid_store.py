@@ -29,6 +29,10 @@ DETAIL_TOL = 0.05
 #: ... and where a fine sample is within this many fine-voxel diagonals of the surface
 #: (its value over the field's slope there, for fields that understate distance).
 DETAIL_NEAR = 1.0
+# With more candidate cells than the memory limit holds, this many are sampled first; the bake is given up
+# when they say the layer would pass the limit by this margin (an estimate, so not at the limit itself).
+DETAIL_PROBE = 4096
+DETAIL_PROBE_MARGIN = 1.25
 #: The least slope a field is credited with when its values are turned into distances.
 DETAIL_SLOPE = 0.25
 #: The most memory a detail layer's bricks may take by default (``bake_detail``'s ``max_bytes``).
@@ -66,7 +70,7 @@ def bake_detail(grid, gmin, gmax, factor, evaluate, tol=DETAIL_TOL, near=DETAIL_
     are visited block by block, so one call's points are close together and ``evaluate`` can leave out what
     is far from them. A cell keeps its brick if a
     fine sample lies within ``near`` fine diagonals of the surface (the surface, and the cells a normal's taps
-    reach from it) and the cell's own smoothstep-trilinear interpolant misses a fine sample by more than
+    reach from it) and the cell's own trilinear interpolant misses a fine sample by more than
     ``tol`` fine pitches. A sample's distance is its value over the brick's slope there (central differences,
     held to ``DETAIL_SLOPE``..1), so a field scaled down to stay a bound keeps no more bricks than a true
     distance. A field that overstates distance can have a surface cell passed over here; it is then drawn
@@ -105,15 +109,16 @@ def bake_detail(grid, gmin, gmax, factor, evaluate, tol=DETAIL_TOL, near=DETAIL_
         cells = cells[ok]
     u = np.arange(f + 1) / f
     U = np.stack([a.ravel() for a in np.meshgrid(u, u, u, indexing="ij")], 1)
-    S = U * U * (3.0 - 2.0 * U)                     # the cell's own lookup is smoothstep-trilinear
+    S = U                                           # the cell's own lookup is trilinear
     W = np.stack([np.prod(np.where([i, j, k], S, 1.0 - S), 1) for i in (0, 1) for j in (0, 1) for k in (0, 1)],
                  1).astype(np.float32)
     index = np.full(tuple(nc), -1.0, np.float32)
     kept, bricks, count = [], [], 0
     most = min(DETAIL_MAX_BRICKS, int(max_bytes) // (4 * len(U)))
     step = max(1, int(chunk) // len(U))
-    for start in range(0, len(cells), step):
-        c = cells[start:start + step]
+
+    def sampled(c):
+        """(which of the cells ``c`` keep a brick, their fine samples)."""
         fv = np.asarray(evaluate((gmin + (c[:, None, :] + U[None]) * h).reshape(-1, 3)), np.float32)
         fv = fv.reshape(len(c), -1)
         cube = fv.reshape(len(c), f + 1, f + 1, f + 1)
@@ -121,14 +126,31 @@ def bake_detail(grid, gmin, gmax, factor, evaluate, tol=DETAIL_TOL, near=DETAIL_
         dist = np.abs(fv) / np.clip(slope, DETAIL_SLOPE, 1.0)
         cv = np.stack([q[c[:, 0], c[:, 1], c[:, 2]] for q in corner], 1)
         coarse = sum(cv[:, q:q + 1] * W[None, :, q] for q in range(8))
-        keep = (dist.min(1) <= near * diag / f) & (np.abs(fv - coarse).max(1) > tol * h.min() / f)
+        return (dist.min(1) <= near * diag / f) & (np.abs(fv - coarse).max(1) > tol * h.min() / f), fv
+
+    def too_big(found, estimated=False):
+        warnings.warn(f"the grid's detail layer (factor {f}) needs {'about ' if estimated else 'over '}"
+                      f"{found if estimated else most} bricks ({(found if estimated else most) * 4 * len(U) / 2 ** 20:.0f} MB"
+                      f"{f', the limit is {most * 4 * len(U) / 2 ** 20:.0f} MB' if estimated else ''}) and is left out: "
+                      f"the grid is drawn alone. Use a lower factor, or raise the limit "
+                      f"(Scene.grid_detail_max_bytes).", stacklevel=3)
+
+    # More candidates than the limit holds: try a sample of them first, so a layer that
+    # can't fit (a lattice through every cell) is given up before it is baked, not after.
+    if len(cells) > most:
+        probe = cells[np.random.default_rng(0).choice(len(cells), min(len(cells), DETAIL_PROBE), replace=False)]
+        share = float(np.concatenate([sampled(probe[a:a + step])[0] for a in range(0, len(probe), step)]).mean())
+        if share * len(cells) > DETAIL_PROBE_MARGIN * most:
+            too_big(int(share * len(cells)), estimated=True)
+            return None
+    for start in range(0, len(cells), step):
+        c = cells[start:start + step]
+        keep, fv = sampled(c)
         kept.append(c[keep])
         bricks.append(fv[keep])
         count += int(keep.sum())
         if count > most:
-            warnings.warn(f"the grid's detail layer (factor {f}) needs over {most} bricks "
-                          f"({most * 4 * len(U) / 2 ** 20:.0f} MB) and is left out: the grid is drawn alone. "
-                          f"Use a lower factor, or raise the limit (Scene.grid_detail_max_bytes).", stacklevel=2)
+            too_big(count)
             return None
     kept = np.concatenate(kept) if kept else np.zeros((0, 3), np.int64)
     index[kept[:, 0], kept[:, 1], kept[:, 2]] = np.arange(len(kept), dtype=np.float32)
@@ -212,8 +234,14 @@ class GridStore:
         u = np.zeros(16, np.float32)
         u[0:3], u[4:7], u[8:11] = gmin, gmax, gsize
         u[12:16] = np.array([*self.shape, self.factor], np.int32).view(np.float32)
+        points = np.asarray(points, np.float32).reshape(-1, 3)
+        if len(points) > _SAMPLE_CHUNK:        # one dispatch takes 65,535 groups of 64 points
+            return np.concatenate([self.sample_wgsl(points[a:a + _SAMPLE_CHUNK], gmin, gmax, gsize)
+                                   for a in range(0, len(points), _SAMPLE_CHUNK)])
+        if len(points) == 0:
+            return np.zeros(0, np.float32)
         pts = np.zeros((len(points), 4), np.float32)
-        pts[:, :3] = np.asarray(points, np.float32)
+        pts[:, :3] = points
         if self._sample_pipe is None:
             code = _SAMPLE_MAIN.replace("{grid_fn}", SCENE_GRID_FN)
             self._sample_pipe = dev.create_compute_pipeline(
@@ -238,17 +266,21 @@ class GridStore:
 
 def scene_grid(scene):
     """``scene``'s baked grid as the WGSL scene draws it: a
-    ``wgsl_scene.SceneGrid`` (box, ``grid_size``, and ``has_analytic_layer``),
+    ``wgsl_scene.SceneGrid`` (box, ``grid_size``, and the objects marched beside it),
     to pass with ``scene.grid_store`` to ``wgsl_run.WgslScene``. None while the
     scene's grid cache is off."""
     from .ir.wgsl_scene import SceneGrid
     if not scene.use_sdf_cache:
         return None
     f = lambda v: tuple(float(x) for x in v)
+    beside = scene.analytic_objects()
     return SceneGrid(f(scene.grid_bounds_min), f(scene.grid_bounds_max),
                      f(scene.grid_size), tuple(scene.grid_res),
-                     bool(scene.has_analytic_layer), scene.grid_store.factor)
+                     bool(beside), scene.grid_store.factor, beside or None)
 
+
+# Points per sample_wgsl dispatch: under the 65,535 workgroups one dimension of a dispatch takes.
+_SAMPLE_CHUNK = 4_000_000
 
 _SAMPLE_MAIN = """
 struct Box { gmin: vec4<f32>, gmax: vec4<f32>, gsize: vec4<f32>, res: vec4<i32> };

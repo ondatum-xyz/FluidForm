@@ -103,12 +103,13 @@ Nodes:
 
 | Module | Does |
 |---|---|
-| `numpy_eval.py` | float64 reference evaluator. Formulas mirror the library's exactly, so it doubles as a spec. |
+| `formula.py`, `formulas.py` | The formulas, each written once in a WGSL-named vocabulary (`formula.py`): run on NumPy arrays it is the reference evaluator, traced it is the WGSL function. `formulas.py` holds the primitives, booleans, lattices and domain operators. |
+| `numpy_eval.py` | float64 reference evaluator: `evaluate(tree, points)`. It calls the formulas, and holds the rules of the nodes that read buffers or loop at run time (`GridSDF`, `PointSet`, `FluidSet`, `Displace`, `SectionSolid`, the field nodes, `Finish`, `Roughen`, `Custom`). |
 | `taichi_lower.py` | (Removed in 0.4.0.) Lowered a tree to a Taichi function and batch kernel. |
-| `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, one slot layout shared with every backend; no wgpu import. |
+| `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, one slot layout shared with every backend; no wgpu import. A node with a formula gets a call of its generated function (or its own traced function, when it has `STATIC` fields); the buffer readers above have hand-written rules. |
 | `sections.py`, `grids.py` | The data some nodes carry: a section generator's tables (`SectionSpec`), baked grids (`Grid`) and changing point lists (`Cloud`), each compared by identity and packed after the parameter slots. |
 | `slang_emit.py`, `slang_run.py` | Slang from the WGSL text (one set of rules), a runner for single trees and `SlangScene`, the scene tracer on slangpy (Metal). See [A Slang backend](#a-slang-backend). |
-| `wgsl_run.py` | Optional (`pip install fluidform[wgpu]`, or `pip install wgpu`): `WgslProgram.evaluate(points)` for one tree, and `WgslScene` (many trees: `evaluate`, `trace`, `render` with shadows and glass). |
+| `wgsl_run.py` | Needs `wgpu` (a core dependency): `WgslProgram.evaluate(points)` for one tree, and `WgslScene` (many trees: `evaluate`, `trace`, `render` with shadows and glass). |
 | `analysis.py` | `bounds(tree, level=0)`: a conservative AABB of `{SDF <= level}`, or `None` if unbounded. `lipschitz(tree)`: an upper bound on \|∇SDF\| within those bounds. |
 
 Bounds work on sublevel sets so each rule follows from its operator alone,
@@ -750,7 +751,8 @@ Differences, all known:
   0.008 (shelled box), mostly a diagonal grain on Taichi's grid-shaded faces that the analytic
   render doesn't have. Differences kept: when the grid wins a step with the analytic layer on,
   Taichi keeps the owner of the last step an object won; WGSL asks the point query.
-  The grid's smoothstep-trilinear samples overestimate distance a little (gradient up to ~1.5), so the
+  An edited grid can overestimate distance a little (its samples were smoothstep-trilinear until the
+  lookup became plain trilinear, the interpolant `GridSDF` and the exporter use), so the
   path tracer's `|d|` march (which must work inside glass) also takes a sign change between steps as a
   hit; without it a step past the surface carried the ray through the solid. The golden scenes
   `grid_*` and `sdf_cache_composite` goldens are WGSL renders (as every golden is since 0.2.0):

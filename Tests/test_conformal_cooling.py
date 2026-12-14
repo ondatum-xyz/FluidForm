@@ -163,7 +163,7 @@ def test_parity():
         d = sdf(o, out)
         _assert(np.all(d > 0.0), f"{label}: positive outside its bounds", f"min {d.min():.4f}")
     if not WGSL:
-        print("  (no wgpu adapter: NumPy = WGSL skipped)")
+        print("  [SKIP] no wgpu adapter: NumPy = WGSL skipped")
 
 
 def _circuit_field(part, rad=None, ports=True):

@@ -89,7 +89,7 @@ if __name__ == "__main__":
             raise RuntimeError("no wgpu adapter")
     except Exception as e:
         print(f"  [SKIP] wgpu unavailable ({e})")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     test_shadow_convergence(wgsl_run)
     test_trace_refine(wgsl_run)
     failed = _results.count(False)
