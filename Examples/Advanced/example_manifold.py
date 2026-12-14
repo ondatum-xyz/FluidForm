@@ -1624,7 +1624,7 @@ def build_manifold_scene(*, res=(1280, 720), show_controls=False, headless=False
     d = max(span[0], span[2])
     camera = Camera(pos=(c[0] + 0.75 * d, hi[1] + 0.8 * d, lo[2] - 0.9 * d), target=(c[0], 0.3 * hi[1], c[2]))
     return Scene(name="Auto-routed Hydraulic Manifold", res=res, camera=camera, build_volume=build_volume,
-                 theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False, headless=headless)
+                 theme=theme, show_controls=show_controls, objects=objects, headless=headless)
 
 
 def render(path, quick=False):

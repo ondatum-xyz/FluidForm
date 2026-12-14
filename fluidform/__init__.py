@@ -65,7 +65,7 @@ _EXPORTS = {
     "analyse_lattice": "lattice_metrics", "LatticeReport": "lattice_metrics",
     "SizeStats": "lattice_metrics",
     # Runtime
-    "init": "_runtime", "enable_console_logging": "_runtime",
+    "enable_console_logging": "_runtime",
 }
 
 __all__ = sorted(_EXPORTS) + ["__version__"]

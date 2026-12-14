@@ -346,7 +346,6 @@ def test_from_scene(W):
     sc.oob_mode = 0
     sc.picked_object_id = 1
     sc.show_floor = False
-    sc.sync_uniforms()
     e = editor(sc)
     v = e.volume
     check("volume", v is not None and np.allclose(v.center, (1, 2, 3)) and np.allclose(v.bounds, (5, 4, 3))
@@ -379,7 +378,6 @@ def test_oob_modes(wgsl_run, W):
         sc = Scene(name="oob", res=RES, objects=objs, headless=True, build_volume=bv)
         sc.show_bbox = sc.show_floor = False
         sc.sync_objects_to_gpu()
-        sc.sync_uniforms()
         ws = wgsl_run.WgslScene([o.to_ir() for o in objs])
         ws.set_editor(W.Editor())
         none = ws.render(cam, tgt, m, L, res=res, t_max=200)

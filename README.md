@@ -131,8 +131,8 @@ The **Controls panel** (`show_controls=True`) exposes rendering quality, lightin
 ## Using FluidForm as a library
 
 - **No runtime to initialise.** Importing `fluidform` starts nothing; the GPU
-  is opened the first time something renders. `fluidform.init()` is a
-  deprecated no-op kept for scripts written against 0.3 (it warns).
+  is opened the first time something renders. (`fluidform.init()`, a no-op
+  since 0.4, is removed: delete the call from older scripts.)
 - **Logging.** Messages go to the `fluidform` logger and are silent by default
   in headless use. Configure `logging` as usual, or call
   `fluidform.enable_console_logging()`. A windowed `Scene` turns console

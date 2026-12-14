@@ -655,7 +655,7 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, section=Tru
     camera = Camera(pos=(-0.2 * w, 0.3 * w, 0.62 * w), target=(0.46 * w, 0.3 * g.n_face, 0.0))
     scene = Scene(name="Pipe Fittings", res=res, camera=camera, build_volume=bv,
                   theme="Classic", show_controls=show_controls, objects=objects,
-                  headless=headless, rt_enabled=False)
+                  headless=headless)
     if section:
         # Slice 0, Normal: keep z <= 0, i.e. remove the half facing the camera.
         scene.slices[0].data = (0.0, 0.0, 1.0, 0.0)

@@ -585,22 +585,27 @@ class Scene:
         objects: The objects to draw.
         field: A point-cloud field (`PointCloudField`).
         headless: Create no window; for scripts that render images or export.
-        rt_enabled: Kept for old scripts; ignored.
+        rt_enabled: Deprecated and ignored; passing it warns. It will be removed.
         material_selection: Allow Ctrl+click picking and material editing.
         enable_slicing: Enable the slice planes.
         sdf_cache: Render from a baked voxel grid of the scene.
         grid_detail: Refinement factor of the baked grid's detail layer (1 is off).
-        cell_lists: Kept for old scripts; ignored.
+        cell_lists: Deprecated and ignored; passing it warns. It will be removed.
         verbose: Kept for old scripts; ignored.
         backend: Kept for old scripts: ``"wgsl"`` is the only renderer.
         render_mode: ``"low"`` (opaque, direct light only) or ``"full"``
             (the path-traced look).
     """
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=False, verbose=False, backend=None, render_mode="low"):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=None, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=None, verbose=False, backend=None, render_mode="low"):
         # render_mode : "low" (the default: the low-resolution look, opaque,
         #               unreflective, direct light only) or "full" (the path-traced
         #               look); see the render_mode property.
         self.render_mode = render_mode
+        for _name, _value in (("rt_enabled", rt_enabled), ("cell_lists", cell_lists)):
+            if _value is not None:
+                import warnings
+                warnings.warn(f"Scene({_name}=...) does nothing and will be removed: leave it out.",
+                              DeprecationWarning, stacklevel=2)
         # backend : kept for old scripts: the only renderer is "wgsl" (the WGSL path
         #           tracer in a wgpu window, fluidform/viewer.py); "taichi" raises.
         #           A headless scene renders on it too (render(), precompile(),
@@ -2438,10 +2443,6 @@ class Scene:
         if self._viewer is not None:
             self._viewer.show_frame(self._loading_frame)
 
-    def sync_uniforms(self):
-        """Does nothing (kept for old scripts): the scene's settings are plain attributes
-        the renderer reads directly. Will be removed in the next release."""
-
     RENDER_MODES = ("full", "low")
 
     @property
@@ -2462,14 +2463,6 @@ class Scene:
         if mode not in self.RENDER_MODES:
             raise ValueError(f"render_mode must be one of {self.RENDER_MODES}, not {mode!r}")
         self._render_mode = mode
-
-    def set_render_tier(self, tier: int):
-        """Deprecated no-op: there is one render tier now (the progressive path tracer),
-        so there is nothing to set. Will be removed in the next release."""
-        import warnings
-        warnings.warn("Scene.set_render_tier() does nothing: the window path-traces progressively. "
-                      "It will be removed in the next release.", DeprecationWarning, stacklevel=2)
-
 
     def precompile(self):
         """Compile the WGSL renderer's shaders now (behind the loading screen

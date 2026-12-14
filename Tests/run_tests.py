@@ -569,8 +569,8 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
-        "name":    "taichi_step5",
-        "file":    "test_taichi_step5.py",
+        "name":    "scene_queries",
+        "file":    "test_scene_queries.py",
         "desc":    "closest_point/surface_normal, chunked sampling, the grid bake and overhang_ramp on NumPy/WGSL (step 5 of the Taichi removal)",
         "timeout": 120,
     },
