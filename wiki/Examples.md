@@ -90,7 +90,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_manifold.py` | A hydraulic valve manifold with solver-routed channels. |
 | `example_micromixer.py` | A micromixer chip with two interleaved planar trees. |
 | `example_generative_bracket.py` | A topology-optimised Ti-6Al-4V engine bracket (GE's 2013 challenge), printed without support, against one milled from billet. Optimises once (about 5 minutes) and caches the result. |
-| `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
+| `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel, against a machined, baffle-cooled one: a 3.7x more even moulding surface and a 1.33x shorter cycle. |
 
 Command line arguments:
 
@@ -116,7 +116,8 @@ Command line arguments:
 | | `--stl PATH` | Write an STL of the bracket as printed. |
 | | `--reoptimise` | Rerun the optimisation instead of reading the cache. |
 | `example_conformal_cooling.py` | `--report` | Print the report. |
-| | `--render PATH`, `--quick`, `--samples N` | Write an image of the cut insert. |
+| | `--map PATH` | Also write the two moulding surfaces' temperature maps, side by side, as a PNG. |
+| | `--render PATH`, `--quick`, `--samples N` | Write an image of the cooling channel, through the insert cut on its axis. |
 | | `--stl PATH` | Write an STL. |
 
 Each script's docstring gives the exact usage.
