@@ -19,6 +19,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `issue99_grid_edit_export`, `issue89_references_render` and `controls_panel` (their render checks are
   skipped and counted), `light_env` (its guard tested that wgpu imports, not that it finds an adapter) and
   `coral_vent` (S7's NumPy branch asked for more surface samples than its 200,000 points can give).
+- **The heat exchanger is the same part on both backends.** Its closed-cell and island scans used 0.3 mm
+  spacing on NumPy and 0.2 / 0.25 mm on the GPU, so the plugs and erasers differed and the NumPy part kept two
+  islands that the suite's S9 check rejects. Both backends now scan at the finer spacing (the suite takes
+  about 3.5 min without an adapter).
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
