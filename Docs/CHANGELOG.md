@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Docs: `ARCHITECTURE.md` and `ROADMAP.md` describe the code as it is.** The last third of
+  `ARCHITECTURE.md` described the pre-0.4 Taichi renderer and said the grid was the unconditional render path;
+  it is replaced by a short section on the baked SDF grid as it works now (off by default, what turns it on,
+  what a rebake discards, which objects are not baked). The physics section described `fluidform/physics/` as
+  planned; it lists the modules. An orphaned table is gone. `ROADMAP.md`'s two sparse-grid phases, which gave
+  a Taichi limitation as the reason not to build one, are replaced by one note with the measured reason.
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
