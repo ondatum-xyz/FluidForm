@@ -222,10 +222,14 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
 
 def _mesh_settings(tolerance, voxel) -> dict:
     """The meshing settings a build record keeps, when they're set (records
-    from before #309 stay as they were)."""
+    from before #309 stay as they were). With a tolerance, also where
+    simplification stops (`mesh_simplify.stopping`), so the record rebuilds
+    the same mesh if the default changes."""
     out = {}
     if tolerance:
+        from .mesh_simplify import current_min_fraction
         out["tolerance"] = float(tolerance)
+        out["simplify_min_fraction"] = current_min_fraction()
     if voxel:
         out["voxel"] = float(voxel)
     return out

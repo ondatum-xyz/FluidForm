@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Mesh simplification stops after a round that removes under 1%** (`mesh_simplify.simplify`,
+  `min_fraction`, was 0.2%). Each round sweeps the whole mesh, so a lattice that barely simplifies at a
+  fine tolerance spent most of its time on rounds that removed almost nothing: a 128³ gyroid lattice at
+  `tolerance=0.05` now runs 4 rounds instead of 11, for 2% more triangles. Other parts measured keep up to
+  4% more triangles. The tolerance guarantee is unchanged (stopping sooner only collapses fewer edges).
+  `min_fraction=0.002`, or `with mesh_simplify.stopping(0.002):` round an export, gives the old meshes;
+  build records keep the value (`simplify_min_fraction`), and records from before rebuild with 0.002.
 - **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
   bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
   `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
