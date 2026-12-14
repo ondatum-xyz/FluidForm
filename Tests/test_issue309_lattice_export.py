@@ -18,6 +18,10 @@ X7  Mixed STEP: a tube envelope as exact faces and the lattice as a
     tessellated body in one file; rebuilds from its record; grid edits fall
     back to tessellated
 X8  Build records keep tolerance and voxel only when they are set
+X9  Simplification stops after a round that removes under 1% (min_fraction):
+    fewer collapses than 0.002 or 0, vertices still within the tolerance;
+    stopping() sets it for the export paths, records keep it, and a record
+    from before it rebuilds with 0.002
 
 Run:
     python Tests/run_tests.py issue309
@@ -44,6 +48,7 @@ from fluidform import (Box, Capsule, Cone, Cylinder, Gyroid, MarchingCubes, Pipe
                        Sphere, Torus)
 from fluidform import build_record as br  # noqa: E402
 from fluidform import marching_cubes as mc  # noqa: E402
+from fluidform import mesh_simplify  # noqa: E402
 from fluidform.mesh_simplify import simplify  # noqa: E402
 from fluidform.primitives import RoundCone  # noqa: E402
 from fluidform.step_writer import step_unsupported_reason, write_scene_step  # noqa: E402
@@ -231,9 +236,40 @@ def test_records():
     _assert(br.rebuild(TMP / "b.stl.build.json").ok, "and the record rebuilds with them")
 
 
+def test_stopping():
+    print("\nX9  Where simplification stops")
+    sc = Scene(headless=True, objects=[_lattice_part()])
+    origin, step, shape = mc._sampling_grid(sc, 64)
+    grid = mc.scene_sampling.sample_grid(sc, origin, step, shape, rendered=True)
+    m = mc._to_mesh(grid, origin, step)
+    dist = mc._trilinear(grid, origin, float(step[0]))
+    runs = {mf: simplify(m.vertices, m.faces, 0.005, distance=dist, min_fraction=mf) for mf in (None, 0.002, 0.0)}
+    n = {mf: len(r[1]) for mf, r in runs.items()}
+    _assert(n[None] > n[0.002] >= n[0.0] and n[None] < 0.9 * len(m.faces),
+            "the 1% default stops sooner than 0.002 and 0, having removed most of what they do",
+            f"{len(m.faces)} -> {n[None]}, {n[0.002]}, {n[0.0]}")
+    dev = float(np.abs(dist(runs[None][0])).max())
+    _assert(dev <= 0.005, "every vertex within the tolerance of the sampled surface", f"{dev:.5f}")
+    with mesh_simplify.stopping(0.002):
+        inner = simplify(m.vertices, m.faces, 0.005, distance=dist)
+        _assert(mesh_simplify.current_min_fraction() == 0.002, "stopping() sets the default")
+    _assert(np.array_equal(inner[1], runs[0.002][1]) and mesh_simplify.current_min_fraction() == 0.01,
+            "the same mesh as min_fraction=0.002, and the default back after the block")
+    # Records: the value is kept, and a record without it (made before) rebuilds with 0.002.
+    with mesh_simplify.stopping(0.002):
+        MarchingCubes.export_sdf_to_stl(sc, str(TMP / "old.stl"), resolution=64, record=True, tolerance=0.005)
+    MarchingCubes.export_sdf_to_stl(sc, str(TMP / "new.stl"), resolution=64, record=True, tolerance=0.005)
+    rec = json.loads((TMP / "old.stl.build.json").read_text())
+    _assert(rec["export"]["simplify_min_fraction"] == 0.002, "the record keeps where it stopped")
+    del rec["export"]["simplify_min_fraction"]
+    _assert(br.rebuild(rec).ok and br.rebuild(TMP / "new.stl.build.json").ok,
+            "an older record without it rebuilds with 0.002; a new one with its own",
+            f"{(TMP / 'old.stl').stat().st_size} vs {(TMP / 'new.stl').stat().st_size} bytes")
+
+
 if __name__ == "__main__":
     for t in (test_sphere, test_box_gyroid, test_blocks, test_voxel, test_3mf, test_analytic, test_mixed,
-              test_records):
+              test_records, test_stopping):
         t()
     print()
     if _failures:

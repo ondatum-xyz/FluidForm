@@ -1,8 +1,10 @@
+import collections
 import contextlib
 import itertools
 import logging
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import trimesh
@@ -85,6 +87,62 @@ def _to_mesh(grid, origin, step):
     # (sorting every vertex, about 60% of meshing time) never merged anything.
     return trimesh.Trimesh(vertices=verts * step + origin, faces=faces, vertex_normals=normals,
                            process=False)
+
+
+_STL_RECORD = np.dtype([("normals", "<f4", (3,)), ("vertices", "<f4", (3, 3)), ("attributes", "<u2")])
+_STL_CHUNK = 1 << 19                             # triangles per chunk of the STL writer
+
+
+def _stl_records(v, f):
+    """Binary STL records for faces ``f`` of vertices ``v``, with each face's
+    normal computed exactly as trimesh computes ``face_normals`` (the cross
+    product of two edges in float64, unitised; zero for a degenerate face)."""
+    tri = v[f]
+    e = tri[:, 1:] - tri[:, :2]
+    c = np.cross(e[:, 0], e[:, 1])
+    norm = np.sqrt(np.dot(c * c, [1.0, 1.0, 1.0]))
+    valid = norm > trimesh.util.TOL_ZERO
+    norm[valid] **= -1
+    n = c * norm.reshape((-1, 1))
+    n[~valid] = 0.0
+    out = np.zeros(len(f), _STL_RECORD)
+    out["normals"] = n
+    out["vertices"] = tri
+    return out
+
+
+def _write_stl(mesh, path):
+    """Write ``mesh`` as binary STL: the same bytes as trimesh's
+    ``mesh.export(path)``, in about half the time. It works in chunks of
+    faces, straight to the file, on a few threads (NumPy releases the GIL),
+    and skips trimesh's cache, which hashes the whole mesh before it hands
+    out the face normals."""
+    v = np.asarray(mesh.vertices, np.float64).view(np.ndarray)
+    f = np.asarray(mesh.faces, np.int64).view(np.ndarray)
+    chunks = [f[lo:lo + _STL_CHUNK] for lo in range(0, len(f), _STL_CHUNK)]
+    with open(path, "wb") as fp:
+        fp.write(bytes(80) + len(f).to_bytes(4, "little"))     # empty header, face count
+        if len(chunks) <= 1:
+            for c in chunks:
+                fp.write(_stl_records(v, c).view(np.uint8))
+            return
+        workers = min(4, os.cpu_count() or 1)
+        with ThreadPoolExecutor(workers) as pool:
+            pending = collections.deque()
+            for c in chunks:
+                pending.append(pool.submit(_stl_records, v, c))
+                if len(pending) > 2 * workers:         # a few chunks in flight, in order
+                    fp.write(pending.popleft().result().view(np.uint8))
+            while pending:
+                fp.write(pending.popleft().result().view(np.uint8))
+
+
+def _export_mesh(mesh, path):
+    """``mesh.export(path)``, with STL written by `_write_stl` (same bytes, faster)."""
+    if str(path).lower().endswith(".stl"):
+        _write_stl(mesh, path)
+    else:
+        mesh.export(path)                        # another format, by its extension, as trimesh picks
 
 
 # Grids up to this many cells along every axis are meshed in one piece (as
@@ -222,10 +280,14 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
 
 def _mesh_settings(tolerance, voxel) -> dict:
     """The meshing settings a build record keeps, when they're set (records
-    from before #309 stay as they were)."""
+    from before #309 stay as they were). With a tolerance, also where
+    simplification stops (`mesh_simplify.stopping`), so the record rebuilds
+    the same mesh if the default changes."""
     out = {}
     if tolerance:
+        from .mesh_simplify import current_min_fraction
         out["tolerance"] = float(tolerance)
+        out["simplify_min_fraction"] = current_min_fraction()
     if voxel:
         out["voxel"] = float(voxel)
     return out
@@ -326,7 +388,7 @@ class MarchingCubes:
         if mesh is None:
             log.warning("[MarchingCubes] Nothing exported: no isosurface found at level 0.0.")
             return None
-        mesh.export(filename)
+        _export_mesh(mesh, filename)
         log.info(f"[MarchingCubes] Exported {len(mesh.faces):,} triangles → {filename}")
         if record:
             from .build_record import record_export
@@ -389,7 +451,7 @@ class MarchingCubes:
                     log.info(f"  [mat {mat_idx}] no isosurface — skipping.")
                     continue
                 path = f"{base_filename}_mat{mat_idx}.stl"
-                mesh.export(path)
+                _export_mesh(mesh, path)
                 log.info(f"  [mat {mat_idx}] colour={color_key} — {len(mesh.faces):,} triangles → {path}")
                 written.append(path)
 

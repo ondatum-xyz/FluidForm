@@ -1087,32 +1087,45 @@ def _relieve_islands(d: Design, plugs, h=0.25, max_tip=2, rounds=3):
         scan = HeatExchangerPart(_SCAN, d, cur_plugs)
         found = []
         j0 = int(np.nonzero(solid.any(axis=(0, 2)))[0][0])
-        for j in range(j0 + 1, n[1]):
-            cur = solid[:, j, :]
-            below = ndimage.binary_dilation(solid[:, j - 1, :], k)
-            if not (cur & ~below).any():
+        # All layers at once: each layer's 2D dilation and 2D labelling as one
+        # 3D call with a structure that only links voxels within a layer.
+        k3 = np.zeros((3, 3, 3), bool)
+        k3[:, 1, :] = k
+        dil = ndimage.binary_dilation(solid, k3)
+        below = np.zeros_like(solid)
+        below[:, 1:, :] = dil[:, :-1, :]
+        lab3, nl3 = ndimage.label(solid, structure=k3)
+        held3 = np.zeros(nl3 + 1, bool)
+        held3[lab3[solid & below]] = True
+        tips = []
+        for c, box in enumerate(ndimage.find_objects(lab3), start=1):
+            if box is None or held3[c]:
                 continue
-            lab, nl = ndimage.label(cur, structure=k)
-            held = ndimage.maximum(cur & below, lab, index=np.arange(1, nl + 1))
-            for c in np.nonzero(held == 0)[0]:
-                idx = np.argwhere(lab == c + 1)
-                if len(idx) <= max_tip:
-                    continue
-                xz = lo[[0, 2]] + (idx + 0.5) * h
-                cen = xz.mean(0)
-                y = lo[1] + (j + 0.5) * h
-                r = max(0.6, float(np.linalg.norm(xz - cen, axis=1).max()) + 2.0 * h)
-                # Which fluid the eraser fills: the scan's codes through the part
-                # it turns to fluid (to about 0.3 past r). Its cap's wall shell
-                # closes off anything beyond, as the hot zone's shell does.
-                u = np.random.default_rng(j).normal(size=(600, 3))
-                u *= (r + 0.3) * np.random.default_rng(j + 1).random((600, 1)) ** (1 / 3) / np.linalg.norm(u, axis=1)[:, None]
-                pts = np.array([cen[0], y, cen[1]]) + u
-                code = np.rint(scan.local(pts)).astype(int) & 3
-                kinds = set(code[code > 0].tolist())
-                if len(kinds) != 1:
-                    continue    # both fluids in it (or none): leave it
-                found.append((float(cen[0]), float(y), float(cen[1]), r, -2.0 if kinds == {1} else 2.0))
+            j = box[1].start
+            if j <= j0:
+                continue
+            idx3 = np.argwhere(lab3[box] == c) + [sl.start for sl in box]
+            idx = idx3[:, [0, 2]]
+            tips.append((j, tuple(idx[0]), idx))   # layer, then 2D label order (first voxel in raster order)
+        tips.sort(key=lambda t: (t[0], t[1]))
+        for j, _, idx in tips:
+            if len(idx) <= max_tip:
+                continue
+            xz = lo[[0, 2]] + (idx + 0.5) * h
+            cen = xz.mean(0)
+            y = lo[1] + (j + 0.5) * h
+            r = max(0.6, float(np.linalg.norm(xz - cen, axis=1).max()) + 2.0 * h)
+            # Which fluid the eraser fills: the scan's codes through the part
+            # it turns to fluid (to about 0.3 past r). Its cap's wall shell
+            # closes off anything beyond, as the hot zone's shell does.
+            u = np.random.default_rng(j).normal(size=(600, 3))
+            u *= (r + 0.3) * np.random.default_rng(j + 1).random((600, 1)) ** (1 / 3) / np.linalg.norm(u, axis=1)[:, None]
+            pts = np.array([cen[0], y, cen[1]]) + u
+            code = np.rint(scan.local(pts)).astype(int) & 3
+            kinds = set(code[code > 0].tolist())
+            if len(kinds) != 1:
+                continue    # both fluids in it (or none): leave it
+            found.append((float(cen[0]), float(y), float(cen[1]), r, -2.0 if kinds == {1} else 2.0))
         if not found:
             return erasers
         erasers += found

@@ -19,6 +19,20 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `issue99_grid_edit_export`, `issue89_references_render` and `controls_panel` (their render checks are
   skipped and counted), `light_env` (its guard tested that wgpu imports, not that it finds an adapter) and
   `coral_vent` (S7's NumPy branch asked for more surface samples than its 200,000 points can give).
+- **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
+  template (the same text), and models over a million vertices and triangles are deflated on a
+  thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
+  (`zipfile` can't take pre-compressed data). The file holds the same text, is the same size to
+  within a few hundred bytes, and small models give the same bytes as before. STL from
+  `MarchingCubes` is written in chunks on a few threads, byte for byte what trimesh wrote, without
+  trimesh's cache hashing the whole mesh first.
+- **Mesh simplification stops after a round that removes under 1%** (`mesh_simplify.simplify`,
+  `min_fraction`, was 0.2%). Each round sweeps the whole mesh, so a lattice that barely simplifies at a
+  fine tolerance spent most of its time on rounds that removed almost nothing: a 128³ gyroid lattice at
+  `tolerance=0.05` now runs 4 rounds instead of 11, for 2% more triangles. Other parts measured keep up to
+  4% more triangles. The tolerance guarantee is unchanged (stopping sooner only collapses fewer edges).
+  `min_fraction=0.002`, or `with mesh_simplify.stopping(0.002):` round an export, gives the old meshes;
+  build records keep the value (`simplify_min_fraction`), and records from before rebuild with 0.002.
 - **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
   bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
   `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
