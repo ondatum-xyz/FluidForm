@@ -103,6 +103,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
   once per candidate direction. On a 256-cell gyroid and Schwarz P lattice the feature-size check goes
   from 60 s to 11 s, and a 50-direction orientation search from 5.4 s to 0.38 s on the CPU (2.6 s to
   1.1 s with a GPU). Results are bitwise identical.
+- **Docs: `ARCHITECTURE.md` and `ROADMAP.md` describe the code as it is.** The last third of
+  `ARCHITECTURE.md` described the pre-0.4 Taichi renderer and said the grid was the unconditional render path;
+  it is replaced by a short section on the baked SDF grid as it works now (off by default, what turns it on,
+  what a rebake discards, which objects are not baked). The physics section described `fluidform/physics/` as
+  planned; it lists the modules. An orphaned table is gone. `ROADMAP.md`'s two sparse-grid phases, which gave
+  a Taichi limitation as the reason not to build one, are replaced by one note with the measured reason.
 - **Optional `edt` extra.** `pip install "fluidform[edt]"` adds the `edt` package (LGPL-3.0-or-later,
   optional only) for the Euclidean distance transforms of `FeatureSizeChecker` and `analyse_lattice`
   (`fluidform/_edt.py`); without it scipy's run as before. With it the lattice feature-size check takes
