@@ -147,9 +147,10 @@ class SceneGrid:
     the samples are a ``grid_store.GridStore``'s, bound as GRID). ``gsize`` is
     the box size the lookup divides by, ``res`` the sample counts.
     ``analytic`` is ``Scene.has_analytic_layer``: the march then takes the
-    minimum of the grid and every object (so the objects as they are override
-    the grid's edits); without it only the grid is marched and
-    the objects are kept to say which one owns a grid hit. ``detail`` is the
+    minimum of the grid and the objects in ``objects`` (indices into the
+    trees: the ones the grid doesn't hold, ``Scene.analytic_objects``; None
+    for every object); without it only the grid is marched. Either way every
+    object is kept to say which one owns a grid hit. ``detail`` is the
     factor of the store's detail layer (``grid_store.GridDetail``), 1 without one."""
     lo: tuple
     hi: tuple
@@ -157,6 +158,7 @@ class SceneGrid:
     res: tuple = (256, 256, 256)
     analytic: bool = False
     detail: int = 1
+    objects: tuple = None
 
     @property
     def tap(self) -> float:
@@ -485,13 +487,17 @@ class SceneLayout:
         children. ``unbounded`` lists the objects with no finite bounds.
 
         With a scene grid: the first ``n_nodes`` rows (root 0) and the first
-        ``n_unbounded`` entries are what is marched (the grid, plus every
-        object when ``grid.analytic``); after them follows a tree over the
+        ``n_unbounded`` entries are what is marched (the grid, plus the
+        objects beside it when ``grid.analytic``); after them follows a tree over the
         objects alone (root ``resolve_root``, -1 if none, and ``n_resolve_unb``
         unbounded ones), the point query that says which object owns a grid hit."""
         march = list(range(len(self.trees)))
         if self.grid is not None:
-            march = (march if self.grid.analytic else []) + [self.grid_obj]
+            if not self.grid.analytic:
+                march = []
+            elif self.grid.objects is not None:
+                march = [int(i) for i in self.grid.objects if 0 <= int(i) < len(self.trees)]
+            march = march + [self.grid_obj]
         rows: list = []
 
         def build(ids):
@@ -1273,7 +1279,9 @@ fn sample_scene_grid(p: vec3<f32>, gmin: vec3<f32>, gmax: vec3<f32>, gsize: vec3
                      res: vec3<i32>, detail: i32) -> f32 {
     if (all(p >= gmin) && all(p <= gmax)) {
         let gp = (p - gmin) / gsize * (vec3<f32>(res) - 1.0);
-        let base = floor(gp);
+        // The cell holding p, the last one for a point on the top faces: no weight, however
+        // small, then falls on a sample past the grid.
+        let base = clamp(floor(gp), vec3<f32>(0.0), vec3<f32>(res) - 2.0);
         if (detail > 1) {
             let cells = res - vec3<i32>(1);
             let c = clamp(vec3<i32>(base), vec3<i32>(0), cells - vec3<i32>(1));
@@ -1285,8 +1293,9 @@ fn sample_scene_grid(p: vec3<f32>, gmin: vec3<f32>, gmax: vec3<f32>, gsize: vec3
                 return scene_grid_brick(at, n1, (gp - vec3<f32>(c)) * f32(detail));
             }
         }
-        var f = gp - base;
-        f = f * f * (3.0 - 2.0 * f);
+        // Plain trilinear, the interpolant every other reader of a grid uses (GridSDF, the
+        // exporter's marching cubes, the simplifier): the surface drawn is the surface exported.
+        let f = gp - base;
         let b = vec3<i32>(base);
         let c00 = mix(scene_grid_fetch(b, res), scene_grid_fetch(b + vec3<i32>(1, 0, 0), res), f.x);
         let c10 = mix(scene_grid_fetch(b + vec3<i32>(0, 1, 0), res), scene_grid_fetch(b + vec3<i32>(1, 1, 0), res), f.x);
@@ -1329,8 +1338,9 @@ fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 # A grid hit (the resolving trip, #143): the nearest object by its own
 # field owns it, found by a point query over the objects' own tree (root
 # C[37]; the C[38] unbounded ones follow the marched ones in UNB). Its normal
-# is a central difference a voxel wide (P[b + 12]) of what the march saw
-# there: the grid, and with an analytic layer (C[39]) the objects too.
+# is a central difference a voxel wide (P[b + 12]) of the grid: the objects
+# marched beside it (an analytic layer, C[39]) are not in it, and a hit of
+# theirs takes their own normal.
 _HIT_GRID = """
 fn resolve_point(p: vec3<f32>) -> vec2<f32> {{
     var best = 1e30;
@@ -1371,9 +1381,7 @@ fn hit_owner(id: u32, p: vec3<f32>) -> u32 {{
 }}
 
 fn grid_tap_field(p: vec3<f32>) -> f32 {{
-    var d = scene_grid_obj(p, OBJ[GRID_OBJ].y);
-    if (C[39] > 0.5) {{ d = min(d, resolve_point(p).x); }}
-    return d;
+    return scene_grid_obj(p, OBJ[GRID_OBJ].y);
 }}
 
 fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
@@ -1871,7 +1879,7 @@ fn march(ro: vec3<f32>, rd: vec3<f32>, tile_base: i32) -> vec2<f32> {{
         }}
         // |d|: a ray inside glass sees a negative field. A sign change since the last
         // sample means the surface lies between them (a field that overestimates distance,
-        // as a scene grid's smoothstep-trilinear samples or a mesh's, can step over it, and
+        // as a mesh's samples or an edited scene grid's, can step over it, and
         // |d| would carry the ray on through the solid): close in on it by secant steps,
         // the last taken as the hit (Scene.render_raytrace_sample, issues #127/#132).
         if (r.y >= 0.0) {{ hit_id = r.y; }}

@@ -750,7 +750,8 @@ Differences, all known:
   0.008 (shelled box), mostly a diagonal grain on Taichi's grid-shaded faces that the analytic
   render doesn't have. Differences kept: when the grid wins a step with the analytic layer on,
   Taichi keeps the owner of the last step an object won; WGSL asks the point query.
-  The grid's smoothstep-trilinear samples overestimate distance a little (gradient up to ~1.5), so the
+  An edited grid can overestimate distance a little (its samples were smoothstep-trilinear until the
+  lookup became plain trilinear, the interpolant `GridSDF` and the exporter use), so the
   path tracer's `|d|` march (which must work inside glass) also takes a sign change between steps as a
   hit; without it a step past the surface carried the ray through the solid. The golden scenes
   `grid_*` and `sdf_cache_composite` goldens are WGSL renders (as every golden is since 0.2.0):

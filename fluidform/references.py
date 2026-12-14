@@ -14,7 +14,6 @@ class References(GeometryObject):
     # build volume when it has none (an unclipped RefPlane). The distance
     # itself is each class's IR node (ir/from_objects.py).
     direct_sdf = True
-
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bakeable = False  # visual guides, not baked geometry

@@ -34,10 +34,10 @@ def _trees(scene, only=None):
 
 def grid_values(grid, gmin, gmax, pts, detail=None):
     """The renderer's grid lookup on NumPy: the baked ``grid`` (an (n, n, n)
-    array over the box ``gmin..gmax``) at each row of ``pts``, smoothstep-
-    trilinear inside the box, the distance to the box (+ 0.1) outside it, and
-    100 for a neighbour fetched past the last index (as the WGSL
-    ``scene_grid_fetch``). With ``detail`` (a ``grid_store.GridDetail``) a
+    array over the box ``gmin..gmax``) at each row of ``pts``, trilinear
+    inside the box (a point on a top face in the last cell, so every sample
+    read is in the grid), the distance to the box (+ 0.1) outside it (as
+    the WGSL ``sample_scene_grid``). With ``detail`` (a ``grid_store.GridDetail``) a
     point in a cell that has a brick is plain trilinear in the brick."""
     gmin = np.asarray(gmin, np.float64)
     gmax = np.asarray(gmax, np.float64)
@@ -49,9 +49,8 @@ def grid_values(grid, gmin, gmax, pts, detail=None):
     out[~inside] = np.linalg.norm(np.maximum(q, 0.0), axis=1) + 0.1
     p = pts[inside]
     gp = (p - gmin) / (gmax - gmin) * (res - 1.0)
-    base = np.floor(gp)
-    f = gp - base
-    f = (f * f * (3.0 - 2.0 * f)).astype(np.float32)
+    base = np.clip(np.floor(gp), 0.0, res - 2.0)
+    f = (gp - base).astype(np.float32)
     b = base.astype(np.int64)
 
     def fetch(di, dj, dk):
@@ -181,17 +180,24 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rend
     """The scene's SDF on the grid ``origin + (i, j, k) * step``: the objects'
     union, or with ``rendered=True`` the field as the renderer marches it,
     which includes the baked grid's edits (offset, shell, smoothen,
-    booleans): the grid when the cache is on, min()ed with the objects'
-    union when there are non-bakeable objects (or instead of the grid, with
-    the cache off). With ``with_ids`` also the index in ``scene.objects`` of
+    booleans): the grid when the cache is on, min()ed with the union of the
+    objects the grid doesn't hold (``Scene.analytic_objects``), or the
+    objects' union instead of the grid with the cache off. With ``with_ids`` also the index in ``scene.objects`` of
     the object with the lowest value at each sample (-1 where there is
     none); returns ``(distance, ids)``. ``only``: the indices in
     ``scene.objects`` to sample (their union; references included), instead
     of every enabled object."""
     use_grid = rendered and scene.has_grid_edits
     cache = bool(int(scene.use_sdf_cache))
-    analytic = not use_grid or scene.has_analytic_objects or not cache
-    trees, idx = _trees(scene, only) if (analytic or with_ids) else ([], [])
+    beside = None        # with the grid: only the objects it doesn't hold
+    if use_grid and cache and only is None:
+        beside = [i for i in scene.analytic_objects()
+                  if getattr(scene.objects[i], "enabled", True) and not isinstance(scene.objects[i], References)]
+    analytic = not (use_grid and cache) or bool(beside)
+    if with_ids or beside is None:
+        trees, idx = _trees(scene, only)
+    else:
+        trees, idx = _trees(scene, beside) if beside else ([], [])
     nx, ny, nz = (int(s) for s in shape)
     total = nx * ny * nz
     o = np.asarray(origin, np.float64)
@@ -217,6 +223,10 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rend
             d, ids = _evaluate_points(scene, trees, idx, points(), backend, with_ids)
         if not analytic:
             d[:] = 1e10      # only the ids were wanted
+        elif beside is not None and with_ids:
+            # The ids came from every object; the distance beside the grid is only
+            # that of the objects the grid doesn't hold.
+            d = sample_grid(scene, origin, step, shape, backend, only=beside).reshape(-1)
     else:
         d, ids = np.full(total, 1e10, np.float32), None
     if with_ids and ids is None:
