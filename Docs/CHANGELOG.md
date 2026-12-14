@@ -14,7 +14,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
   nothing. The files are byte for byte the ones written without a domain. `domain.sdf` is the field as a
   read-only array and `domain.value(points)` interpolates it. A domain is a snapshot: reading it after the
   scene changed (an object moved or switched off, a grid edit) raises `ValueError`. Material groups and the
-  blocks of a large grid are kept the same way. `Tests/test_sampled_domain.py`. The analyses
+  blocks of a large grid are kept the same way. Measured on a gyroid cube at 256³, STL + 3MF + mesh: 7.6 s
+  to 5.5 s on NumPy; no measurable change with a GPU, where sampling is already a few hundredths of a
+  second. `Tests/test_sampled_domain.py`. The analyses
   (`SceneVoxelizer`, the feature-size check, `analyse_lattice`, `physics.voxelise`) do not take a domain
   yet: they sample at cell centres over other boxes.
 - **CPU grid sampling no longer builds every point at once.** `scene_sampling.sample_grid` on NumPy made the

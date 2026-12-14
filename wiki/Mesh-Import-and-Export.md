@@ -174,7 +174,7 @@ The files are byte for byte what the exports write without a domain. `resolution
 - **Memory.** A domain keeps what the exports ask for: 4 bytes a sample, so 64 MB for a 256³ grid, and one such array per material for a multi-material export. A grid meshed in blocks keeps the blocks near the surface. `domain.clear()` frees the samples.
 - **A domain is a snapshot.** It belongs to the scene as it was when the domain was made. After an object moves, is added or is switched off, or after a grid edit, an export given the old domain raises `ValueError`. Make a new one.
 
-The saving is the sampling time, which matters without a GPU (seconds per export at 256³ on NumPy) and little with one. Meshing, simplification and writing are done per file as before.
+The saving is the sampling time of the second and later exports. Without a GPU that is about a second per export of a gyroid cube at 256³ (three exports: 7.6 s without a domain, 5.5 s with one, on a 4-core Mac mini). With a GPU, sampling is a few hundredths of a second and the saving is not measurable. Meshing, simplification and writing are done per file as before.
 
 ## Exporting STEP
 
