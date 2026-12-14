@@ -13,6 +13,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
   4% more triangles. The tolerance guarantee is unchanged (stopping sooner only collapses fewer edges).
   `min_fraction=0.002`, or `with mesh_simplify.stopping(0.002):` round an export, gives the old meshes;
   build records keep the value (`simplify_min_fraction`), and records from before rebuild with 0.002.
+- **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
+  bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
+  `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
+  once per candidate direction. On a 256-cell gyroid and Schwarz P lattice the feature-size check goes
+  from 60 s to 11 s, and a 50-direction orientation search from 5.4 s to 0.38 s on the CPU (2.6 s to
+  1.1 s with a GPU). Results are bitwise identical.
+- **Optional `edt` extra.** `pip install "fluidform[edt]"` adds the `edt` package (LGPL-3.0-or-later,
+  optional only) for the Euclidean distance transforms of `FeatureSizeChecker` and `analyse_lattice`
+  (`fluidform/_edt.py`); without it scipy's run as before. With it the lattice feature-size check takes
+  2.2 s. `analyse_lattice` gains about 10%: most of its time is the nearest-centre transform, which needs
+  scipy's indices. On unit voxels (`analyse_lattice`) the distances are bitwise scipy's; on anisotropic
+  voxels they are float32, within about 1e-7 relative.
 - **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
   (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
   being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
