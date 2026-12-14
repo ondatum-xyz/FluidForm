@@ -126,7 +126,7 @@ Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None,
 | `enable_slicing` | `True` | Enable the slice planes; see [Rendering Modes](Rendering-Modes.md) |
 | `sdf_cache` | `False` | Render from a baked voxel grid of the scene; see [Performance](Performance.md) |
 
-The constructor also accepts `rt_enabled`, `cell_lists`, `verbose` and `backend`. They are kept so that older scripts still run and have no effect in this version (`backend` accepts only `"wgsl"`).
+The constructor also accepts `rt_enabled`, `cell_lists`, `verbose` and `backend`. They are kept so that older scripts still run and have no effect in this version (`backend` accepts only `"wgsl"`). Passing `rt_enabled` or `cell_lists` raises a `DeprecationWarning`: they will be removed.
 
 The methods used most often:
 

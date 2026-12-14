@@ -59,19 +59,28 @@ _EXPORTS = {
     **{n: "production" for n in (
         "ProductionReport", "ProductionOptimisation", "check_production", "optimise_for_production")},
     # Export and analysis
-    "MarchingCubes": "marching_cubes", "SceneVoxelizer": "voxelizer",
+    "MarchingCubes": "marching_cubes", "SceneVoxeliser": "voxelizer", "SampledDomain": "sampled_domain",
     "PrintabilityAnalyser": "printability", "PrintabilityReport": "printability",
     "FeatureSizeChecker": "printability", "FeatureSizeReport": "printability",
     "analyse_lattice": "lattice_metrics", "LatticeReport": "lattice_metrics",
     "SizeStats": "lattice_metrics",
     # Runtime
-    "init": "_runtime", "enable_console_logging": "_runtime",
+    "enable_console_logging": "_runtime",
 }
 
 __all__ = sorted(_EXPORTS) + ["__version__"]
 
+# Old public name -> (submodule, new name). They resolve with a DeprecationWarning
+# until 1.0 and are not in __all__.
+_RENAMED = {"SceneVoxelizer": ("voxelizer", "SceneVoxeliser")}
+
 
 def __getattr__(name):
+    if name in _RENAMED:
+        module, new = _RENAMED[name]
+        warnings.warn(f"fluidform.{name} is deprecated and will be removed in 1.0; use fluidform.{new}",
+                      DeprecationWarning, stacklevel=2)
+        return getattr(importlib.import_module(f".{module}", __name__), new)
     module = _EXPORTS.get(name)
     if module is None:
         raise AttributeError(f"module 'fluidform' has no attribute {name!r}")
@@ -84,7 +93,7 @@ def __dir__():
     return sorted(set(globals()) | set(_EXPORTS))
 
 
-# --- Deprecated CamelCase module names (renamed in 0.2.0) --------------------
+# --- Deprecated CamelCase module names (renamed in 0.2.0, removed in 1.0) ----
 # A meta-path finder rather than shim files: on case-insensitive filesystems
 # (macOS, Windows) ``Field.py`` and ``field.py`` can't both exist.
 _LEGACY_MODULES = {
@@ -124,7 +133,7 @@ class _LegacyFinder(importlib.abc.MetaPathFinder):
         if new is None:
             return None
         warnings.warn(
-            f"'{fullname}' is deprecated; import from 'fluidform' or "
+            f"'{fullname}' is deprecated and will be removed in 1.0; import from 'fluidform' or "
             f"'fluidform.{new}' instead", DeprecationWarning, stacklevel=2)
         return importlib.util.spec_from_loader(fullname, _AliasLoader(f"{prefix}{new}"))
 

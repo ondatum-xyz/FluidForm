@@ -38,7 +38,7 @@ import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import __version__
+from . import __version__, extensions
 from .vec import Vec
 
 log = logging.getLogger("fluidform")
@@ -167,7 +167,7 @@ def _unsavable_reason(obj, n_calls=None) -> Optional[str]:
     cls = obj.__class__.__name__
     if cls in _SKIP_CLASSES:
         return f"{cls} objects cannot be serialised"
-    if cls not in _PRIMITIVE_ATTRS:
+    if cls not in _PRIMITIVE_ATTRS and extensions.object_type(cls) is None:
         return f"unknown primitive class '{cls}'"
     if "SDF" in vars(obj):
         return "it has an .SDF function of its own"
@@ -199,7 +199,13 @@ def can_save(obj) -> bool:
 
 def _serialise_attrs(obj) -> Dict[str, Any]:
     attrs = {}
-    for attr in _PRIMITIVE_ATTRS.get(obj.__class__.__name__, []):
+    cls = obj.__class__.__name__
+    if cls in _PRIMITIVE_ATTRS:
+        names = _PRIMITIVE_ATTRS[cls]
+    else:                                   # a library's type (fluidform.extensions)
+        t = extensions.object_type(cls)
+        names = t.attrs if t is not None else ()
+    for attr in names:
         val = getattr(obj, attr, None)
         if val is None:
             continue
@@ -597,6 +603,10 @@ def _make_obj(cls_name: str, attrs: Dict[str, Any]):
     }
 
     factory = class_map.get(cls_name)
+    if factory is None and cls_name:
+        t = extensions.object_type(cls_name)            # a library's type (fluidform.extensions)
+        if t is not None:
+            factory = lambda: t.factory(dict(attrs))   # noqa: E731
     if factory is None:
         warnings.warn(f"[SceneIO] Cannot deserialise '{cls_name}' — skipped.")
         return None

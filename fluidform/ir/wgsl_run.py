@@ -8,11 +8,17 @@ field (``analysis.guard_values``).
 
 Programs are cached by ``structural_key``: changing a
 value rewrites the parameter buffer and reuses the pipelines.
+
+Point evaluation and grid sampling share a few work buffers per device
+(:class:`_WorkBuffers`) instead of making new ones on every call; see there
+for how much they hold and :func:`release_buffers` to free them.
 """
 from __future__ import annotations
 
 import dataclasses
+import threading
 import time
+import weakref
 
 import numpy as np
 
@@ -25,6 +31,8 @@ _WORKGROUP = 64
 
 _device = None
 _cache: dict[tuple, "WgslProgram"] = {}
+_work: "weakref.WeakKeyDictionary[object, _WorkBuffers]" = weakref.WeakKeyDictionary()
+_work_lock = threading.Lock()
 
 
 def available() -> bool:
@@ -90,6 +98,11 @@ def _use_dxc():
 def _get_device():
     global _device
     if _device is None:
+        import os
+        if os.environ.get("FLUIDFORM_NO_GPU", "").strip().lower() not in ("", "0", "false"):
+            # Run as a machine with no adapter does (NumPy everywhere, no renderer):
+            # for testing the CPU path on a machine that has a GPU.
+            raise RuntimeError("no wgpu adapter (FLUIDFORM_NO_GPU is set)")
         import wgpu
         dxc_warning = _use_dxc()
         # WGPU_BACKEND_TYPE (Metal, Vulkan, D3D12) picks the backend. A machine
@@ -115,7 +128,7 @@ def _get_device():
 
 _EVAL_MAIN = """
 @group(0) @binding(0) var<storage, read> P: array<f32>;
-@group(0) @binding(1) var<storage, read> pts: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> pts: array<f32>;
 @group(0) @binding(2) var<storage, read_write> out: array<f32>;
 
 {sdf}
@@ -123,7 +136,9 @@ _EVAL_MAIN = """
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let i = gid.x;
     if (i >= arrayLength(&out)) {{ return; }}
-    out[i] = ir_sdf(pts[i].xyz, 0u);
+    // Points arrive packed, x y z per row (no vec4 padding to fill on the host).
+    let j = 3u * i;
+    out[i] = ir_sdf(vec3<f32>(pts[j], pts[j + 1u], pts[j + 2u]), 0u);
 }}
 """
 
@@ -170,6 +185,120 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>,
 
 # Cells per grid dispatch: the distance and owner buffers hold this many (64 MiB each).
 _GRID_CHUNK = 1 << 24
+
+
+def _pow2(n: int, floor: int = 1 << 12) -> int:
+    return max(floor, 1 << (int(n) - 1).bit_length())
+
+
+class _WorkBuffers:
+    """The work buffers point evaluation and grid sampling share on one device,
+    so a call doesn't make (and zero) new GPU buffers or a temporary readback
+    buffer each time.
+
+    - ``inp`` / ``out``: a point evaluation's packed xyz input and its distances,
+      bound to just the call's range. They grow in powers of two up to one
+      dispatch (``_EVAL_CHUNK`` points: 24 MiB and 8 MiB).
+    - ``dist`` / ``owner``: a grid's running union and owner ids, one dispatch's
+      worth of cells; they grow in powers of two up to ``_GRID_CHUNK`` cells
+      (64 MiB each).
+    - ``staging``: a mappable buffer every result is copied into and read from
+      in place (one map per readback), then copied once into the returned
+      array. It grows to the largest single readback: at most one grid chunk's
+      distances and owner ids, 128 MiB.
+
+    Memory policy: grow-only, and bounded by those chunk sizes however large
+    the grids or point sets get (bigger jobs go through in chunks): at most
+    about 40 MiB a device for point evaluation, and about 290 MiB once a full
+    grid chunk has been sampled with owner ids. Nothing is made until it is
+    first needed, and :func:`release_buffers` frees everything (the next call
+    makes what it needs again).
+
+    One lock per device serialises calls that use the buffers, from the write
+    of the input to the read of the result, so threads may share the device as
+    they could when each call made its own buffers (the GPU queue runs one
+    submission at a time either way).
+    """
+
+    def __init__(self, device):
+        import wgpu
+        self.device = device
+        self.lock = threading.RLock()
+        self._B = wgpu.BufferUsage
+        self._MAP_READ = wgpu.MapMode.READ
+        self.inp = self.out = self.staging = self.dist = self.owner = None
+
+    def _grow(self, name: str, nbytes: int, usage, limit: int):
+        buf = getattr(self, name)
+        if buf is None or buf.size < nbytes:
+            if buf is not None:
+                buf.destroy()
+            buf = self.device.create_buffer(size=min(_pow2(nbytes), max(limit, nbytes)), usage=usage)
+            setattr(self, name, buf)
+        return buf
+
+    def eval_buffers(self, n: int):
+        """(input, output) for ``n`` points (packed xyz in, one f32 out)."""
+        B = self._B
+        return (self._grow("inp", 12 * n, B.STORAGE | B.COPY_DST, 12 * _EVAL_CHUNK),
+                self._grow("out", 4 * n, B.STORAGE | B.COPY_SRC, 4 * _EVAL_CHUNK))
+
+    def grid_buffers(self, cells: int):
+        """(distance, owner) for ``cells`` cells of one dispatch."""
+        B = self._B
+        return (self._grow("dist", 4 * cells, B.STORAGE | B.COPY_SRC, 4 * _GRID_CHUNK),
+                self._grow("owner", 4 * cells, B.STORAGE | B.COPY_SRC, 4 * _GRID_CHUNK))
+
+    def read_into(self, encoder, *pairs) -> None:
+        """Finish ``encoder`` with copies of each ``(src, dst)`` pair's buffer
+        (its first ``dst.nbytes`` bytes) into the staging buffer, submit it,
+        map the staging buffer once and copy each result straight into ``dst``."""
+        B = self._B
+        total = sum(dst.nbytes for _, dst in pairs)
+        st = self._grow("staging", total, B.MAP_READ | B.COPY_DST, 8 * _GRID_CHUNK)
+        at = 0
+        for src, dst in pairs:
+            encoder.copy_buffer_to_buffer(src, 0, st, at, dst.nbytes)
+            at += dst.nbytes
+        self.device.queue.submit([encoder.finish()])
+        st.map_sync(self._MAP_READ, 0, total)
+        try:
+            view = st.read_mapped(0, total, copy=False)
+            at = 0
+            for _, dst in pairs:
+                dst[...] = np.frombuffer(view, dtype=dst.dtype, count=dst.size, offset=at)
+                at += dst.nbytes
+        finally:
+            st.unmap()
+
+    def release(self) -> None:
+        for name in ("inp", "out", "staging", "dist", "owner"):
+            buf = getattr(self, name)
+            if buf is not None:
+                buf.destroy()
+                setattr(self, name, None)
+
+
+def _work_buffers(device) -> _WorkBuffers:
+    """The device's shared :class:`_WorkBuffers` (made on first use)."""
+    wb = _work.get(device)
+    if wb is None:
+        with _work_lock:
+            wb = _work.get(device)
+            if wb is None:
+                wb = _work[device] = _WorkBuffers(device)
+    return wb
+
+
+def release_buffers() -> None:
+    """Free the work buffers point evaluation and grid sampling keep on each
+    device (see :class:`_WorkBuffers`); they are made again when next needed.
+    Compiled programs and their parameter buffers are kept."""
+    with _work_lock:
+        pools = list(_work.values())
+    for wb in pools:
+        with wb.lock:
+            wb.release()
 
 
 class WgslProgram:
@@ -228,37 +357,43 @@ class WgslProgram:
                 layout="auto", compute={"module": module, "entry_point": "main"})
         return self._grid_pipeline_
 
-    def _run(self, inp: np.ndarray, n_out: int, params=None) -> np.ndarray:
-        dev, wgpu = self.device, self._wgpu
+    def _run(self, pts: np.ndarray, out: np.ndarray, params=None) -> None:
+        """Distances at the packed float32 rows ``pts`` (n, 3), into ``out`` (n,)."""
+        dev = self.device
         params = self.params if params is None else params
         pipe = self._pipeline()
-        buf_in = dev.create_buffer_with_data(data=inp, usage=wgpu.BufferUsage.STORAGE)
-        buf_out = dev.create_buffer(size=4 * n_out,
-                                    usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
-        group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
-            {"binding": 0, "resource": {"buffer": params}},
-            {"binding": 1, "resource": {"buffer": buf_in}},
-            {"binding": 2, "resource": {"buffer": buf_out}},
-        ])
-        enc = dev.create_command_encoder()
-        cp = enc.begin_compute_pass()
-        cp.set_pipeline(pipe)
-        cp.set_bind_group(0, group)
-        cp.dispatch_workgroups((n_out + _WORKGROUP - 1) // _WORKGROUP)
-        cp.end()
-        dev.queue.submit([enc.finish()])
-        return np.frombuffer(dev.queue.read_buffer(buf_out), dtype=np.float32).copy()
+        n_out = len(out)
+        wb = _work_buffers(dev)
+        with wb.lock:
+            # The shared buffers, bound to just this call's range, so
+            # arrayLength(&out) is n_out.
+            buf_in, buf_out = wb.eval_buffers(n_out)
+            dev.queue.write_buffer(buf_in, 0, pts)
+            group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+                {"binding": 0, "resource": {"buffer": params}},
+                {"binding": 1, "resource": {"buffer": buf_in, "offset": 0, "size": 12 * n_out}},
+                {"binding": 2, "resource": {"buffer": buf_out, "offset": 0, "size": 4 * n_out}},
+            ])
+            enc = dev.create_command_encoder()
+            cp = enc.begin_compute_pass()
+            cp.set_pipeline(pipe)
+            cp.set_bind_group(0, group)
+            cp.dispatch_workgroups((n_out + _WORKGROUP - 1) // _WORKGROUP)
+            cp.end()
+            wb.read_into(enc, (buf_out, out))
 
     def evaluate(self, points, params=None) -> np.ndarray:
         """Signed distance at each row of ``points`` (N, 3), unguarded."""
-        pts = np.asarray(points, dtype=np.float32)
+        pts = np.ascontiguousarray(points, dtype=np.float32)
+        if pts.size == 0:
+            return np.empty(0, np.float32)
+        if pts.ndim != 2 or pts.shape[1] != 3:
+            raise ValueError(f"points must be (N, 3), got shape {pts.shape}")
         # A dispatch is at most 65535 workgroups (4.19M points): go in chunks.
         out = np.empty(len(pts), np.float32)
         for a in range(0, len(pts), _EVAL_CHUNK):
             part = pts[a:a + _EVAL_CHUNK]
-            padded = np.zeros((len(part), 4), np.float32)
-            padded[:, :3] = part
-            out[a:a + len(part)] = self._run(padded, len(part), params)
+            self._run(part, out[a:a + len(part)], params)
         return out
 
     def instance(self, node: n.Node) -> "WgslInstance":
@@ -315,7 +450,6 @@ def sample_grid_union(trees, labels, origin, step, shape, with_ids=False):
     its own point, and the running union stays on the GPU while every tree is
     folded in; only the result is read back (in chunks of ``_GRID_CHUNK`` cells).
     """
-    import wgpu
     nx, ny, nz = (int(s) for s in shape)
     total = nx * ny * nz
     dist = np.full(total, 1e10, np.float32)
@@ -333,9 +467,17 @@ def sample_grid_union(trees, labels, origin, step, shape, with_ids=False):
     cfg[4:7] = np.asarray(step, np.float64)
     cfg_u = cfg.view(np.uint32)
     cfg_u[8:11] = (nx, ny, nz)
-    size = min(chunk, total)
-    buf_d = dev.create_buffer(size=4 * size, usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
-    buf_i = dev.create_buffer(size=4 * size, usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
+    wb = _work_buffers(dev)
+    with wb.lock:
+        _grid_chunks(dev, wb, insts, pipes, labels, cfg, total, chunk, dist, ids)
+    return dist, ids
+
+
+def _grid_chunks(dev, wb, insts, pipes, labels, cfg, total, chunk, dist, ids):
+    """:func:`sample_grid_union`'s dispatches, with ``wb``'s lock held."""
+    import wgpu
+    cfg_u = cfg.view(np.uint32)
+    buf_d, buf_i = wb.grid_buffers(min(chunk, total))
     for start in range(0, total, chunk):
         count = min(chunk, total - start)
         groups = (count + _WORKGROUP - 1) // _WORKGROUP
@@ -356,11 +498,10 @@ def sample_grid_union(trees, labels, origin, step, shape, with_ids=False):
             cp.set_bind_group(0, group)
             cp.dispatch_workgroups(gx, gy)
             cp.end()
-        dev.queue.submit([enc.finish()])
-        dist[start:start + count] = np.frombuffer(dev.queue.read_buffer(buf_d, 0, 4 * count), np.float32)
-        if with_ids:
-            ids[start:start + count] = np.frombuffer(dev.queue.read_buffer(buf_i, 0, 4 * count), np.int32)
-    return dist, ids
+        pairs = [(buf_d, dist[start:start + count])]
+        if ids is not None:
+            pairs.append((buf_i, ids[start:start + count]))
+        wb.read_into(enc, *pairs)
 
 
 def _texture_data(materials):

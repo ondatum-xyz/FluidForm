@@ -57,7 +57,6 @@ class PointCloud(GeometryObject):
     # The scene box reads this class's bounds_min/bounds_max (see
     # GeometryObject.direct_sdf); the distance is the IR's PointSet.
     direct_sdf = True
-
     def __init__(self, max_points, center=(0, 0, 0), theme_color=(1, 1, 1), radius=0.1, **kwargs):
         kwargs.setdefault("color", theme_color)      # color= is the same thing as theme_color=
         super().__init__(**kwargs)

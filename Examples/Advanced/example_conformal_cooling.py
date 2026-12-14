@@ -849,7 +849,7 @@ def render(path, quick=False, samples=None, **params):
     top = s.Ht + s.t + s.lift
     camera = Camera(pos=(2.4 * s.A, 1.15 * top, 3.3 * s.Bz), target=(0.0, 0.45 * top, 0.0))
     scene = Scene(name="Conformal-Cooled Core Insert", res=res, camera=camera, objects=objects, headless=True,
-                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False, rt_enabled=False)
+                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False)
     scene.show_bbox = False
     scene.show_floor = False
     scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
@@ -871,7 +871,7 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, **params) -
           f"{s.d:.1f} mm under the surface, pitch {s.pitch:.1f} mm")
     return Scene(name="Conformal-Cooled Core Insert", res=res, camera=camera,
                  build_volume=build_volume, theme="Classic", show_controls=show_controls,
-                 objects=objects, headless=headless, rt_enabled=False)
+                 objects=objects, headless=headless)
 
 
 def export_stl(path, step=0.4, **params):
@@ -882,12 +882,15 @@ def export_stl(path, step=0.4, **params):
     objs, _ = build_insert(cutaway=False, machined=False, **params)
     body, lattice = objs[0], objs[1]
     lo, hi = map(np.asarray, body.sdf_bounds())
-    lo, hi = lo - 2 * step, hi + 2 * step
+    # Two and a half steps of margin: the half step keeps the faces that sit on round coordinates off
+    # the sample planes at the default step, where marching cubes would make slivers of them.
+    lo, hi = lo - 2.5 * step, hi + 2.5 * step
     shape = np.ceil((hi - lo) / step).astype(int) + 1
     axes = [lo[a] + step * np.arange(shape[a]) for a in range(3)]
     P = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
     d = np.concatenate([np.minimum(body.evaluate(P[i:i + 1_000_000]), lattice.evaluate(P[i:i + 1_000_000]))
                         for i in range(0, len(P), 1_000_000)]).astype(np.float32).reshape(shape)
+    d[np.abs(d) < 1e-6] = 1e-6       # a sample on a face is 0 on NumPy and +-1e-8 on the GPU: call both outside
     verts, faces, _, _ = measure.marching_cubes(d, 0.0, spacing=(step,) * 3)
     mesh = trimesh.Trimesh(verts + lo, faces[:, ::-1])
     mesh.export(path)

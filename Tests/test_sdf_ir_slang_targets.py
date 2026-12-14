@@ -136,7 +136,7 @@ def test_shapes():
 if __name__ == "__main__":
     if not T.available():
         print("  [SKIP] needs slangpy and its bundled compiler library")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     test_shapes()
     test_trees()
     test_scene()

@@ -6,10 +6,10 @@ colours, then provides numpy export and an interactive 3-D visualisation.
 
 Usage
 -----
-    from fluidform.voxelizer import SceneVoxelizer
+    from fluidform.voxelizer import SceneVoxeliser
 
-    vox = SceneVoxelizer(scene, resolution=128)
-    result = vox.voxelize()                           # voxelisation (the IR)
+    vox = SceneVoxeliser(scene, resolution=128)
+    result = vox.voxelise()                           # voxelisation (the IR)
     vox.show()                                        # a 3-D preview image
     vox.to_csv("output.csv")                          # x,y,z,r,g,b export
     vox.to_slice_png("slices/", axis='z')             # layer-by-layer PNGs
@@ -19,6 +19,7 @@ import logging
 
 import numpy as np
 from . import scene_sampling
+from ._deprecation import renamed_method, warn_renamed
 
 log = logging.getLogger("fluidform")
 
@@ -26,7 +27,7 @@ log = logging.getLogger("fluidform")
 _DEFAULT_COLOR = (0.7, 0.7, 0.7)   # GeometryObject's default colour
 
 
-class SceneVoxelizer:
+class SceneVoxeliser:
     """Voxelise a FluidForm Scene into a solid-fill grid with material colours.
 
     Parameters
@@ -82,7 +83,7 @@ class SceneVoxelizer:
         mx += pad
         return mn, mx
 
-    def voxelize(self):
+    def voxelise(self):
         """Run the voxelisation and colour lookup.
 
         Returns
@@ -128,6 +129,8 @@ class SceneVoxelizer:
         colors[solid & ~known] = _DEFAULT_COLOR
         log.info(f"[Voxelizer] Voxelised scene at {N}³ in {time.time() - t0:.2f}s")
         return self._finish(solid, ids, colors, N)
+
+    voxelize = renamed_method("voxelize", "voxelise")
 
     def _finish(self, solid, obj_ids, colors, N):
         self.solid, self.obj_ids, self.colors = solid, obj_ids, colors
@@ -301,3 +304,10 @@ class SceneVoxelizer:
                 ok = (qx >= 0) & (qx < size) & (qy >= 0) & (qy < size)
                 img[qy[ok], qx[ok]] = rgb[ok]
         return Image.fromarray(img)
+
+
+def __getattr__(name):
+    if name == "SceneVoxelizer":       # the old spelling, until 1.0
+        warn_renamed("SceneVoxelizer", "SceneVoxeliser")
+        return SceneVoxeliser
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -20,6 +20,10 @@ known answers.
 7  analyse() from parts: two materials in series stretch as springs in series;
    each voxel's safety factor uses its own part's yield; stresses scale with
    load; Gravity on a cantilever
+8  Pieces no face-to-face path joins to a support (specks of an under-resolved
+   lattice, a block hinged on an edge) are left out with a warning and counted
+   (``FEAResult.unsupported``); a load on one is said to be lost; a solve
+   that runs out of iterations on a thin wall says how many voxels thick it is
 
 Run:
     python Tests/run_tests.py issue114_s2_fea
@@ -224,6 +228,65 @@ def test_analyse():
         check("a part with no material is refused", True)
 
 
+def test_unsupported():
+    print("\n8  pieces no support holds")
+    import logging
+
+    class Capture(logging.Handler):
+        def __init__(self):
+            super().__init__()
+            self.lines = []
+
+        def emit(self, record):
+            self.lines.append(record.getMessage())
+
+    cap = Capture()
+    log = logging.getLogger("fluidform")
+    log.addHandler(cap)
+    try:
+        # A beam, plus a speck beside it and a block that touches the beam only along an edge.
+        solid = np.zeros((24, 8, 8), bool)
+        solid[:, 2:6, 2:6] = True
+        beam = solid.copy()
+        solid[10, 7, 7] = True                       # a speck
+        solid[4:8, 6:8, 0:2] = True                  # shares only the edge y = 6, z = 2 with the beam
+        grid = VoxelGrid(solid, (0, 0, 0), 1.0)
+        case = LoadCase().add(FixedSupport(lambda p: p[:, 0]), Force(lambda p: 24.0 - p[:, 0], (0, -10, 0)))
+        r = solve(grid, case.rasterise(grid), PLA)
+        ref = solve(VoxelGrid(beam, (0, 0, 0), 1.0), case.rasterise(VoxelGrid(beam, (0, 0, 0), 1.0)), PLA)
+        check("the loose pieces are counted and left out; the solve converges", r.converged and r.unsupported == 17,
+              f"{r.unsupported} voxels, {r.iterations} it")
+        check("the answer is the beam's alone", np.allclose(r.displacement, ref.displacement, atol=1e-9 + 1e-6 * ref.max_displacement)
+              and bool(np.isnan(r.von_mises[10, 7, 7])), f"{np.abs(r.displacement - ref.displacement).max():.1e}")
+        check("one warning, with the count, the pieces and the cell", len(cap.lines) == 1 and "17 of" in cap.lines[0]
+              and "2 piece(s)" in cap.lines[0] and "raise the resolution" in cap.lines[0], cap.lines)
+        check("the summary says so; a whole part reports none", "17 voxels not joined" in r.summary()
+              and ref.unsupported == 0 and "not joined" not in ref.summary())
+        cap.lines.clear()
+        # The load on a piece nothing holds: said, and the result is zero rather than a failed solve.
+        two = np.zeros((24, 4, 4), bool)
+        two[:8] = True
+        two[12:] = True
+        g2 = VoxelGrid(two, (0, 0, 0), 1.0)
+        r2 = solve(g2, case.rasterise(g2), PLA)
+        check("a loaded piece cut off from the support: left out with its load, nothing moves",
+              r2.unsupported == 12 * 16 and r2.max_displacement == 0.0 and r2.iterations == 0
+              and any("with the load on them" in m for m in cap.lines) and any("no load reaches" in m for m in cap.lines),
+              cap.lines)
+        cap.lines.clear()
+        cap.lines.clear()
+        # A wall one voxel thick that does not converge in the iterations given: the warning names the cause.
+        thin = np.zeros((40, 40, 6), bool)
+        thin[:, :, 3] = True
+        g3 = VoxelGrid(thin, (0, 0, 0), 0.5)
+        r3 = solve(g3, LoadCase().add(FixedSupport(lambda p: p[:, 0]), Force(lambda p: 20.0 - p[:, 0], (0, 0, -1))).rasterise(g3),
+                   PLA, max_iter=2, precondition="jacobi")
+        check("not converged on a one-voxel wall: the warning gives the wall's thickness in voxels",
+              not r3.converged and len(cap.lines) == 1 and "about 1 voxel(s) thick" in cap.lines[0], cap.lines)
+    finally:
+        log.removeHandler(cap)
+
+
 if __name__ == "__main__":
     test_element()
     test_patch()
@@ -232,6 +295,7 @@ if __name__ == "__main__":
     test_lame()
     test_solver()
     test_analyse()
+    test_unsupported()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

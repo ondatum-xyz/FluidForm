@@ -435,7 +435,7 @@ if __name__ == "__main__":
         import rendercanvas  # noqa: F401
     except Exception as e:
         print(f"  [SKIP] wgpu unavailable ({e})")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     test_sync()
     test_frame()
     test_input()

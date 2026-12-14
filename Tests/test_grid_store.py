@@ -25,6 +25,10 @@ renderer's grid sampler (Docs/plans/baked_grid_wgsl.md, step 1).
       render with the layer turned on after a first one is nearer the exact
       render, a grid edit drops the layer and the render after it is the plain
       grid's, and a layer past the memory limit is left out with a warning
+  S9  the lookup is plain trilinear (scipy's order-1 lookup), on the top faces too;
+      a plane needs no detail at factor 2, a small sphere keeps bricks
+  S10 a detail layer that can't fit the limit is given up from a sample of the cells
+  S11 sample_wgsl takes more points than one dispatch holds
 
 Run standalone:
     python Tests/test_grid_store.py
@@ -300,6 +304,85 @@ def test_scene_detail():
         check("a factor under 1 is refused", True)
 
 
+def test_interpolant():
+    print("S9-S11 the lookup is plain trilinear; a large sample; a layer that can't fit")
+    import time
+    from scipy import ndimage
+    g = sphere_grid()
+    rng = np.random.default_rng(5)
+    pts = LO + rng.random((20000, 3)) * (HI - LO)
+    idx = ((pts - LO) / (HI - LO) * (N - 1)).T
+    want = ndimage.map_coordinates(g.astype(np.float64), idx, order=1)
+    got = grid_values(g, LO, HI, pts)
+    e = float(np.abs(got - want).max())
+    check("grid_values is plain trilinear (scipy's order-1 lookup), as GridSDF and the exporter read a grid",
+          e < 1e-5, f"max {e:.1e}")
+    top = pts.copy()
+    top[:, 0] = HI[0]                                  # on the top face: the last cell, no sample past the grid
+    e = float(np.abs(grid_values(g, LO, HI, top)
+                     - ndimage.map_coordinates(g.astype(np.float64), ((top - LO) / (HI - LO) * (N - 1)).T, order=1)).max())
+    check("a point on the top face reads the face's samples", e < 1e-5, f"max {e:.1e}")
+    # A plane is trilinear's own: the grid alone is exact, so a detail layer has nothing to add at any factor.
+    axes = [np.linspace(LO[a], HI[a], N) for a in range(3)]
+    x, y, z = np.meshgrid(*axes, indexing="ij")
+    nrm = np.array([0.36, 0.48, 0.8])
+    plane = lambda p: (np.asarray(p, np.float64) @ nrm + 0.3).astype(np.float32)
+    pg = (x * nrm[0] + y * nrm[1] + z * nrm[2] + 0.3).astype(np.float32)
+    e = float(np.abs(grid_values(pg, LO, HI, pts) - plane(pts)).max())
+    flat = bake_detail(pg, LO, HI, 2, plane)
+    check("a plane: the grid's lookup is exact and factor 2 keeps no bricks", e < 1e-5 and len(flat.bricks) == 0,
+          f"max {e:.1e}, {len(flat.bricks)} bricks")
+    # A sphere two cells across: the grid misses it between samples, and factor 2 now says so. (The
+    # lookup used to be smoothstep-weighted, which agrees with trilinear at the midpoints factor 2
+    # samples, so the test found no error there although the lookup was up to 0.17 of a voxel off.)
+    small = lambda p: (np.linalg.norm(np.asarray(p, np.float64) - CENTRE, axis=1) - 0.17).astype(np.float32)
+    sg = small(np.stack([x, y, z], -1).reshape(-1, 3)).reshape(N, N, N)
+    d2 = bake_detail(sg, LO, HI, 2, small)
+    near = CENTRE + rng.normal(size=(4000, 3)) * 0.1
+    near = near[np.abs(small(near)) < 0.01]
+    e0 = float(np.abs(grid_values(sg, LO, HI, near) - small(near)).max())
+    e1 = float(np.abs(grid_values(sg, LO, HI, near, d2) - small(near)).max())
+    check("a small sphere: factor 2 keeps bricks and the lookup at the surface is nearer the field",
+          len(d2.bricks) > 0 and e1 < 0.6 * e0, f"{len(d2.bricks)} bricks, max error {e0:.2e} -> {e1:.2e}")
+
+    # A lattice through every cell can't fit a small limit: given up from a sample of the cells.
+    calls = []
+
+    def gyroid(p):
+        p = np.asarray(p, np.float64) * 40.0
+        calls.append(len(p))
+        return ((np.sin(p[:, 0]) * np.cos(p[:, 1]) + np.sin(p[:, 1]) * np.cos(p[:, 2])
+                 + np.sin(p[:, 2]) * np.cos(p[:, 0])) * 0.02).astype(np.float32)
+    gg = gyroid(np.stack([x, y, z], -1).reshape(-1, 3)).reshape(N, N, N)
+    calls.clear()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        t = time.perf_counter()
+        out = bake_detail(gg, LO, HI, 4, gyroid, max_bytes=200_000)
+        t_small = time.perf_counter() - t
+    early = sum(calls)
+    calls.clear()
+    full = bake_detail(gg, LO, HI, 4, gyroid, max_bytes=1 << 30)
+    check("past the limit: left out with a warning that gives the estimate",
+          out is None and len(w) == 1 and "about" in str(w[0].message), f"{[str(m.message)[:90] for m in w]}")
+    check("found from a sample: under a third of the full bake's evaluations",
+          full is not None and early * 3 < sum(calls), f"{early:,} against {sum(calls):,} points, {t_small:.2f} s")
+
+    if not wgsl_run.available():
+        print("  [SKIP] wgpu not available: sample_wgsl over one dispatch")
+        return
+    store = GridStore((N, N, N))
+    store.set(g)
+    lo32, hi32 = LO.astype(np.float32), HI.astype(np.float32)
+    many = (LO + np.random.default_rng(9).random((4_300_000, 3)) * (HI - LO)).astype(np.float32)
+    got = store.sample_wgsl(many, lo32, hi32)          # over 65,535 groups of 64: it used to fail
+    pick = np.r_[0:2000, 3_999_000:4_001_000, len(many) - 2000:len(many)]
+    e = float(np.abs(got[pick] - grid_values(g, lo32, hi32, many[pick])).max())
+    check("sample_wgsl takes 4.3M points in one call (over one dispatch), in order", len(got) == len(many) and e < 1e-4,
+          f"max {e:.1e}")
+    check("and none", len(store.sample_wgsl(np.zeros((0, 3), np.float32), lo32, hi32)) == 0)
+
+
 if __name__ == "__main__":
     test_store()
     test_scene()
@@ -307,6 +390,7 @@ if __name__ == "__main__":
     test_detail()
     test_wgsl_detail()
     test_scene_detail()
+    test_interpolant()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

@@ -149,7 +149,7 @@ if __name__ == "__main__":
             raise RuntimeError("no working slangpy device")
     except Exception as e:
         print(f"  [SKIP] needs slangpy and a target compiler ({type(e).__name__}: {e})")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     all_trees = trees()
     test_translation(all_trees)
     test_backends(all_trees)

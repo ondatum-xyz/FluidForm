@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "Tests"))
 
 # Suites that render or evaluate on wgpu but carry no gpu tag.
 _WGSL_PREFIXES = ("wgsl_", "wgpu_")
-_SKIP_TAGS = {"slow", "macos", "timing"}
+_SKIP_TAGS = {"slow"}
 
 
 def gpu_suites() -> list[str]:

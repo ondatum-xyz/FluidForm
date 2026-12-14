@@ -29,7 +29,7 @@ from fluidform.geometry_object import Material
 from fluidform.marching_cubes import MarchingCubes
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene, BuildVolume
-from fluidform.voxelizer import SceneVoxelizer
+from fluidform.voxelizer import SceneVoxeliser
 
 # ---------------------------------------------------------------------------
 # ANSI helpers / assert harness
@@ -183,8 +183,8 @@ def test_to_slice_png_count():
     scene = _make_scene([sphere])
 
     N = 16
-    vox = SceneVoxelizer(scene, resolution=N)
-    vox.voxelize()
+    vox = SceneVoxeliser(scene, resolution=N)
+    vox.voxelise()
 
     with tempfile.TemporaryDirectory() as tmpdir:
         written = vox.to_slice_png(tmpdir, axis='z')
@@ -207,8 +207,8 @@ def test_to_numpy_rgba_shape_dtype():
     scene = _make_scene([sphere])
 
     N = 16
-    vox = SceneVoxelizer(scene, resolution=N)
-    vox.voxelize()
+    vox = SceneVoxeliser(scene, resolution=N)
+    vox.voxelise()
 
     rgba = vox.to_numpy_rgba()
 

@@ -8,6 +8,7 @@ import time as _time
 import math as _math
 import warnings as _warnings
 
+from ._deprecation import renamed_argument as _renamed_argument
 from .geometry_object import Material, GeometryObject
 from .references import References, _srgb_to_linear
 from .assets.themes import themes
@@ -585,22 +586,27 @@ class Scene:
         objects: The objects to draw.
         field: A point-cloud field (`PointCloudField`).
         headless: Create no window; for scripts that render images or export.
-        rt_enabled: Kept for old scripts; ignored.
+        rt_enabled: Deprecated and ignored; passing it warns. It will be removed.
         material_selection: Allow Ctrl+click picking and material editing.
         enable_slicing: Enable the slice planes.
         sdf_cache: Render from a baked voxel grid of the scene.
         grid_detail: Refinement factor of the baked grid's detail layer (1 is off).
-        cell_lists: Kept for old scripts; ignored.
+        cell_lists: Deprecated and ignored; passing it warns. It will be removed.
         verbose: Kept for old scripts; ignored.
         backend: Kept for old scripts: ``"wgsl"`` is the only renderer.
         render_mode: ``"low"`` (opaque, direct light only) or ``"full"``
             (the path-traced look).
     """
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=False, verbose=False, backend=None, render_mode="low"):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=None, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=None, verbose=False, backend=None, render_mode="low"):
         # render_mode : "low" (the default: the low-resolution look, opaque,
         #               unreflective, direct light only) or "full" (the path-traced
         #               look); see the render_mode property.
         self.render_mode = render_mode
+        for _name, _value in (("rt_enabled", rt_enabled), ("cell_lists", cell_lists)):
+            if _value is not None:
+                import warnings
+                warnings.warn(f"Scene({_name}=...) does nothing and will be removed: leave it out.",
+                              DeprecationWarning, stacklevel=2)
         # backend : kept for old scripts: the only renderer is "wgsl" (the WGSL path
         #           tracer in a wgpu window, fluidform/viewer.py); "taichi" raises.
         #           A headless scene renders on it too (render(), precompile(),
@@ -1003,9 +1009,6 @@ class Scene:
         # grows the surface (offset, shell), so it isn't clipped at the
         # grid's edge. 0 for a plain bake.
         self._grid_pad = 0.0
-        # 1 when the scene contains non-bakeable objects, which the renderer
-        # evaluates alongside the grid. Set in sync_objects_to_gpu.
-        self.has_analytic_layer = 0
 
         # SDF voxel grid — dense 256³ (RISC Phase 2/3 operators), held on the
         # CPU (bakes, edits, exports; the WGSL renderer uploads it). See grid_store.py.
@@ -1049,14 +1052,24 @@ class Scene:
 
     # ── SDF grid baking ───────────────────────────────────────────────────────
 
+    def grid_objects(self):
+        """Indices in ``self.objects`` of the objects a bake puts in the SDF
+        grid: the enabled ones that are ``bakeable``. The renderer and
+        ``sample_grid(rendered=True)`` evaluate the others beside the grid
+        (``analytic_objects``), and grid edits don't act on those."""
+        return tuple(i for i, o in enumerate(self.objects)
+                     if getattr(o, "enabled", True) and getattr(o, "bakeable", True))
+
     def bake_sdf_grid(self):
         """(Re)bake the SDF grid from scratch over the current grid bounds:
-        the objects' IR on NumPy, exact (unguarded) distances. Grid edits
-        (offset, shell, smoothen) read the grid as distances."""
+        the IR of the bakeable objects (``grid_objects``) on NumPy, exact
+        (unguarded) distances. Grid edits (offset, shell, smoothen) read
+        the grid as distances."""
         gmin = np.asarray(self.grid_bounds_min, np.float64)
         gsize = np.asarray(self.grid_size, np.float64)
         res = tuple(self.grid_res)
-        self.grid_store.set(scene_sampling.sample_grid(self, gmin, gsize / (np.array(res) - 1.0), res))
+        self.grid_store.set(scene_sampling.sample_grid(self, gmin, gsize / (np.array(res) - 1.0), res,
+                                                       only=self.grid_objects()))
         if self._grid_detail > 1:
             self.bake_grid_detail()
 
@@ -1064,7 +1077,7 @@ class Scene:
         """Bake the grid's detail layer (``grid_detail``) from the objects, over the grid as just baked."""
         from . import grid_store
         gmin, gmax = self.grid_bounds()
-        trees, idx = scene_sampling._trees(self)
+        trees, idx = scene_sampling._trees(self, self.grid_objects())
         # A sampled cell has a corner within a cell diagonal of the surface, so the union is under two
         # diagonals anywhere in it: an object whose box is further than that is not the nearest there.
         reach = 2.0 * float(np.linalg.norm((gmax - gmin) / (np.array(self.grid_res) - 1.0)))
@@ -1123,7 +1136,7 @@ class Scene:
         b_min = Vec(self.scene_aabb[0])
         b_max = Vec(self.scene_aabb[1])
 
-        # Inflate by 2 voxels worth — that's the trilinear-with-smoothstep
+        # Inflate by 2 voxels worth — that's the trilinear lookup's
         # reach, so any sample point inside the scene box has 8 valid grid
         # neighbours to interpolate from.  Anything larger wastes resolution.
         extent = b_max - b_min
@@ -1238,6 +1251,14 @@ class Scene:
             self._grid_dirty = True    # refit with room for the growth
         if self._grid_dirty:           # (a rebake drops any edits anyway)
             self._ensure_grid_clean(pad=grow)
+        if edit is not None and not self._grid_edits:
+            left = [o for i, o in enumerate(self.objects) if i in self.analytic_objects()
+                    and getattr(o, "enabled", True) and not isinstance(o, References)]
+            if left:
+                log.warning(f"[Scene.{edit}] WARNING: grid edits act on the baked objects only. "
+                            f"{len(left)} object(s) are not baked (a mesh or scan, a point cloud or fluid, a "
+                            f"lattice finer than the grid resolves) and stay as they are: "
+                            f"{', '.join(dict.fromkeys(type(o).__name__ for o in left))}.")
         if edit is not None:
             self._grid_edits.append(edit)
             self._edge_inside_before = self._grid_edge_inside_count()
@@ -1555,10 +1576,21 @@ class Scene:
 
     @property
     def has_analytic_objects(self) -> bool:
-        """True when any scene object is non-bakeable (fluids, references,
-        fine-period TPMS, meshes): the renderer then evaluates the objects
-        alongside the voxel grid sample."""
-        return any(not getattr(obj, 'bakeable', True) for obj in self.objects)
+        """True when some object is not bakeable (fluids, references,
+        fine-period TPMS, meshes): the renderer then evaluates those objects
+        beside the grid sample."""
+        return bool(self.analytic_objects())
+
+    @property
+    def has_analytic_layer(self) -> int:
+        """1 when the renderer evaluates objects beside the grid
+        (``has_analytic_objects``), else 0."""
+        return 1 if self.has_analytic_objects else 0
+
+    def analytic_objects(self):
+        """Indices in ``self.objects`` of the objects the SDF grid never
+        holds: the ones that aren't ``bakeable``."""
+        return tuple(i for i, o in enumerate(self.objects) if not getattr(o, "bakeable", True))
 
     def replace_objects(self, new_objects):
         """Swap the scene's object list and resync. Every object must have
@@ -1604,11 +1636,6 @@ class Scene:
         # Phase 8: signal render() to restart RT accumulation gracefully.
         self._scene_dirty = True
 
-        # has_analytic_layer tells the renderer whether to supplement the
-        # grid sample with the objects themselves (needed when non-bakeable
-        # refs/meshes/fluids are present).
-        has_analytic = self.has_analytic_objects
-        self.has_analytic_layer = 1 if has_analytic else 0
         # Default OFF: both render tiers trace reflection/refraction rays,
         # which amplify the SDF cache's trilinear-rounded box edges and
         # lattice ripples into visibly fuzzy surfaces — the analytic path's
@@ -1693,7 +1720,8 @@ class Scene:
 
     # ── Phase 12: Fluid Particle → SDF Export ────────────────────────────────
 
-    def freeze_fluid(self, fluid_system, filename=None, resolution=128, bounds=None):
+    @_renamed_argument("filename", "path")
+    def freeze_fluid(self, fluid_system, path=None, resolution=128, bounds=None):
         """Freeze a FluidSystem's current particle state into a static STL mesh.
 
         Evaluates the fluid's IR over a dense voxel grid, extracts the
@@ -1706,7 +1734,7 @@ class Scene:
             The spatial hash must have been built at least once (i.e. the
             simulation must have started).  Call ``fluid_system.grid.build(...)``
             beforehand if needed.
-        filename : str or None
+        path : str or None
             Output STL path.  Pass ``None`` to skip writing (mesh is returned).
         resolution : int
             Voxel grid resolution per axis (default 128).  Higher values give
@@ -1777,12 +1805,12 @@ class Scene:
                   "Consider enlarging the sampling bounds.")
 
         n_tris = len(faces)
-        if filename:
-            mesh.export(filename)
-            log.info(f"[freeze_fluid] Exported {n_tris:,} triangles → {filename}")
+        if path:
+            mesh.export(path)
+            log.info(f"[freeze_fluid] Exported {n_tris:,} triangles → {path}")
         else:
             log.info(f"[freeze_fluid] Mesh ready ({n_tris:,} triangles). "
-                  "Pass filename= to write STL.")
+                  "Pass path= to write STL.")
 
         return mesh
 
@@ -1790,7 +1818,7 @@ class Scene:
 
     def export_step(self, path: str, resolution: int = 128,
                     analytic: bool | str | None = None, record=False,
-                    tolerance: float | None = None, voxel: float | None = None) -> bool:
+                    tolerance: float | None = None, voxel: float | None = None, domain=None) -> bool:
         """Export the scene to a STEP (.step / .stp) file.
 
         Two export strategies are available:
@@ -1843,6 +1871,12 @@ class Scene:
                      far fewer faces for CAD to read.
         voxel      : float — sample spacing in mm for the tessellated mesh,
                      instead of ``resolution``.
+        domain     : SampledDomain — a grid of this scene and the samples
+                     already taken on it, for the tessellated path: given the
+                     domain an STL or 3MF export used, the scene isn't sampled
+                     again. ``resolution`` and ``voxel`` are then the domain's.
+                     The mixed path samples for itself (it meshes only the
+                     objects it can't write exactly).
         record     : bool or str — also write a build record
                      (``fluidform.build_record``): True for
                      ``<path>.build.json``, or a path.
@@ -1851,7 +1885,9 @@ class Scene:
         -------
         bool — True only if a STEP file with at least one solid was written.
         """
-        ok = self._export_step(path, resolution, analytic, tolerance, voxel)
+        if domain is not None:
+            resolution, voxel = domain.resolution, domain.voxel
+        ok = self._export_step(path, resolution, analytic, tolerance, voxel, domain)
         if ok and record:
             import os
             from .build_record import record_export
@@ -1877,7 +1913,7 @@ class Scene:
             if objects:
                 self.sync_objects_to_gpu()
 
-    def _export_step(self, path: str, resolution: int, analytic, tolerance=None, voxel=None) -> bool:
+    def _export_step(self, path: str, resolution: int, analytic, tolerance=None, voxel=None, domain=None) -> bool:
         from .step_writer import write_scene_step, step_unsupported_reason
 
         # Class name alone isn't enough: a Box with a subtraction() is still
@@ -1924,7 +1960,8 @@ class Scene:
 
         from .marching_cubes import MarchingCubes
         from .step_writer import write_mesh_step
-        mesh = MarchingCubes.mesh_scene(self, resolution, tolerance=tolerance, voxel=voxel)
+        mesh = MarchingCubes.mesh_scene(self, resolution, domain.printed_only if domain is not None else False,
+                                        tolerance=tolerance, voxel=voxel, domain=domain)
         if mesh is None:
             log.warning("[export_step] MarchingCubes produced no mesh — nothing written.")
             return False
@@ -2417,10 +2454,6 @@ class Scene:
         if self._viewer is not None:
             self._viewer.show_frame(self._loading_frame)
 
-    def sync_uniforms(self):
-        """Does nothing (kept for old scripts): the scene's settings are plain attributes
-        the renderer reads directly. Will be removed in the next release."""
-
     RENDER_MODES = ("full", "low")
 
     @property
@@ -2442,18 +2475,15 @@ class Scene:
             raise ValueError(f"render_mode must be one of {self.RENDER_MODES}, not {mode!r}")
         self._render_mode = mode
 
-    def set_render_tier(self, tier: int):
-        """Deprecated no-op: there is one render tier now (the progressive path tracer),
-        so there is nothing to set. Will be removed in the next release."""
-        import warnings
-        warnings.warn("Scene.set_render_tier() does nothing: the window path-traces progressively. "
-                      "It will be removed in the next release.", DeprecationWarning, stacklevel=2)
-
-
     def precompile(self):
         """Compile the WGSL renderer's shaders now (behind the loading screen
-        in a window) rather than on the first frame. Does nothing once compiled.
+        in a window) rather than on the first frame. Does nothing once compiled,
+        or where there is no wgpu adapter (nothing to compile: geometry, export and
+        the checks run on NumPy there).
         """
+        from .ir import wgsl_run
+        if not wgsl_run.available():
+            return None
         if self._wgsl_view() is not None:
             return self._viewer.precompile()
 

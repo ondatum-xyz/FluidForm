@@ -1,6 +1,6 @@
 # Installation
 
-FluidForm installs with pip: from PyPI once 0.5.0, the first release there, is published, and until then from a git tag or a clone of the repository (below).
+FluidForm is on [PyPI](https://pypi.org/project/fluidform/): `pip install fluidform`. Install from a clone of the repository instead to run the examples or work on FluidForm itself (below).
 
 ## Requirements
 
@@ -8,7 +8,7 @@ FluidForm installs with pip: from PyPI once 0.5.0, the first release there, is p
 |---|---|
 | Python | 3.11 or newer (`python_requires = >=3.11`; 3.11 to 3.14 are the declared versions). 0.4.x was the last series for 3.10. |
 | GPU, for rendering only | Any adapter that [wgpu](https://github.com/pygfx/wgpu-py) can open: Metal (macOS), Vulkan (Linux, Windows) or Direct3D 12 (Windows) |
-| GPU, for everything else | None. Building geometry, `obj.evaluate(points)`, voxel bakes and mesh export run on NumPy |
+| GPU, for everything else | None. Building geometry, `obj.evaluate(points)`, voxel bakes and mesh export run on NumPy without one. When wgpu finds an adapter, large grids (export, voxelising, printability) are sampled on the GPU instead, with the same values |
 
 The renderer is tested on Metal (Apple Silicon) by CI on a self-hosted Mac: on pull requests labelled `gpu`, on
 every push to main and weekly. Vulkan and Direct3D 12 are tested
@@ -47,7 +47,7 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install fluidform
 ```
 
-That installs the library from PyPI, from 0.5.0 on. Before 0.5.0 is published there, install a tag instead: `pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.2"`.
+That installs the latest release from PyPI (0.5.0 was the first there). An older version installs from its git tag, for example `pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.2"`.
 
 The examples in `Examples/` are in the repository, not the package: to run them, or to work on FluidForm itself, install from a clone instead:
 
@@ -67,11 +67,12 @@ To use an unreleased commit or tag without keeping a clone:
 pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@main"
 ```
 
-Three optional extras exist:
+Four optional extras exist:
 
 - `pip install "fluidform[denoise]"` adds `pyoidn` (Intel Open Image Denoise, about 50 MB) for [denoised renders](Rendering-Modes.md#denoising).
 - `pip install "fluidform[medical]"` adds `pydicom` and `nibabel` for compressed DICOM and NIfTI-2 scans ([Medical Imaging](Medical-Imaging.md)); the built-in readers cover uncompressed DICOM and NIfTI-1.
 - `pip install "fluidform[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing in this manual needs it.
+- `pip install "fluidform[edt]"` adds `edt` for faster distance transforms, which speeds up the [minimum feature size check](Printability.md#minimum-feature-size) and [lattice metrology](Infills-and-Lattices.md#measuring-a-lattice) on large grids. Lattice metrology gives identical results with it; the feature size check's distances agree to about seven significant figures. `edt` is licensed LGPL-3.0-or-later, unlike FluidForm (Apache-2.0); it is only ever an optional extra.
 
 ## Verify the install
 
@@ -127,7 +128,7 @@ A window shows a gallery of the built-in shapes. Drag with the left mouse button
 - **The GPU is opened when a scene first renders.** A windowed `Scene` opens its window in the constructor. A headless `Scene` opens the GPU on its first `render()`, `precompile()` or `render_image()` call.
 - **Shaders are compiled on every start.** The renderer generates WGSL for the scene and compiles it when the scene first renders. A window shows a loading screen ("Compiling the WGSL renderer") while this happens, and the console prints `WGSL renderer ready` with the time taken. There is no on-disk cache, so the first run and later runs behave the same.
 - **A windowed scene prints to the console.** It prints a banner and the FluidForm and wgpu versions. A headless scene is silent. Call `fluidform.enable_console_logging()` to see the same messages, or configure the `fluidform` logger with the standard `logging` module.
-- **`fluidform.init()` does nothing.** It is kept for scripts written for older versions and emits a `DeprecationWarning`.
+- **`fluidform.init()` is gone.** It did nothing since 0.4.0 and warned. Delete the call from scripts written for older versions.
 
 ## Troubleshooting
 

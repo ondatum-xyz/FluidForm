@@ -49,7 +49,7 @@ the library used, and was removed in October 2026. Physics comes back with
 a different job: making the parts FluidForm builds stronger and lighter. The
 pieces it builds on already exist:
 
-- `SceneVoxelizer` (`Voxelizer.py`) turns a scene into a solid voxel grid on
+- `SceneVoxeliser` (`Voxelizer.py`) turns a scene into a solid voxel grid on
   the GPU, the natural mesh for a voxel finite-element solve.
 - TPMS infills take a spatially varying thickness through
   `set_field_driven()`, fed by a grid field (`Field.py`); a stress field can
@@ -598,10 +598,6 @@ filter / query) becomes available on the Python API.
 
 ### Phase 2 — Voxel bake path becomes primary (M) 🔧
 
-- **[ ] Narrow-band sparse `sdf_grid`** (M)
-  Replace dense grid with `ti.root.pointer` block-sparse tree.
-  Currently 256³ dense (64 MB). Sparse needed for 512³+.
-
 - **[x] Automatic grid invalidation** (S)
   `_grid_dirty` paired with `_bvh_dirty`. `sync_objects_to_gpu()` sets both.
   `_ensure_grid_clean()` rebakes lazily at the start of `render()`.
@@ -712,60 +708,19 @@ moving a slider or tweaking a material.
   the scene is stable for ≥ 1 frame. Flag: `_anim_mode` (bool, auto-set when
   `_scene_dirty` fires on ≥ 2 consecutive frames).
 
-### Phase 9 — Narrow-Band Sparse SDF Grid (M)
+### Phase 9 — Sparse SDF grid: not built
 
-> **Status: ⛔ Reverted** — commit `a1a52f8` ("fix(renderer): restore PBR shading
-> as default, drop sparse grid"), April 2026. Reason: `ti.root.pointer` SNodes
-> are unsupported on the Metal and CPU backends — the two backends this project
-> actually ships on. `SceneRenderer.py` currently has none of the fields this
-> section describes (`sdf_coarse`, `_narrow_band_world`, `_BLOCK_SIZE`,
-> `_sdf_block` — zero grep hits) and uses a plain dense
-> `ti.field(f32, shape=(256,256,256))` again. The checklist below is kept as a
-> historical record of what was tried; do not treat it as describing current
-> code. If sparse storage is revisited, it needs a mechanism that works on
-> Metal/CPU (e.g. a coarse dense occupancy mask alongside the dense field, or
-> CPU-side bounds-only baking), not a retry of the same SNode approach.
+The scene grid is dense: a 256³ float32 NumPy array in `GridStore` (64 MB), with an optional
+detail layer (`Scene.grid_detail`) that adds bricks of finer samples in the cells the surface
+crosses. A block-sparse grid was written on Taichi in April 2026 and reverted, because Taichi's
+pointer structures did not run on Metal; that reason went with Taichi, and the detail layer is
+already an index-plus-bricks structure addressed by hand in WGSL.
 
-Replace the dense `ti.field(f32, shape=(256,256,256))` (64 MB, fixed resolution)
-with a `ti.root.pointer` block-sparse layout. Only voxel blocks within the narrow
-band of the surface are allocated. Enables substantial memory reduction and cuts
-bake time by skipping empty space.
-
-- **[x] Block-sparse `sdf_grid`** (M)
-  Layout: `ti.root.pointer(ti.ijk, (32,32,32)).dense(ti.ijk, (8,8,8)).place(sdf_grid)`.
-  For 256³: 32³ pointer blocks × 8³ dense leaf = 256³ addressable cells. Blocks outside
-  the narrow band (`|SDF| ≥ _narrow_band_world`) are never activated.
-
-- **[x] Two-pass bake: coarse + narrow-band** (M)
-  `_bake_coarse_pass()`: 32³ = 32 768 BVH queries → `sdf_coarse` (dense 32³ block-centre
-  SDF). `_bake_narrow_band_pass(narrow_band)`: iterates 256³ via `ti.ndrange`, activates
-  and writes only cells where `|coarse_d| < narrow_band`. `_narrow_band_world` = 3 blocks
-  × 8 voxels × voxel_size (≈ 9 mm for a 100 mm build volume).
-
-- **[x] `sdf_coarse` fallback in `_safe_grid_fetch`** (S)
-  `ti.is_active(self._sdf_block, [bi, bj, bk])` gates the fine read; inactive blocks
-  return `sdf_coarse[bi, bj, bk]`. Prevents spurious zero-crossings at band edges
-  during trilinear sampling in `sample_sdf_grid`.
-
-- **[x] Boolean ops correctness** (M)
-  `_grid_bool_min/subtract/max` rewritten to use `ti.ndrange` (reaches cells active
-  in either grid). Coarse fallback applied to both self and other via `ti.is_active` /
-  `other_coarse` parameter, preserving sparsity in the result.
-
-- **[x] Pre-allocated `sdf_scratch`** (S)
-  Dense 256³ scratch field declared once in `__init__`; replaces three per-call
-  `ti.field(shape=grid_res)` allocations in `gaussian`, `mean`, `median` that leaked
-  memory on every operator call.
-
-- **[x] Benchmark gate** (S)
-  `bench_risc_voxel_path.py` extended with four Phase 9 tests: coarse-pass
-  population check, sparse activation ratio < 100%, `sdf_scratch` pre-allocation
-  assertion, and memory-estimate report showing actual MB reduction.
-
-- **[ ] 512³ grid option** (S) — deferred to Phase 10+
-  `_BLOCK_SIZE = 8`, `_n = 256` are Python-side constants; changing `_n = 512`
-  gives 512³ addressable cells at the same block granularity. A `grid_res`
-  constructor parameter can expose this when needed.
+A sparse grid is still not planned. Measured in December 2026: a dense grid is enough up to 512³ (512 MB); at 1024-equivalent pitch a block-sparse
+float16 grid would take 100–450 MB against 4 GiB dense, but sparsity saves a lattice only 4–5×,
+and the mesher, the checks and the grid edits would each need a sparse path. Build it only when
+a real part needs a pitch finer than 512-equivalent for export, and then by extending the detail
+layer's layout so the mesher and the checks can read it.
 
 ### Phase 10 — Adaptive LOD for Lattice Infills (M)
 
@@ -840,7 +795,7 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 > **Status: Complete.**  `Scene.freeze_fluid()` samples the metaball SDF
 > over a tight AABB and exports a watertight STL via marching cubes.
 
-- **[x] `scene.freeze_fluid(fluid, filename=None, resolution=128, bounds=None)`** (M)
+- **[x] `scene.freeze_fluid(fluid, path=None, resolution=128, bounds=None)`** (M)
   Evaluates `fluid.SDF(p)` (world-space metaball SDF) over a dense voxel
   grid, runs `skimage.measure.marching_cubes` at level 0.0, and returns a
   `trimesh.Trimesh`.  `bounds` defaults to particle AABB + `radius+0.5`.
@@ -1036,30 +991,6 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 
 ---
 
-### Phase 18 — Correct Phase 9 documentation drift (S)
-
-> **Status: Planned.** Documentation-only; no code change.
-
-Phase 9 above is marked ✅ Implemented, but commit `a1a52f8` ("fix(renderer):
-restore PBR shading as default, drop sparse grid") reverted the
-`ti.root.pointer` block-sparse layout entirely — `SceneRenderer.py` today
-declares a plain dense `ti.field(f32, shape=(256,256,256))`
-(`SceneRenderer.py:827-834`), with an inline comment explaining why:
-`ti.root.pointer` SNodes aren't supported on Metal or CPU backends, which are
-real deployment targets here. Reintroducing sparse storage (even gated by
-backend) is **not** proposed as its own phase below — the only stated driver
-was a hypothetical 512³ grid, which remains deferred with no concrete need,
-so the maintenance cost of a second grid-storage code path (threaded through
-`sample_sdf_grid`, `_safe_grid_fetch`, and every boolean op) isn't justified
-yet. Revisit only if 512³ becomes an actual requirement.
-
-- **[ ] Amend Phase 9 status line** (S)
-  Replace "✅ Implemented — April 2026" with a note pointing at `a1a52f8` and
-  the Metal/CPU limitation, so future readers don't plan on top of sparse
-  storage that isn't there.
-
----
-
 ### Phase 19 — Drop the redundant analytic BVH query in AO / shadows (S)
 
 > **Status: Planned.** Phase 17 measured a real **+9%** SSAO cost from this
@@ -1188,8 +1119,7 @@ in the scene got re-sorted and re-split needlessly each frame too.
 
 `_bake_dense_pass` (`SceneRenderer.py:867-878`) runs a full BVH query for
 every one of 256³ = 16.7M cells on every bake, regardless of storage layout.
-Independent of grid storage (dense today, sparse-if-ever per Phase 18's
-note): bake a coarse 32³ pass first (32,768 BVH queries), then in the fine
+Independent of grid storage: bake a coarse 32³ pass first (32,768 BVH queries), then in the fine
 pass use each coarse cell's value to bound whether a fine cell can possibly
 be near the surface, skipping the exact query and writing a coarse-derived
 estimate when it can't be. Works on every backend and doesn't touch
@@ -1243,13 +1173,11 @@ here so they aren't silently forgotten, not because they're queued work.
   entirely in favour of a hardware BVH over non-empty voxels (RTX cores) with
   an analytic cubic solve per hit voxel. Doesn't port: Taichi doesn't expose
   hardware ray-tracing BVH acceleration (no RTX API surface), and FluidForm's
-  own sparse-grid attempt was already reverted once (Phase 18, see below) for
-  an unrelated backend-support reason. Would only become relevant alongside a
+  own sparse-grid attempt was reverted once (Phase 9). Would only become relevant alongside a
   from-scratch hardware-RT backend, which is a different project than this
   renderer today.
-- **Sparse/block-sparse SDF grid.** See Phase 18 — reverted once already for
-  a real backend-support reason; only worth reintroducing if 512³ becomes a
-  concrete requirement.
+- **Sparse/block-sparse SDF grid.** See Phase 9: only when a part needs a pitch finer than
+  512-equivalent for export.
 - **Cone/patch marching with patch interpolation** (#68 spike, Aug 2026).
   The survey's headline variant — march one representative ray per pixel
   patch and *interpolate* the rest — is a dead end for this renderer, and the

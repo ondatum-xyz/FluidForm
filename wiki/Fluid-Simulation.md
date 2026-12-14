@@ -110,10 +110,10 @@ The fluid is never baked into the scene's distance grid, so [Grid Edits](Grid-Ed
 ## Freezing the surface to a mesh
 
 ```text
-scene.freeze_fluid(fluid_system, filename=None, resolution=128, bounds=None)
+scene.freeze_fluid(fluid_system, path=None, resolution=128, bounds=None)
 ```
 
-Meshes the fluid's current surface with marching cubes. Returns a `trimesh.Trimesh`, or `None` when there is no surface. With `filename` it also writes the mesh.
+Meshes the fluid's current surface with marching cubes. Returns a `trimesh.Trimesh`, or `None` when there is no surface. With `path` it also writes the mesh.
 
 ```python
 from fluidform import Scene, BuildVolume, Sphere, FluidSystem

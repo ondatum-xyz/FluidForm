@@ -1,7 +1,7 @@
 """
 Voxelizer Showcase
 ==================
-Demonstrates the FluidForm SceneVoxelizer:
+Demonstrates the FluidForm SceneVoxeliser:
 
   1. Build a multi-object scene (gyroid lattice cube, sphere, torus column)
   2. Voxelise at 64³ resolution (NumPy, through the SDF IR)
@@ -19,7 +19,7 @@ import os
 from fluidform.infills   import Gyroid, SchwarzP
 from fluidform.primitives import Box, Sphere, Torus, Cylinder
 from fluidform.scene_renderer import Scene, BuildVolume
-from fluidform.voxelizer import SceneVoxelizer
+from fluidform.voxelizer import SceneVoxeliser
 from fluidform.assets.library import MaterialsLibrary
 
 mat = MaterialsLibrary()
@@ -67,8 +67,8 @@ print("\n" + "="*60)
 print("  FluidForm – Voxelizer Showcase")
 print("="*60)
 
-vox = SceneVoxelizer(scene, resolution=64, padding=0.05)
-result = vox.voxelize()
+vox = SceneVoxeliser(scene, resolution=64, padding=0.05)
+result = vox.voxelise()
 
 # Print statistics
 import numpy as np

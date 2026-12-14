@@ -2,7 +2,7 @@
 
 FluidForm has one renderer: a progressive path tracer written in WGSL and run through [wgpu](https://github.com/pygfx/wgpu-py). The window, `render()` and `render_image()` all use it. It has two looks: a cheap [low-resolution mode](#low-resolution-mode) (the default) for quick previews, and the full path-traced one.
 
-`Scene.set_render_tier()` and `Scene.sync_uniforms()` remain so that old scripts keep running. Both do nothing; `set_render_tier()` raises a `DeprecationWarning`. The `rt_enabled`, `cell_lists` and `verbose` arguments of `Scene` are accepted and ignored for the same reason.
+`Scene.set_render_tier()` and `Scene.sync_uniforms()` did nothing since 0.4.0 and are removed: delete the calls. The `rt_enabled` and `cell_lists` arguments of `Scene` are still accepted and ignored, with a `DeprecationWarning`, and will be removed; `verbose` is accepted and ignored.
 
 ## Requirements
 
@@ -10,12 +10,12 @@ FluidForm has one renderer: a progressive path tracer written in WGSL and run th
 |---|---|
 | A GPU that wgpu can open | Metal, Vulkan or Direct3D 12. Metal (Apple Silicon) is tested on hardware; Vulkan and Direct3D 12 on software adapters (see [Installation](Installation.md)). |
 | `wgpu` | Needed for every render, windowed or headless. |
-| `rendercanvas` and `glfw` | Needed for the window only. `pip install 'fluidform[wgpu]'` installs all three. |
+| `rendercanvas` and `glfw` | Needed for the window only. All three install with FluidForm. |
 | Storage buffers | The path tracer binds 10 storage buffers, and the SDF cache is a 64 MiB buffer. FluidForm asks the adapter for its own limits, so a device with a low limit fails when the renderer is created. |
 
 The only backend is `"wgsl"`. `Scene(backend="taichi")` raises `ValueError`.
 
-Geometry code that does not render needs no GPU: `obj.evaluate()`, the grid bakes, the printability checks and the STL and STEP exports run in NumPy.
+Geometry code that does not render needs no GPU: `obj.evaluate()`, the grid bakes, the printability checks and the STL and STEP exports run in NumPy. With an adapter, their grid sampling runs on the GPU instead (see [Performance](Performance.md#meshing-and-export)).
 
 ## A first render
 
