@@ -6,13 +6,6 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
-- **Removed: three no-ops kept for old scripts.** `fluidform.init()` (and `fluidform._runtime.ensure_init`),
-  `Scene.set_render_tier()` and `Scene.sync_uniforms()` did nothing since 0.4.0, and the first two warned that
-  they would go. Delete the calls.
-- **Deprecated: `Scene(rt_enabled=...)` and `Scene(cell_lists=...)`.** They have done nothing since 0.4.0 and
-  now raise a `DeprecationWarning` when passed; they will be removed. The examples no longer pass them.
-- The `taichi_step5` suite is named `scene_queries` (`Tests/test_scene_queries.py`): it tests scene queries
-  and the grid bake, and nothing of Taichi.
 - **Threaded NumPy sampling without a GPU.** Large CPU evaluations (`sample_grid` and `sample_points` on
   NumPy, so the grid bake, meshing, printability and the voxeliser without an adapter; the detail bake;
   `GeometryObject.evaluate`; the production check's fallback) run in 256k-point chunks on a pool of
@@ -65,6 +58,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
   0.5.0 import keeps working (`from fluidform import ScanObject`, `from fluidform.medical import ...`,
   `import fluidform.Physics`). The manual and the API reference group the two under "Libraries"; the
   hook and the rule are documented in Architecture.
+- **Removed: three no-ops kept for old scripts.** `fluidform.init()` (and `fluidform._runtime.ensure_init`),
+  `Scene.set_render_tier()` and `Scene.sync_uniforms()` did nothing since 0.4.0, and the first two warned that
+  they would go. Delete the calls.
+- **Deprecated: `Scene(rt_enabled=...)` and `Scene(cell_lists=...)`.** They have done nothing since 0.4.0 and
+  now raise a `DeprecationWarning` when passed; they will be removed. The examples no longer pass them.
+- The `taichi_step5` suite is named `scene_queries` (`Tests/test_scene_queries.py`): it tests scene queries
+  and the grid bake, and nothing of Taichi.
 
 ### Transparent backgrounds and a procedural studio
 
