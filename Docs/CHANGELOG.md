@@ -6,18 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
-- **Mesh simplification is about a third faster, with the same meshes.** A round picks its collapses with one
-  minimum over each vertex's neighbours where it listed every candidate edge's ring, sorts once for the
-  tie-break, and reads the grid by flat index. A million-triangle gyroid at half a cell of tolerance: 13.0 s to
-  8.5 s; the output is bit for bit what it was. Each round can remove only about 15% of the mesh (collapses
-  made together must not touch), which NumPy cannot improve on: more speed needs a compiled kernel.
-- **The mesher warns when the grid is too coarse for the part's walls.** A wall or gap under about 1.5
-  samples across is partly lost by marching cubes. `mesh_scene` and the exporters now log a warning when
-  more than a tenth of the surface is on such walls, with a finer `voxel` to use.
-- **Docs: what an export `tolerance` does and does not bound.** It bounds distance to the sampled grid's
-  surface, not to the formula and not surface area. The manual gives measured area and volume changes
-  against a finer mesh (most of the "area growth" under simplification was the unsimplified coarse mesh
-  measuring thin walls low) and advises a quarter-cell tolerance where area matters.
+- **Threaded NumPy sampling without a GPU.** Large CPU evaluations (`sample_grid` and `sample_points` on
+  NumPy, so the grid bake, meshing, printability and the voxeliser without an adapter; the detail bake;
+  `GeometryObject.evaluate`; the production check's fallback) run in 256k-point chunks on a pool of
+  `min(4, cpu_count)` threads (`fluidform.cpu_parallel`; `FLUIDFORM_CPU_THREADS` or
+  `cpu_parallel.set_workers` changes it, 1 turns it off). NumPy's ufuncs release the GIL: 1.4-1.6x faster
+  on 2M points and on 256^3 grids of complex scenes, with lower peak memory, and bitwise the same result.
+  Inputs under 512k points run as before. A scene holding a `CustomSDF` stays on one thread unless the class
+  sets `THREAD_SAFE = True` (its `sdf_numpy` is user code that may keep state).
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
@@ -44,6 +40,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
   2.2 s. `analyse_lattice` gains about 10%: most of its time is the nearest-centre transform, which needs
   scipy's indices. On unit voxels (`analyse_lattice`) the distances are bitwise scipy's; on anisotropic
   voxels they are float32, within about 1e-7 relative.
+- **Mesh simplification is about a third faster, with the same meshes.** A round picks its collapses with one
+  minimum over each vertex's neighbours where it listed every candidate edge's ring, sorts once for the
+  tie-break, and reads the grid by flat index. A million-triangle gyroid at half a cell of tolerance: 13.0 s to
+  8.5 s; the output is bit for bit what it was. Each round can remove only about 15% of the mesh (collapses
+  made together must not touch), which NumPy cannot improve on: more speed needs a compiled kernel.
+- **The mesher warns when the grid is too coarse for the part's walls.** A wall or gap under about 1.5
+  samples across is partly lost by marching cubes. `mesh_scene` and the exporters now log a warning when
+  more than a tenth of the surface is on such walls, with a finer `voxel` to use.
+- **Docs: what an export `tolerance` does and does not bound.** It bounds distance to the sampled grid's
+  surface, not to the formula and not surface area. The manual gives measured area and volume changes
+  against a finer mesh (most of the "area growth" under simplification was the unsimplified coarse mesh
+  measuring thin walls low) and advises a quarter-cell tolerance where area matters.
 - **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
   (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
   being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
