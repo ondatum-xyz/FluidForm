@@ -63,6 +63,8 @@ AlSi10Mg datasheet sets) are `MechanicalMaterial` instances; `list_materials()` 
 
 ::: fluidform.physics.topology.optimise_topology
 
+::: fluidform.physics.topology.case_weights
+
 ::: fluidform.physics.topology.TopologyResult
 
 ## Stress overlay
