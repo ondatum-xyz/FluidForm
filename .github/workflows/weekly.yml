@@ -9,6 +9,13 @@ on:
 # self-hosted Mac mini (see ci.yml). The shards run one after another there;
 # the run is split into interleaved shards to keep each job well under the
 # 6 h limit.
+#
+# This is the one job that installs slangpy (the `slang` extra), so the Slang
+# suites run here and nowhere else: sdf_ir_slang_targets (every IR tree
+# compiled to each target) and the Slang check of sdf_ir_fluid always, and
+# sdf_ir_slang and sdf_ir_slang_scene when the machine can compile Metal
+# shaders. They skip, with the reason, on a Mac whose Xcode lacks the Metal
+# Toolchain component (`xcodebuild -downloadComponent MetalToolchain`).
 jobs:
   full:
     name: Full suite (shard ${{ matrix.shard }}/4)
@@ -23,7 +30,7 @@ jobs:
       - uses: ./.github/actions/mac-venv
         with:
           python-version: "3.11"
-      - run: pip install -e . "pytest<9.2"
+      - run: pip install -e ".[slang]" "pytest<9.2"
       - name: Run suites
         env:
           PYTHONUNBUFFERED: "1"
