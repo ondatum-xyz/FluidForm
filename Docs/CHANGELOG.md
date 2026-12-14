@@ -53,6 +53,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
   warning for the CamelCase module names from 0.2.0 (`fluidform.SceneRenderer` and the rest) says so. The
   `[wgpu]` extra, a no-op since wgpu became a core dependency, goes at the same time; two error messages
   that told users to install it now say `pip install wgpu`.
+- **The midsole looks like one, and its comparison is fairer.** `Examples/Advanced/example_midsole.py` is reshaped
+  as a right-foot midsole about US men's 9 (272 x 107 mm): a heel cup with a 10 mm rim, a medial arch wall, a
+  rocker (14 mm toe spring, bevelled heel) and an outline that curves in at the arch. The old sole was mirrored (a
+  left foot in the renderer's right-handed frame); medial is now +x, for the built-in map and for `--pressure`
+  grids. `compare()` no longer lets a column compress past densification (the old "3.6x the peak strain" came
+  from strains above 1): a bottomed-out column stops there, and the headline is the load each heel carries before
+  it bottoms out, 2.5x the uniform lattice's at the same mass (1.9x the runner's peak against 0.75x). It also
+  reports the heel's sink and the energy stored at heel strike (1.8x EVA's at the same peak compression). `--cut`
+  and `--render` cut the sole along the line of pressure peaks (a live parameter, the same shader) and the render
+  tints the cut face by solid fraction through `get_material`; the TPU is dark blue, roughness 0.6. The `midsole`
+  suite (S1-S15) checks the footprint, heel cup, rocker, cut, comparison, the docstring's numbers and the render.
 - **`SampledDomain`: several exports from one sampling.** STL, 3MF and tessellated STEP of one scene each
   sampled the same grid. `SampledDomain(scene, resolution=..., voxel=..., printed_only=...)` holds the
   export grid (`origin`, `step`, `shape`; samples at the vertices of cubic cells) and keeps each set of
@@ -66,6 +77,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
   second. `Tests/test_sampled_domain.py`. The analyses
   (`SceneVoxelizer`, the feature-size check, `analyse_lattice`, `physics.voxelise`) do not take a domain
   yet: they sample at cell centres over other boxes.
+- **Conformal-cooling example: a solid core, a picture of the channel, a temperature map.** The graded
+  gyroid inside the core and its two powder drains are gone. `compare()` now solves the insert with its
+  interior left hollow, the limit any lattice approaches: it saves at most 71 cm^3 (11 % of the melt,
+  5.9 of 53 h) and moves the hottest surface by under 0.1 K, so it isn't worth the powder risk. The
+  printed insert is now 5.10 kg (4.92 with the lattice); the spread (9.6 K against 35.7 K, 3.7x), the
+  cycle (15.4 s against 20.5 s, 1.33x) and the pressure drop (1.79 bar) are unchanged. `--render`
+  shows the whole channel through smoky, nearly clear steel cut on the core's axis, with teal water and
+  no tray. `--report --map PATH` writes both moulding surfaces' temperatures, laid flat and side by side
+  on one scale. The tests check the docstring's table against `compare()`.
 - **CPU grid sampling no longer builds every point at once.** `scene_sampling.sample_grid` on NumPy made the
   whole point array (48 bytes a sample, 6 GB at 512³) before evaluating it in chunks. Each chunk now makes
   its own points. The values are the same to the last bit; peak memory for a 240³ sample fell from 1,055
