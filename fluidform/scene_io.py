@@ -14,7 +14,7 @@ Saves and restores:
   • Lights
 
 **What is NOT saved**:
-  • FluidSystem, MeshObject, PointCloud — these depend on external data or
+  • FluidSystem, MeshObject, ScanObject, PointCloud — these depend on external data or
     dynamic state; they are skipped with a warning.
   • Compiled shaders — the restored scene compiles its own on first render.
   • Field objects — these are skipped (field data may be large / GPU-resident).
@@ -38,7 +38,7 @@ import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import __version__
+from . import __version__, extensions
 from .vec import Vec
 
 log = logging.getLogger("fluidform")
@@ -72,6 +72,9 @@ def _extract_material(mat) -> Dict[str, Any]:
         "radiance":    _vec_to_list(mat.radiance),
         "coat":        float(mat.coat),
         "coat_roughness": float(mat.coat_roughness),
+        "attenuation_distance": float(mat.attenuation_distance),
+        "scatter": float(mat.scatter),
+        "anisotropy": float(mat.anisotropy),
     }
 
 
@@ -89,6 +92,9 @@ def _apply_material(obj, mat_dict: Dict[str, Any]) -> None:
         radiance=Vec(mat_dict["radiance"]),
         coat=mat_dict.get("coat", 0.0),
         coat_roughness=mat_dict.get("coat_roughness", 0.0),
+        attenuation_distance=mat_dict.get("attenuation_distance", 0.0),
+        scatter=mat_dict.get("scatter", 0.0),
+        anisotropy=mat_dict.get("anisotropy", 0.0),
     )
 
 
@@ -132,7 +138,7 @@ _PRIMITIVE_ATTRS: Dict[str, List[str]] = {
     "GridLattice":       ["center", "period", "thickness", "orientation", "grid_type_id", "coord_type", "lattice_type", "invert"],
 }
 
-_SKIP_CLASSES = {"MeshObject", "FluidSystem", "PointCloud"}
+_SKIP_CLASSES = {"MeshObject", "ScanObject", "FluidSystem", "PointCloud"}
 
 
 # The operators a saved object may carry: GeometryObject methods, replayed
@@ -141,7 +147,7 @@ _CSG_METHODS = {"union": 1, "subtraction": 2, "intersection": 3}
 _OP_METHODS = set(_CSG_METHODS) | {
     "surface_roughen", "tile", "apply_twist", "apply_bend", "apply_shear",
     "apply_pattern_linear", "apply_pattern_grid", "apply_pattern_circular",
-    "as_surface", "thicken",
+    "as_surface", "thicken", "displace",
 }
 
 # Newest file format load_scene() reads. 2 added the per-object "ops" list
@@ -161,7 +167,7 @@ def _unsavable_reason(obj, n_calls=None) -> Optional[str]:
     cls = obj.__class__.__name__
     if cls in _SKIP_CLASSES:
         return f"{cls} objects cannot be serialised"
-    if cls not in _PRIMITIVE_ATTRS:
+    if cls not in _PRIMITIVE_ATTRS and extensions.object_type(cls) is None:
         return f"unknown primitive class '{cls}'"
     if "SDF" in vars(obj):
         return "it has an .SDF function of its own"
@@ -172,6 +178,8 @@ def _unsavable_reason(obj, n_calls=None) -> Optional[str]:
     for call in calls:
         if call is None or call["method"] not in _OP_METHODS:
             return "it carries an operator scene files can't store"
+        if call["method"] == "displace" and not isinstance(call["kwargs"].get("pattern"), dict):
+            return "its displace() height map is an array (scene files store patterns, text and image files)"
         if call["method"] in _CSG_METHODS:
             operand = call.get("operand")
             if operand is None:
@@ -191,7 +199,13 @@ def can_save(obj) -> bool:
 
 def _serialise_attrs(obj) -> Dict[str, Any]:
     attrs = {}
-    for attr in _PRIMITIVE_ATTRS.get(obj.__class__.__name__, []):
+    cls = obj.__class__.__name__
+    if cls in _PRIMITIVE_ATTRS:
+        names = _PRIMITIVE_ATTRS[cls]
+    else:                                   # a library's type (fluidform.extensions)
+        t = extensions.object_type(cls)
+        names = t.attrs if t is not None else ()
+    for attr in names:
         val = getattr(obj, attr, None)
         if val is None:
             continue
@@ -203,6 +217,16 @@ def _serialise_attrs(obj) -> Dict[str, Any]:
     return attrs
 
 
+def _apply_finish(obj, rec: Dict[str, Any]) -> None:
+    """The saved production finish (``fluidform.finishes``), if any."""
+    if rec.get("finish"):
+        from .finishes import finish_from_dict
+        try:
+            obj.finish = finish_from_dict(rec["finish"])
+        except Exception as e:                       # noqa: BLE001
+            warnings.warn(f"[SceneIO] '{rec['class']}': its finish was not loaded ({e})")
+
+
 def _record(obj, n_calls=None) -> Dict[str, Any]:
     """*obj* (already checked by _unsavable_reason) as a dict."""
     record: Dict[str, Any] = {
@@ -212,8 +236,13 @@ def _record(obj, n_calls=None) -> Dict[str, Any]:
     }
     if getattr(obj, "name", None):
         record["name"] = obj.name
+    if getattr(obj, "finish", None) is not None:
+        record["finish"] = obj.finish.to_dict()
     if not getattr(obj, "enabled", True):
         record["enabled"] = False
+    if not getattr(obj, "printed", True):
+        # Left out of printed_only exports; absent (older files) means printed.
+        record["printed"] = False
     ops = []
     last_csg = None
     for call in _calls(obj, n_calls):
@@ -574,6 +603,10 @@ def _make_obj(cls_name: str, attrs: Dict[str, Any]):
     }
 
     factory = class_map.get(cls_name)
+    if factory is None and cls_name:
+        t = extensions.object_type(cls_name)            # a library's type (fluidform.extensions)
+        if t is not None:
+            factory = lambda: t.factory(dict(attrs))   # noqa: E731
     if factory is None:
         warnings.warn(f"[SceneIO] Cannot deserialise '{cls_name}' — skipped.")
         return None
@@ -607,6 +640,8 @@ def _deserialise_obj(rec: Dict[str, Any]):
         obj.name = rec["name"]
     if rec.get("enabled") is False:
         obj.enabled = False
+    if rec.get("printed") is False:
+        obj.printed = False
 
     if "ops" in rec:
         for op in rec["ops"]:
@@ -629,10 +664,12 @@ def _deserialise_obj(rec: Dict[str, Any]):
         # After the operators: as_surface() changes the material's alpha,
         # and the saved material is already the final one.
         _apply_material(obj, rec["material"])
+        _apply_finish(obj, rec)
         return obj
 
     # Format 1: only the last CSG was saved.
     _apply_material(obj, rec["material"])
+    _apply_finish(obj, rec)
     csg_type = rec.get("csg_type", 0)
     csg_k    = rec.get("csg_k", 0.0)
     if csg_type != 0 and rec.get("csg_other_class"):

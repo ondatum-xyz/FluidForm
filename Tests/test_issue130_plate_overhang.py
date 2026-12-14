@@ -12,7 +12,7 @@ reported no overhang.
 2  PrintabilityAnalyser: a box on the plate reports no overhang; the same
    box raised off it has its bottom face counted (worst angle a flat
    ceiling); raised by less than a layer it still rests on the plate;
-   drop_to_bed (optimize_orientation's rule) treats the raised box as
+   drop_to_bed (optimise_orientation's rule) treats the raised box as
    dropped onto the bed, its bottom face no longer counted
 3  (the overlay seen from below, on the WGSL renderer, is ``wgsl_printability``
    R1: the bottom of a box on the plate isn't painted as an overhang; raised,

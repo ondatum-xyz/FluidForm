@@ -30,7 +30,7 @@ def tree_mesh(which, resolution):
     part = {"A": objs[0], "B": objs[1], "ALL": None}[which]
     scene = Scene(name="tree", res=(64, 36), camera=Camera(pos=(0, 5, 5), target=(0, 0, 0)),
                   objects=objs if part is None else [part],
-                  show_controls=False, rt_enabled=False, headless=True)
+                  show_controls=False, headless=True)
     mesh = MarchingCubes.mesh_scene(scene, resolution)
     return mesh, part, g
 

@@ -8,11 +8,17 @@ field (``analysis.guard_values``).
 
 Programs are cached by ``structural_key``: changing a
 value rewrites the parameter buffer and reuses the pipelines.
+
+Point evaluation and grid sampling share a few work buffers per device
+(:class:`_WorkBuffers`) instead of making new ones on every call; see there
+for how much they hold and :func:`release_buffers` to free them.
 """
 from __future__ import annotations
 
 import dataclasses
+import threading
 import time
+import weakref
 
 import numpy as np
 
@@ -25,6 +31,8 @@ _WORKGROUP = 64
 
 _device = None
 _cache: dict[tuple, "WgslProgram"] = {}
+_work: "weakref.WeakKeyDictionary[object, _WorkBuffers]" = weakref.WeakKeyDictionary()
+_work_lock = threading.Lock()
 
 
 def available() -> bool:
@@ -36,11 +44,79 @@ def available() -> bool:
     return True
 
 
+def _find_dxc():
+    """``dxcompiler.dll`` for wgpu's Direct3D 12 backend, or None: ``FLUIDFORM_DXC_PATH``,
+    then wgpu's own resources, then the newest Windows SDK."""
+    import glob
+    import os
+    path = os.environ.get("FLUIDFORM_DXC_PATH", "").strip()
+    if path:
+        return path if os.path.isfile(path) else None
+    try:
+        from wgpu._coreutils import get_library_filename
+        path = get_library_filename("dxcompiler.dll")
+        if os.path.isfile(path):
+            return path
+    except Exception:
+        pass
+    root = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    found = glob.glob(os.path.join(root, "Windows Kits", "10", "bin", "10.*", "x64", "dxcompiler.dll"))
+    return max(found, key=lambda f: [int(x) for x in os.path.basename(os.path.dirname(os.path.dirname(f))).split(".")],
+               default=None)
+
+
+def _use_dxc():
+    """On Windows, compile Direct3D 12 shaders with DXC when it is installed.
+    wgpu's default there, FXC, builds shaders that lose the device on some
+    scenes (a sphere traced with leaf lists, the field lattices, the baked
+    grid: seen on WARP); DXC's run them. Must run before the wgpu instance exists.
+
+    Returns the warning to give if the adapter turns out to be Direct3D 12
+    (DXC missing, or not switched to), else None: the caller warns only then,
+    so forcing Vulkan (``WGPU_BACKEND_TYPE=Vulkan``) or getting a Vulkan
+    adapter never warns about a compiler it doesn't use."""
+    import os
+    import sys
+    if sys.platform != "win32":
+        return None
+    forced = os.environ.get("WGPU_BACKEND_TYPE", "").strip().lower()
+    if forced and forced not in ("d3d12", "dx12"):
+        return None
+    dxc = _find_dxc()
+    if dxc is None:
+        return ("FluidForm: dxcompiler.dll not found, so Direct3D 12 shaders compile with FXC, which loses "
+                "the device on some scenes. Install the Windows SDK, set FLUIDFORM_DXC_PATH, or use "
+                "Vulkan (WGPU_BACKEND_TYPE=Vulkan).")
+    try:
+        from wgpu.backends.wgpu_native import extras
+        extras.set_instance_extras(dx12_compiler="dxc", dxc_path=dxc)
+    except Exception as e:      # an instance already made, or an older wgpu: keep FXC
+        return f"FluidForm: could not switch Direct3D 12 to DXC ({e}), so its shaders compile with FXC"
+    return None
+
+
 def _get_device():
     global _device
     if _device is None:
+        import os
+        if os.environ.get("FLUIDFORM_NO_GPU", "").strip().lower() not in ("", "0", "false"):
+            # Run as a machine with no adapter does (NumPy everywhere, no renderer):
+            # for testing the CPU path on a machine that has a GPU.
+            raise RuntimeError("no wgpu adapter (FLUIDFORM_NO_GPU is set)")
         import wgpu
-        adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        dxc_warning = _use_dxc()
+        # WGPU_BACKEND_TYPE (Metal, Vulkan, D3D12) picks the backend. A machine
+        # with no GPU still gets a software adapter (lavapipe, WARP) if one is
+        # installed: slow, but it renders the same.
+        try:
+            adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        except RuntimeError:
+            adapter = None
+        if adapter is None:
+            adapter = wgpu.gpu.request_adapter_sync(force_fallback_adapter=True)
+        if dxc_warning and adapter is not None and dict(adapter.info).get("backend_type") == "D3D12":
+            import warnings
+            warnings.warn(dxc_warning, RuntimeWarning, stacklevel=2)
         # Ask for what the adapter has, not the WebGPU defaults: the path kernel
         # binds 10 storage buffers (the default is 8) and a scene grid is 64 MiB.
         want = ("max-storage-buffers-per-shader-stage", "max-storage-buffer-binding-size",
@@ -52,7 +128,7 @@ def _get_device():
 
 _EVAL_MAIN = """
 @group(0) @binding(0) var<storage, read> P: array<f32>;
-@group(0) @binding(1) var<storage, read> pts: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> pts: array<f32>;
 @group(0) @binding(2) var<storage, read_write> out: array<f32>;
 
 {sdf}
@@ -60,9 +136,170 @@ _EVAL_MAIN = """
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let i = gid.x;
     if (i >= arrayLength(&out)) {{ return; }}
-    out[i] = ir_sdf(pts[i].xyz, 0u);
+    // Points arrive packed, x y z per row (no vec4 padding to fill on the host).
+    let j = 3u * i;
+    out[i] = ir_sdf(vec3<f32>(pts[j], pts[j + 1u], pts[j + 2u]), 0u);
 }}
 """
+
+# Sampling on a regular grid (:func:`sample_grid_union`): each thread works out
+# its own cell's point from the grid's origin and step (nothing uploaded), and
+# folds its object's distance into the running union and owner id, which stay
+# on the GPU from one object to the next. ``misc``: (owner id, cells in this
+# dispatch, first cell's flat index, 1 for the first object of the union).
+_GRID_MAIN = """
+struct GridCfg {{ origin: vec4<f32>, step: vec4<f32>, dims: vec4<u32>, misc: vec4<u32> }};
+@group(0) @binding(0) var<storage, read> P: array<f32>;
+@group(0) @binding(1) var<uniform> cfg: GridCfg;
+@group(0) @binding(2) var<storage, read_write> dist: array<f32>;
+@group(0) @binding(3) var<storage, read_write> owner: array<i32>;
+
+{sdf}
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>,
+        @builtin(num_workgroups) nwg: vec3<u32>) {{
+    let i = gid.x + gid.y * nwg.x * {wg}u;
+    if (i >= cfg.misc.y) {{ return; }}
+    let c = cfg.misc.z + i;
+    let nyz = cfg.dims.y * cfg.dims.z;
+    let ix = c / nyz;
+    let r = c - ix * nyz;
+    let iy = r / cfg.dims.z;
+    let iz = r - iy * cfg.dims.z;
+    // fma rounds once, so p is origin + index * step worked out exactly and rounded to
+    // f32, bit for bit the float64 points the NumPy and point paths evaluate (where the
+    // backend fuses it, as Metal does; WGSL allows an unfused fma, within an ulp).
+    let p = fma(vec3<f32>(f32(ix), f32(iy), f32(iz)), cfg.step.xyz, cfg.origin.xyz);
+    let d = ir_sdf(p, 0u);
+    let first = cfg.misc.w != 0u;
+    let cur = select(dist[i], 1e10, first);
+    if (d < cur) {{
+        dist[i] = d;
+        owner[i] = i32(cfg.misc.x);
+    }} else if (first) {{
+        dist[i] = 1e10;
+        owner[i] = -1;
+    }}
+}}
+"""
+
+# Cells per grid dispatch: the distance and owner buffers hold this many (64 MiB each).
+_GRID_CHUNK = 1 << 24
+
+
+def _pow2(n: int, floor: int = 1 << 12) -> int:
+    return max(floor, 1 << (int(n) - 1).bit_length())
+
+
+class _WorkBuffers:
+    """The work buffers point evaluation and grid sampling share on one device,
+    so a call doesn't make (and zero) new GPU buffers or a temporary readback
+    buffer each time.
+
+    - ``inp`` / ``out``: a point evaluation's packed xyz input and its distances,
+      bound to just the call's range. They grow in powers of two up to one
+      dispatch (``_EVAL_CHUNK`` points: 24 MiB and 8 MiB).
+    - ``dist`` / ``owner``: a grid's running union and owner ids, one dispatch's
+      worth of cells; they grow in powers of two up to ``_GRID_CHUNK`` cells
+      (64 MiB each).
+    - ``staging``: a mappable buffer every result is copied into and read from
+      in place (one map per readback), then copied once into the returned
+      array. It grows to the largest single readback: at most one grid chunk's
+      distances and owner ids, 128 MiB.
+
+    Memory policy: grow-only, and bounded by those chunk sizes however large
+    the grids or point sets get (bigger jobs go through in chunks): at most
+    about 40 MiB a device for point evaluation, and about 290 MiB once a full
+    grid chunk has been sampled with owner ids. Nothing is made until it is
+    first needed, and :func:`release_buffers` frees everything (the next call
+    makes what it needs again).
+
+    One lock per device serialises calls that use the buffers, from the write
+    of the input to the read of the result, so threads may share the device as
+    they could when each call made its own buffers (the GPU queue runs one
+    submission at a time either way).
+    """
+
+    def __init__(self, device):
+        import wgpu
+        self.device = device
+        self.lock = threading.RLock()
+        self._B = wgpu.BufferUsage
+        self._MAP_READ = wgpu.MapMode.READ
+        self.inp = self.out = self.staging = self.dist = self.owner = None
+
+    def _grow(self, name: str, nbytes: int, usage, limit: int):
+        buf = getattr(self, name)
+        if buf is None or buf.size < nbytes:
+            if buf is not None:
+                buf.destroy()
+            buf = self.device.create_buffer(size=min(_pow2(nbytes), max(limit, nbytes)), usage=usage)
+            setattr(self, name, buf)
+        return buf
+
+    def eval_buffers(self, n: int):
+        """(input, output) for ``n`` points (packed xyz in, one f32 out)."""
+        B = self._B
+        return (self._grow("inp", 12 * n, B.STORAGE | B.COPY_DST, 12 * _EVAL_CHUNK),
+                self._grow("out", 4 * n, B.STORAGE | B.COPY_SRC, 4 * _EVAL_CHUNK))
+
+    def grid_buffers(self, cells: int):
+        """(distance, owner) for ``cells`` cells of one dispatch."""
+        B = self._B
+        return (self._grow("dist", 4 * cells, B.STORAGE | B.COPY_SRC, 4 * _GRID_CHUNK),
+                self._grow("owner", 4 * cells, B.STORAGE | B.COPY_SRC, 4 * _GRID_CHUNK))
+
+    def read_into(self, encoder, *pairs) -> None:
+        """Finish ``encoder`` with copies of each ``(src, dst)`` pair's buffer
+        (its first ``dst.nbytes`` bytes) into the staging buffer, submit it,
+        map the staging buffer once and copy each result straight into ``dst``."""
+        B = self._B
+        total = sum(dst.nbytes for _, dst in pairs)
+        st = self._grow("staging", total, B.MAP_READ | B.COPY_DST, 8 * _GRID_CHUNK)
+        at = 0
+        for src, dst in pairs:
+            encoder.copy_buffer_to_buffer(src, 0, st, at, dst.nbytes)
+            at += dst.nbytes
+        self.device.queue.submit([encoder.finish()])
+        st.map_sync(self._MAP_READ, 0, total)
+        try:
+            view = st.read_mapped(0, total, copy=False)
+            at = 0
+            for _, dst in pairs:
+                dst[...] = np.frombuffer(view, dtype=dst.dtype, count=dst.size, offset=at)
+                at += dst.nbytes
+        finally:
+            st.unmap()
+
+    def release(self) -> None:
+        for name in ("inp", "out", "staging", "dist", "owner"):
+            buf = getattr(self, name)
+            if buf is not None:
+                buf.destroy()
+                setattr(self, name, None)
+
+
+def _work_buffers(device) -> _WorkBuffers:
+    """The device's shared :class:`_WorkBuffers` (made on first use)."""
+    wb = _work.get(device)
+    if wb is None:
+        with _work_lock:
+            wb = _work.get(device)
+            if wb is None:
+                wb = _work[device] = _WorkBuffers(device)
+    return wb
+
+
+def release_buffers() -> None:
+    """Free the work buffers point evaluation and grid sampling keep on each
+    device (see :class:`_WorkBuffers`); they are made again when next needed.
+    Compiled programs and their parameter buffers are kept."""
+    with _work_lock:
+        pools = list(_work.values())
+    for wb in pools:
+        with wb.lock:
+            wb.release()
+
 
 class WgslProgram:
     """A tree structure compiled to a WGSL evaluation kernel (unguarded
@@ -79,6 +316,7 @@ class WgslProgram:
         self.sdf_source = wgsl_emit.emit_sdf(node, self._grids)
         self.eval_source = _EVAL_MAIN.format(sdf=self.sdf_source, wg=_WORKGROUP)
         self._pipeline_ = None
+        self._grid_pipeline_ = None
         self.params = None
         self.set_params(node)
 
@@ -111,37 +349,51 @@ class WgslProgram:
                 layout="auto", compute={"module": module, "entry_point": "main"})
         return self._pipeline_
 
-    def _run(self, inp: np.ndarray, n_out: int, params=None) -> np.ndarray:
-        dev, wgpu = self.device, self._wgpu
+    def _grid_pipeline(self):
+        if self._grid_pipeline_ is None:
+            src = _GRID_MAIN.format(sdf=self.sdf_source, wg=_WORKGROUP)
+            module = self.device.create_shader_module(code=src)
+            self._grid_pipeline_ = self.device.create_compute_pipeline(
+                layout="auto", compute={"module": module, "entry_point": "main"})
+        return self._grid_pipeline_
+
+    def _run(self, pts: np.ndarray, out: np.ndarray, params=None) -> None:
+        """Distances at the packed float32 rows ``pts`` (n, 3), into ``out`` (n,)."""
+        dev = self.device
         params = self.params if params is None else params
         pipe = self._pipeline()
-        buf_in = dev.create_buffer_with_data(data=inp, usage=wgpu.BufferUsage.STORAGE)
-        buf_out = dev.create_buffer(size=4 * n_out,
-                                    usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
-        group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
-            {"binding": 0, "resource": {"buffer": params}},
-            {"binding": 1, "resource": {"buffer": buf_in}},
-            {"binding": 2, "resource": {"buffer": buf_out}},
-        ])
-        enc = dev.create_command_encoder()
-        cp = enc.begin_compute_pass()
-        cp.set_pipeline(pipe)
-        cp.set_bind_group(0, group)
-        cp.dispatch_workgroups((n_out + _WORKGROUP - 1) // _WORKGROUP)
-        cp.end()
-        dev.queue.submit([enc.finish()])
-        return np.frombuffer(dev.queue.read_buffer(buf_out), dtype=np.float32).copy()
+        n_out = len(out)
+        wb = _work_buffers(dev)
+        with wb.lock:
+            # The shared buffers, bound to just this call's range, so
+            # arrayLength(&out) is n_out.
+            buf_in, buf_out = wb.eval_buffers(n_out)
+            dev.queue.write_buffer(buf_in, 0, pts)
+            group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+                {"binding": 0, "resource": {"buffer": params}},
+                {"binding": 1, "resource": {"buffer": buf_in, "offset": 0, "size": 12 * n_out}},
+                {"binding": 2, "resource": {"buffer": buf_out, "offset": 0, "size": 4 * n_out}},
+            ])
+            enc = dev.create_command_encoder()
+            cp = enc.begin_compute_pass()
+            cp.set_pipeline(pipe)
+            cp.set_bind_group(0, group)
+            cp.dispatch_workgroups((n_out + _WORKGROUP - 1) // _WORKGROUP)
+            cp.end()
+            wb.read_into(enc, (buf_out, out))
 
     def evaluate(self, points, params=None) -> np.ndarray:
         """Signed distance at each row of ``points`` (N, 3), unguarded."""
-        pts = np.asarray(points, dtype=np.float32)
+        pts = np.ascontiguousarray(points, dtype=np.float32)
+        if pts.size == 0:
+            return np.empty(0, np.float32)
+        if pts.ndim != 2 or pts.shape[1] != 3:
+            raise ValueError(f"points must be (N, 3), got shape {pts.shape}")
         # A dispatch is at most 65535 workgroups (4.19M points): go in chunks.
         out = np.empty(len(pts), np.float32)
         for a in range(0, len(pts), _EVAL_CHUNK):
             part = pts[a:a + _EVAL_CHUNK]
-            padded = np.zeros((len(part), 4), np.float32)
-            padded[:, :3] = part
-            out[a:a + len(part)] = self._run(padded, len(part), params)
+            self._run(part, out[a:a + len(part)], params)
         return out
 
     def instance(self, node: n.Node) -> "WgslInstance":
@@ -183,6 +435,73 @@ def compile(node: n.Node) -> WgslInstance:
     if prog is None:
         prog = _cache[n.structural_key(node)] = WgslProgram(node)
     return prog.instance(node)
+
+
+def sample_grid_union(trees, labels, origin, step, shape, with_ids=False):
+    """The union (minimum) of ``trees`` on the grid ``origin + (i, j, k) * step``
+    of ``shape`` (nx, ny, nz), in C order, evaluated on the GPU.
+
+    Returns ``(distance, ids)``: flat float32 distances (1e10 where no tree is
+    below it, as with no trees) and, with ``with_ids``, flat int32 ``labels`` of
+    the tree with the lowest value (-1 where none; None without ``with_ids``).
+    Ties go to the earlier tree, and a NaN never wins, as in the NumPy union.
+
+    Unlike evaluating points, nothing per cell is uploaded: each thread computes
+    its own point, and the running union stays on the GPU while every tree is
+    folded in; only the result is read back (in chunks of ``_GRID_CHUNK`` cells).
+    """
+    nx, ny, nz = (int(s) for s in shape)
+    total = nx * ny * nz
+    dist = np.full(total, 1e10, np.float32)
+    ids = np.full(total, -1, np.int32) if with_ids else None
+    if not trees or total == 0:
+        return dist, ids
+    if total >= 1 << 32:
+        raise ValueError(f"grid of {total} cells is too large to index on the GPU")
+    dev = _get_device()
+    insts = [compile(t) for t in trees]
+    pipes = [inst.program._grid_pipeline() for inst in insts]
+    chunk = min(_GRID_CHUNK, int(dev.limits["max-storage-buffer-binding-size"]) // 4)
+    cfg = np.zeros(16, np.float32)
+    cfg[0:3] = np.asarray(origin, np.float64)
+    cfg[4:7] = np.asarray(step, np.float64)
+    cfg_u = cfg.view(np.uint32)
+    cfg_u[8:11] = (nx, ny, nz)
+    wb = _work_buffers(dev)
+    with wb.lock:
+        _grid_chunks(dev, wb, insts, pipes, labels, cfg, total, chunk, dist, ids)
+    return dist, ids
+
+
+def _grid_chunks(dev, wb, insts, pipes, labels, cfg, total, chunk, dist, ids):
+    """:func:`sample_grid_union`'s dispatches, with ``wb``'s lock held."""
+    import wgpu
+    cfg_u = cfg.view(np.uint32)
+    buf_d, buf_i = wb.grid_buffers(min(chunk, total))
+    for start in range(0, total, chunk):
+        count = min(chunk, total - start)
+        groups = (count + _WORKGROUP - 1) // _WORKGROUP
+        gx = min(groups, 65535)
+        gy = (groups + gx - 1) // gx
+        enc = dev.create_command_encoder()
+        for k, (inst, pipe, label) in enumerate(zip(insts, pipes, labels)):
+            cfg_u[12:16] = (int(label) & 0xFFFFFFFF, count, start, 1 if k == 0 else 0)
+            buf_cfg = dev.create_buffer_with_data(data=cfg, usage=wgpu.BufferUsage.UNIFORM)
+            group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+                {"binding": 0, "resource": {"buffer": inst.params}},
+                {"binding": 1, "resource": {"buffer": buf_cfg}},
+                {"binding": 2, "resource": {"buffer": buf_d, "offset": 0, "size": 4 * count}},
+                {"binding": 3, "resource": {"buffer": buf_i, "offset": 0, "size": 4 * count}},
+            ])
+            cp = enc.begin_compute_pass()
+            cp.set_pipeline(pipe)
+            cp.set_bind_group(0, group)
+            cp.dispatch_workgroups(gx, gy)
+            cp.end()
+        pairs = [(buf_d, dist[start:start + count])]
+        if ids is not None:
+            pairs.append((buf_i, ids[start:start + count]))
+        wb.read_into(enc, *pairs)
 
 
 def _texture_data(materials):
@@ -469,10 +788,12 @@ class WgslScene:
             mat[R * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
             mat[R * k + 1, 3] = m.roughness
             mat[R * k + 2] = m.alpha, m.ior, m.coat, m.coat_roughness
+            mat[R * k + 4, :3] = m.scatter, m.attenuation_distance, m.anisotropy
         if self.layout.grid is not None:
             # the grid's own rows, for a grid hit no object claims
             mat = np.concatenate([mat, np.array([[0.8, 0.8, 0.8, 0.0], [0.0, 0.0, 0.0, 0.5],
-                                                 [1.0, 1.45, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]], np.float32)])
+                                                 [1.0, 1.45, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0],
+                                                 [0.0, 0.0, 0.0, 0.0]], np.float32)])
         e = np.zeros((5 + 3 * max(len(lights), 1), 4), np.float32)
         e[0, :3], e[0, 3] = env.bg_color, float(env.use_gradient)
         e[1, :3], e[1, 3] = env.sky_zenith_color, float(env.skylight_enabled)
@@ -487,6 +808,14 @@ class WgslScene:
             e[5 + 3 * k, :3], e[5 + 3 * k, 3] = light.pos, float(light.type)
             e[6 + 3 * k, :3] = np.asarray(light.color) * light.intensity
             e[7 + 3 * k, :3] = light.color
+        # the emitters the path tracer samples (see wgsl_scene._PATH_MAIN): env(4).z of them
+        # from row env(4).w, two rows each; MAT row 4.w of an emitter is its number + 1
+        em = self._emitter_rows(materials)
+        if len(em):
+            e[4, 2], e[4, 3] = len(em) // 2, len(e)
+            for k in range(0, len(em), 2):
+                mat[R * int(em[k, 3]) + 4, 3] = k // 2 + 1
+            e = np.concatenate([e, em])
         # the paints' rows, after the environment's (MAT row 3 of a painted object points at them)
         rows, at, tex = [], len(mat) + len(e), 0
         for k, m in enumerate(materials):
@@ -510,6 +839,28 @@ class WgslScene:
         if rows:
             e = np.concatenate([e, np.asarray(rows, np.float32)])
         return mat, e
+
+    def _emitter_rows(self, materials) -> np.ndarray:
+        """Two rows per object the path tracer aims light samples at: opaque, emissive,
+        drawn and bounded. Rows (box lo, object) and (box hi, probability): an emitter
+        is picked in proportion to its brightest channel times its box's surface area."""
+        L, rows, power = self.layout, [], []
+        for k, m in enumerate(materials):
+            if m.emissivity <= 0.001 or m.alpha < 0.99 or k >= len(L.trees) or L.hidden[k] or L.bounds[k] is None:
+                continue
+            le = float(np.max(np.asarray(m.radiance, np.float64))) * m.emissivity * 10.0
+            lo, hi = (np.asarray(b, np.float64) for b in L.bounds[k])
+            e = hi - lo
+            area = 2.0 * float(e[0] * e[1] + e[1] * e[2] + e[0] * e[2])
+            if le <= 0.0 or not np.isfinite(area):
+                continue
+            rows += [(*lo, k), (*hi, 0.0)]
+            power.append(le * area)
+        if not rows:
+            return np.zeros((0, 4), np.float32)
+        out = np.asarray(rows, np.float64)
+        out[1::2, 3] = np.asarray(power) / sum(power)
+        return out.astype(np.float32)
 
     def render(self, cam, target, materials, lights, env=None, res=(160, 100), t_max=64.0,
                eps=1e-3, max_steps=512, ray_aware=None, repeat=1, leaf_lists=None,
@@ -558,7 +909,8 @@ class WgslScene:
         return img[:, :3].reshape(res[0], res[1], 3).copy()
 
     def path_trace(self, cam, target, materials, lights, env=None, res=(160, 100), samples=8,
-                   max_bounces=3, t_max=None, seed=0, first_sample=0, low=False):
+                   max_bounces=3, t_max=None, seed=0, first_sample=0, low=False, volume_bounces=64,
+                   denoise=None, alpha=False):
         """A path-traced image, as ``Scene.render_raytrace_sample`` accumulated
         over ``samples`` samples and tone mapped: an (w, h, 3) float image in
         [0, 1], indexed [i, j]. Each pixel averages ``samples`` jittered paths
@@ -568,18 +920,30 @@ class WgslScene:
         material's coat, textures and the HDRI are not mirrored. The editor
         state (:meth:`set_editor`) cuts the objects and draws its overlays on
         the camera ray (not in reflections). ``low`` renders the low-resolution look
-        (:attr:`PathSession.low`). For a live view use :class:`PathSession`."""
+        (:attr:`PathSession.low`). ``volume_bounces`` caps the scattering events inside a
+        glass medium per path, apart from ``max_bounces`` (which counts surface events), so a
+        cloudy object doesn't use up the surface bounces. ``denoise`` (None, or True or a
+        quality: "high", "balanced", "fast") runs Open Image Denoise over the result
+        (:meth:`PathSession.denoise`). ``alpha`` renders the background transparent and
+        returns (w, h, 4) (:meth:`PathSession.rgba`). For a live view use :class:`PathSession`."""
+        denoise = "high" if denoise is True else (None if denoise is False else denoise)
         sess = PathSession(self, res, materials, lights, env, max_bounces=max_bounces,
-                           t_max=t_max, seed=seed, low=low)
+                           t_max=t_max, seed=seed, low=low, volume_bounces=volume_bounces,
+                           aov=denoise is not None, alpha=alpha)
         sess.set_camera(cam, target)
         sess._build_tiles()
         for k in range(samples):
             sess.sample(first_sample + k)
-        return sess.image()
+        if denoise is not None:
+            sess.denoise(denoise)
+        return sess.rgba() if alpha else sess.image()
 
     def session(self, res, materials, lights, env=None, **kw):
         """A progressive path tracer on this scene: see :class:`PathSession`."""
         return PathSession(self, res, materials, lights, env, **kw)
+
+
+DENOISE_FIRST = 16     # the first sample count a live session denoises at (then 32, 64, ...)
 
 
 class PathSession:
@@ -600,15 +964,32 @@ class PathSession:
     from the measured cost of the last moving frames to fit the budget (1 to 4; the display
     repeats each sample over its block). Still frames are unchanged. Every 4th moving frame is timed
     (that waits for the GPU).
+
+    ``aov`` also sums, per pixel, the albedo and normal of each sample's first surface (the
+    guides of :meth:`denoise`); without it the path kernel compiles without them.
+    :meth:`set_denoising` makes :meth:`frame` denoise as the picture refines (at 16, 32,
+    64, ... samples and once it settles) and hold the last denoised picture in between.
+    ``alpha`` renders the background transparent: a camera ray that leaves the scene adds
+    no colour, and each pixel's coverage (with the environment's shadow catcher, the
+    shadow on the floor) is summed beside the guides; :meth:`rgba` reads the picture with
+    it. It implies ``aov``.
     """
 
     def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=None,
-                 seed=0, threshold=1e-3, budget_ms=None, low=False):
+                 seed=0, threshold=1e-3, budget_ms=None, low=False, volume_bounces=64, aov=False,
+                 alpha=False):
         from . import progressive
         self.scene = scene
         # low: the low-resolution look (C[158]): every surface opaque, non-metallic and
         # uncoated, and each path ends at its first opaque hit (direct light and ambient)
         self.low = bool(low)
+        self.alpha = bool(alpha)
+        self.aov = bool(aov) or self.alpha
+        self.denoising = None               # a quality: frame() denoises as it refines
+        self.denoise_error = None           # why live denoising stopped (an OIDN failure)
+        self._denoised_at = -1
+        # scattering events inside a glass medium allowed per path, apart from max_bounces
+        self.volume_bounces = int(volume_bounces)
         self._wgpu, self._ws = scene._wgpu, scene._ws
         self.device = scene.device
         self.max_bounces, self.t_max, self.seed, self.threshold = int(max_bounces), t_max, seed, threshold
@@ -640,6 +1021,8 @@ class PathSession:
         self.b_acc, self.b_m2, self.display = mk(16 * n), mk(16 * n), mk(16 * n)
         self.b_prev = mk(16 * n)            # the last moving frame, faded out after the camera stops
         self.b_ovl = mk(16 * n)             # the printability tint of each pixel's camera ray
+        self.b_aux = mk(32 * n) if self.aov else None   # the denoiser's guides: albedo, normal sums
+        self._denoised = None               # the denoised picture, laid out like b_acc
         self._use_prev = False
         # one i32 buffer: the convergence flags (one per tile), then the primary-ray tile lists
         self.b_conv = mk(4 * nt * (2 + self._ws.TILE_CAP))
@@ -668,9 +1051,7 @@ class PathSession:
             self._lights = lights
         if env is not None or self._mat is None:
             self._env = env or self._ws.Environment()
-        mat, e = self.scene._shade_inputs(self._materials, self._lights, self._env)
-        self._mat_rows = len(mat)
-        self._mat = self.scene._storage(np.concatenate([mat, e]))
+        self._upload_shading()
         if env is not None or not hasattr(self, "_hdri"):
             self._hdri = (self.scene._storage(_hdri_data(self._env)) if self._env.hdri is not None else None)
         if materials is not None or not hasattr(self, "_tex"):
@@ -678,6 +1059,18 @@ class PathSession:
             self._tex = self.scene._storage(tex) if tex is not None else None
             self._paint = self._ws.paint_flags(self._materials)
         self._dirty = True
+
+    def _upload_shading(self) -> None:
+        """The material and environment rows; on a restart only when they changed (the
+        emitters follow the objects' bounds and hidden flags)."""
+        mat, e = self.scene._shade_inputs(self._materials, self._lights, self._env)
+        rows = np.concatenate([mat, e])
+        if self._mat is not None and np.array_equal(rows, self._rows):
+            return
+        self._rows, self._mat_rows = rows, len(mat)
+        self._mat = self.scene._storage(rows)
+        if self._cam is not None:
+            self._cfg_base[27] = self._mat_rows
 
     def set_editor(self, editor) -> None:
         """New editor state (``wgsl_scene.Editor`` or None) for the scene. A
@@ -711,20 +1104,23 @@ class PathSession:
 
     def _clear(self) -> None:
         enc = self.device.create_command_encoder()
-        for b in (self.b_acc, self.b_m2, self.b_conv):
+        for b in (self.b_acc, self.b_m2, self.b_conv) + ((self.b_aux,) if self.aov else ()):
             enc.clear_buffer(b)
+        self._denoised = None
         self.device.queue.submit([enc.finish()])
 
     # -- kernels -------------------------------------------------------------------------
 
     def _pipe(self, kind):
-        flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint, self._printing)
+        flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint, self._printing,
+                  self.aov, self.alpha)
                  if kind == "path" else (self._printing,) if kind == "tonemap" else ())
         key = (kind, *flags)
         if key not in self._pipes:
             if kind == "path":
                 src = self._ws.emit_scene(self.scene.layout, "path", cuts=flags[0], overlays=flags[1],
-                                          hdri=flags[2], paint=flags[3], paint_tex=flags[4], printing=flags[5])
+                                          hdri=flags[2], paint=flags[3], paint_tex=flags[4], printing=flags[5],
+                                          aov=flags[6], alpha=flags[7])
             elif kind == "tiles":
                 src = self._ws.emit_scene(self.scene.layout, "tiles")
             elif kind == "tonemap":
@@ -753,6 +1149,11 @@ class PathSession:
         cfg[36] = float(self._use_prev)
         cfg[157] = self._env.exposure
         cfg[158] = float(self.low)
+        cfg[159] = self.volume_bounces
+        env = self._env
+        cfg[160] = float(self.alpha)
+        cfg[161] = float(self.alpha and env.shadow_catcher)
+        cfg[162], cfg[163] = env.catcher_height, env.catcher_strength
         cfg[30], cfg[31], cfg[32], cfg[33], cfg[34] = sample, self.seed, stride, float(adaptive), self.threshold
         if bounces is not None:
             cfg[28] = bounces
@@ -786,9 +1187,12 @@ class PathSession:
                                 (8, self.b_m2), (9, self.b_conv)] + sc._grid_entries()
                        + ([(11, self._hdri)] if self._hdri is not None else [])
                        + ([(12, self._tex)] if self._tex is not None else [])
-                       + ([(13, self.b_ovl), (14, self._feat)] if self._printing else []),
+                       + ([(13, self.b_ovl), (14, self._feat)] if self._printing else [])
+                       + ([(15, self.b_aux)] if self.aov else []),
                        self.res[0] * self.res[1])
         self.samples_taken += 1
+        if not self.denoising:
+            self._denoised = None
 
     def _build_tiles(self) -> None:
         """The primary-ray leaf list of every 8x8 tile for this camera and BVH (the sample
@@ -803,7 +1207,8 @@ class PathSession:
     def _show(self, stride) -> None:
         self._shown_stride = stride
         self._write_cfg(0, stride, False)
-        self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display), (7, self.b_prev),
+        acc = self._denoised if self._denoised is not None and stride == 1 else self.b_acc
+        self._dispatch("tonemap", [(4, self.b_cfg), (5, acc), (6, self.display), (7, self.b_prev),
                                    (8, self.b_m2)] + ([(10, self.b_ovl)] if self._printing else []),
                        self.res[0] * self.res[1])
 
@@ -832,7 +1237,11 @@ class PathSession:
         if step.clear:
             self._clear()
             self._tiles_ok = False
+            self._upload_shading()
         if step.samples == 0:
+            # settled: one last denoise of the final accumulation
+            if self.denoising and self.state.settled and self._denoised_at != self.state.frame_count:
+                return self._live_denoise()
             return False
         # timing waits for the GPU (a stall the CPU would otherwise overlap with the next frame's
         # work), so only every 4th moving frame is timed
@@ -849,8 +1258,91 @@ class PathSession:
             self.governor.record(self.last_ms)
         if step.mark:
             self.state.scanned(self._scan())
+        fc = self.state.frame_count
+        if (self.denoising and step.display == "full" and step.stride == 1 and not moving
+                and step.bounces is None and fc >= DENOISE_FIRST and fc & (fc - 1) == 0):
+            self._live_denoise()
         self._displayed = True
         return True
+
+    def set_denoising(self, quality) -> None:
+        """Denoise as :meth:`frame` refines (``quality``: "high", "balanced" or "fast"), or
+        stop (None: the display goes back to the noisy accumulation)."""
+        if quality == self.denoising:
+            return
+        self.denoising = quality
+        if quality is None and self._denoised is not None:
+            self._denoised = None
+            if self._displayed:
+                self._show(1)
+        elif quality is not None:
+            self._denoised_at = -1
+            if self.state.stride == 1 and self.state.frame_count >= DENOISE_FIRST:
+                self._live_denoise()
+
+    def _live_denoise(self) -> bool:
+        """:meth:`denoise` for the live view: an OIDN failure (a device or driver error)
+        stops live denoising and is kept in ``denoise_error`` instead of ending the frame."""
+        try:
+            self.denoise(self.denoising)
+            return True
+        except Exception as e:  # OIDN's own errors are RuntimeError; keep the viewer running
+            self.denoise_error = f"{type(e).__name__}: {e}"
+            self.denoising = None
+            self._denoised = None
+            self._show(1)
+            return True
+
+    def _acc(self) -> np.ndarray:
+        return np.frombuffer(self.device.queue.read_buffer(self.b_acc), dtype=np.float32).reshape(-1, 4)
+
+    def radiance(self) -> np.ndarray:
+        """The accumulated radiance: each pixel's mean, linear and before exposure, as an
+        (w, h, 3) float32 array (0 where a pixel has no sample)."""
+        a = self._acc()
+        return (a[:, :3] / np.maximum(a[:, 3:], 1.0)).reshape(self.res[0], self.res[1], 3)
+
+    def guides(self):
+        """The denoiser's guides, each an (w, h, 3) float32 array: the mean albedo (in
+        [0, 1]) and the mean normal (in [-1, 1], not renormalised) of each pixel's first
+        surface. Needs ``aov``."""
+        if not self.aov:
+            raise RuntimeError("guides need a session made with aov=True")
+        a = np.frombuffer(self.device.queue.read_buffer(self.b_aux), dtype=np.float32).reshape(-1, 2, 4)
+        k = np.maximum(a[:, 0, 3:], 1.0)
+        shape = (self.res[0], self.res[1], 3)
+        return (a[:, 0, :3] / k).reshape(shape), (a[:, 1, :3] / k).reshape(shape)
+
+    def denoise(self, quality="high") -> None:
+        """Denoise what has accumulated with Open Image Denoise (:func:`fluidform.denoise.denoise`,
+        the ``denoise`` extra), guided by the albedo and normal when the session has ``aov``,
+        and show it: :meth:`image` and ``display`` read the denoised picture, tone mapped and
+        overlaid as usual, until the next sample. The accumulation is unchanged, so sampling
+        carries on from the noisy sum."""
+        from .. import denoise as dn
+        a = self._acc()
+        count = a[:, 3:]
+        color = (a[:, :3] / np.maximum(count, 1.0)).reshape(self.res[0], self.res[1], 3)
+        # OIDN wants the picture upright, (h, w) with the top row first; the buffers are
+        # [i, j] with j up
+        upright = lambda x: np.ascontiguousarray(x.transpose(1, 0, 2)[::-1])
+        guides = [upright(g) for g in self.guides()] if self.aov else [None, None]
+        out = dn.denoise(upright(color), *guides, quality=quality)[::-1].transpose(1, 0, 2)
+        # laid out like the accumulation (sum, count), so the display's fade and picks still work
+        rows = np.concatenate([out.reshape(-1, 3) * count, count], axis=1).astype(np.float32)
+        B = self._wgpu.BufferUsage
+        if self._denoised is None or self._denoised.size != rows.nbytes:
+            self._denoised = self.device.create_buffer(size=rows.nbytes, usage=B.STORAGE | B.COPY_DST | B.COPY_SRC)
+        self.device.queue.write_buffer(self._denoised, 0, rows.tobytes())
+        self._denoised_at = self.state.frame_count
+        self._show(1)
+        self._displayed = True
+
+    @property
+    def denoised(self) -> bool:
+        """True while the display shows a denoised picture (:meth:`denoise`; the next sample or
+        restart ends it, or with :meth:`set_denoising` on, the next restart)."""
+        return self._denoised is not None
 
     def image(self) -> np.ndarray:
         """The display as an (w, h, 3) float32 array in [0, 1] (tone mapped now if no frame ran)."""
@@ -858,6 +1350,30 @@ class PathSession:
             self._show(1)
         d = np.frombuffer(self.device.queue.read_buffer(self.display), dtype=np.float32)
         return d.reshape(-1, 4)[:, :3].reshape(self.res[0], self.res[1], 3).copy()
+
+    def rgba(self) -> np.ndarray:
+        """The picture with its transparent background, for a session made with ``alpha``:
+        an (w, h, 4) float32 array in [0, 1], straight (not premultiplied) alpha. Alpha is
+        each pixel's coverage. The colour is the accumulation (or the denoised picture)
+        divided by it before the tonemap, as the display tone maps it (exposure, ACES,
+        gamma 2.2), so a pixel the scene half covers keeps the scene's colour. Overlays
+        and the pick tint are not drawn."""
+        if not self.alpha:
+            raise RuntimeError("rgba needs a session made with alpha=True")
+        a = self._acc()
+        count = np.maximum(a[:, 3:], 1.0)
+        aux = np.frombuffer(self.device.queue.read_buffer(self.b_aux), dtype=np.float32).reshape(-1, 2, 4)
+        cov = np.clip(aux[:, 1, 3:] / count, 0.0, 1.0)
+        if self._denoised is not None:
+            d = np.frombuffer(self.device.queue.read_buffer(self._denoised), dtype=np.float32).reshape(-1, 4)
+            rad = d[:, :3] / np.maximum(d[:, 3:], 1.0)      # laid out like the accumulation
+        else:
+            rad = a[:, :3] / count
+        col = np.where(cov > 1e-4, rad / np.maximum(cov, 1e-4), 0.0) * self._env.exposure
+        col = np.clip((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0)
+        col = np.power(col, 1.0 / 2.2)
+        out = np.concatenate([col, cov], axis=1).astype(np.float32)
+        return out.reshape(self.res[0], self.res[1], 4)
 
     @property
     def samples_per_pixel(self) -> int:

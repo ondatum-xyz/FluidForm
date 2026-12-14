@@ -1,4 +1,4 @@
-# Pinned versions of the tested development environment (Python 3.10).
+# Pinned versions of the tested development environment (Python 3.11 or newer).
 # FluidForm itself and its minimum versions: setup.cfg (pip install -e .).
 cffi==2.0.0
 colorama==0.4.6
@@ -12,9 +12,9 @@ mdurl==0.1.2
 networkx==3.4.2
 numpy==2.2.6
 packaging==26.2
-pillow==11.3.0
+pillow==13.0.0
 pycparser==3.0
-Pygments==2.19.2
+Pygments==2.20.0
 rendercanvas==2.7.2
 rich==14.3.3
 rtree==1.4.1

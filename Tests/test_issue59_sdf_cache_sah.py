@@ -14,7 +14,7 @@ had no notion of split quality or per-object evaluation cost.
 
 Covers:
   A — Scene(sdf_cache=True) kwarg / scene.sdf_cache property persistence
-      across sync_objects_to_gpu(), replace_objects() and set_render_tier().
+      across sync_objects_to_gpu() and replace_objects().
   B — voxel ops (_require_grid) pin the preference so grid-only geometry
       isn't silently dropped by a later sync.
   C — the scene box (Scene.scene_aabb, which replaced the BVH root) holds

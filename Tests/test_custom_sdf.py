@@ -12,6 +12,13 @@ NumPy, with no Taichi (step 6 of Docs/plans/after_0.2.0.md).
       an imported mesh) agrees on NumPy and WGSL, keeps the inputs' params live, and draws
   C9  a body that only indexes k reads the parameter buffer in place (no private copy),
       nested and computed indices included; one that passes k whole keeps the copy
+  C10 sdf_formula: one Python function is the NumPy and the WGSL form (they agree, and
+      match the WGSL-plus-NumPy washer); parameters stay live and read the buffer in
+      place; an attribute the formula reads is baked in and changing it changes the
+      text; inputs; a Python loop unrolls; in a Scene
+  C11 sdf_formula's errors name the class and say what to write: a Python if on the
+      point, a NumPy function, indexing the point, returning a vector, giving the
+      formula both ways; arithmetic with a NumPy number is fine
 """
 import sys
 from pathlib import Path
@@ -20,6 +27,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from fluidform import formula as F
 from fluidform import ir
 from fluidform.custom_sdf import CustomSDF
 from fluidform.ir import analysis, numpy_eval
@@ -169,9 +177,9 @@ def test_scene():
     m = MarchingCubes.mesh_scene(sc, 64)
     check("the mesh export is a watertight washer", m is not None and m.is_watertight and abs(m.volume - np.pi * (100 - 25) * 4) / (np.pi * 75 * 4) < 0.1,
           None if m is None else f"{len(m.faces)} faces, volume {m.volume:.0f} vs {np.pi * 75 * 4:.0f}")
-    from fluidform.voxelizer import SceneVoxelizer
-    v = SceneVoxelizer(sc, 48)
-    v.voxelize()
+    from fluidform.voxelizer import SceneVoxeliser
+    v = SceneVoxeliser(sc, 48)
+    v.voxelise()
     n = int(v.to_numpy_rgba()[..., 3].astype(bool).sum())
     check("the voxelizer fills it", n > 500, f"{n} voxels")
     sc.bake_sdf_grid()
@@ -376,6 +384,161 @@ def test_direct_params():
         check(f"computed index {pick}: WGSL matches NumPy", err < 1e-5, f"{err:.1e}")
 
 
+class FWasher(CustomSDF):
+    """The washer from one Python function (the same field as ``Washer``)."""
+    LIPSCHITZ = 1.0
+    EXACT = True
+
+    def __init__(self, outer, inner, height, **kw):
+        super().__init__(**kw)
+        self.outer, self.inner, self.height = outer, inner, height
+
+    def sdf_params(self):
+        return (self.outer, self.inner, self.height)
+
+    @staticmethod
+    def _cyl(p, r, hh):
+        d = abs(F.vec2(F.length(p.xz), p.y)) - F.vec2(r, hh)
+        return F.min(F.max(d.x, d.y), 0.0) + F.length(F.max(d, 0.0))
+
+    def sdf_formula(self, p, k):
+        return F.max(self._cyl(p, k[0], k[2] * 0.5), -self._cyl(p, k[1], k[2]))
+
+    def sdf_bounds(self):
+        return (-self.outer, -self.height / 2, -self.outer), (self.outer, self.height / 2, self.outer)
+
+
+class FSkinned(CustomSDF):
+    """A skin inside an input shape, rippled by ``lobes`` sine terms (a static: the loop unrolls)."""
+
+    def __init__(self, shape, skin, lobes=3, **kw):
+        super().__init__(**kw)
+        self.shape, self.skin, self.lobes = shape, skin, lobes
+
+    def sdf_inputs(self):
+        return (self.shape,)
+
+    def sdf_params(self):
+        return (self.skin,)
+
+    def sdf_formula(self, p, k, shape):
+        d = shape(p)
+        g = 0.0
+        for i in range(self.lobes):
+            g = g + F.sin(p.x * (i + 1)) * F.cos(p.y * (i + 1))
+        ripple = F.smoothstep(-1.0, 1.0, g) * 0.1
+        return F.select(F.max(d, -(d + k[0])), d - ripple, p.z > 0.0)
+
+
+def test_formula():
+    print("C10 sdf_formula: one Python function")
+    w, ref = FWasher(10, 5, 4, center=(1.0, 0.0, 0.0)), Washer(10, 5, 4, center=(1.0, 0.0, 0.0))
+    node = w.custom_ir()
+    check("the node is a Custom with traced WGSL text", isinstance(node, ir.Custom) and "return" in node.wgsl
+          and "k[0]" in node.wgsl, node.wgsl.strip().splitlines()[-1])
+    pts = RNG.uniform(-14, 14, (40_000, 3))
+    a, b = numpy_eval.evaluate(w.to_ir(), pts), numpy_eval.evaluate(ref.to_ir(), pts)
+    check("NumPy matches the WGSL-plus-NumPy washer", np.abs(a - b).max() < 1e-12, f"max diff {np.abs(a - b).max():.1e}")
+    check("a second custom_ir() is the same node (nothing recompiles)",
+          w.custom_ir() == node and ir.structural_key(w.to_ir()) == ir.structural_key(w.to_ir()))
+    k0 = ir.structural_key(w.to_ir())
+    w.outer = 12
+    a2 = numpy_eval.evaluate(w.to_ir(), pts)
+    check("a parameter is live: the field changes, the structure does not",
+          ir.structural_key(w.to_ir()) == k0 and np.abs(a2 - a).max() > 0.5)
+    w.outer = 10
+    from fluidform.ir import wgsl_emit
+    src = wgsl_emit.emit_nodes(w.to_ir(), "ir")
+    check("the traced body reads the parameter buffer in place (no private copy of k)", "var k = array" not in src)
+
+    ball = Sphere(center=V(0.0, 0.0, 0.0), radius=8.0)
+    s = FSkinned(ball, 1.5, lobes=3)
+    t3 = s.custom_ir().wgsl
+    s.lobes = 2
+    t2 = s.custom_ir().wgsl
+    check("a Python loop on an attribute unrolls, and changing the attribute changes the text",
+          t3.count("sin(") == 3 and t2.count("sin(") == 2 and "PFX_in0(p)" in t3)
+    s.lobes = 3
+    if not _wgpu():
+        print("  [SKIP] wgpu unavailable (the NumPy-vs-WGSL and Scene checks)")
+        return
+    from fluidform.ir import wgsl_run
+    g = wgsl_run.compile(w.to_ir()).evaluate(pts)
+    check("NumPy and WGSL agree", np.abs(g - a).max() < 2e-4, f"max diff {np.abs(g - a).max():.1e}")
+    a = numpy_eval.evaluate(s.to_ir(), pts)
+    g = wgsl_run.compile(s.to_ir()).evaluate(pts)
+    off = np.abs(pts[:, 2]) > 1e-3        # the select switches at z = 0: float32 points there may fall either side
+    check("with an input, a loop, smoothstep and select: NumPy and WGSL agree",
+          np.abs(g - a)[off].max() < 2e-4, f"max diff {np.abs(g - a)[off].max():.1e}")
+    class Vocab(CustomSDF):          # not a distance: every function of fluidform.formula the others don't use
+        def sdf_params(self):
+            return (0.07,)
+
+        def sdf_formula(self, p, k):
+            u = p * k[0]                                     # within (-1, 1)
+            a = F.tan(u.x) + F.asin(u.y) + F.atan(u.z) + F.acos(u.x) + F.atan2(u.y, u.z)
+            b = F.log(2.0 + u.x) + F.exp(u.y) + F.pow(2.0 + u.z, 1.5) + F.sqrt(2.0 + u.x)
+            c = F.sign(u.y + 0.013) + F.step(0.21, u.z) + F.fract(u.x * 3.0) + F.floor(u.y * 3.0) + F.ir_round(u.z * 3.3)
+            d = F.dot(u, F.cross(u, F.vec3(0.0, 1.0, 0.0)) + F.normalize(u + 2.0)) + F.mix(u.x, u.y, 0.25)
+            return a + b + c + d + F.clamp(u.x, -0.2, 0.3) + F.length(F.vec4(u, 1.0).xw)
+
+    v = Vocab()
+    a, g = numpy_eval.evaluate(v.to_ir(), pts), wgsl_run.compile(v.to_ir()).evaluate(pts)
+    u = pts.astype(np.float32).astype(np.float64) * 0.07       # away from the steps (sign, step, floor, round)
+    edge = np.minimum.reduce([np.abs(u[:, 1] + 0.013), np.abs(u[:, 2] - 0.21), np.abs(u[:, 0] * 3 - np.round(u[:, 0] * 3)),
+                              np.abs(u[:, 1] * 3 - np.round(u[:, 1] * 3)), np.abs(u[:, 2] * 3.3 % 1.0 - 0.5)])
+    ok = edge > 1e-4
+    check("the rest of the vocabulary (tan, asin, atan, log, exp, pow, sign, step, fract, floor, cross ...) agrees",
+          np.isfinite(a).all() and np.abs(g - a)[ok].max() < 2e-3, f"max diff {np.abs(g - a)[ok].max():.1e}")
+    sc_f, sc_w = _scene([FWasher(10, 5, 4, color=(0.8, 0.3, 0.2))]), _scene([Washer(10, 5, 4, color=(0.8, 0.3, 0.2))])
+    img_f = np.asarray(sc_f.render_image(samples=4))[..., :3]
+    img_w = np.asarray(sc_w.render_image(samples=4))[..., :3]
+    diff = float(np.abs(img_f - img_w).mean())
+    check("in a Scene it draws, and the picture is the WGSL washer's",
+          float(np.abs(img_f - img_f[0, 0]).max()) > 0.1 and diff < 0.01, f"mean pixel difference {diff:.4f}")
+    got = sc_f.closest_point((20.0, 0.0, 0.0))
+    check("closest_point: the outer wall", abs(got["dist"] - 10.0) < 1e-3, str(got["dist"]))
+
+def test_formula_errors():
+    print("C11 sdf_formula's errors")
+
+    def raises(body, *needles, exc=F.TraceError):
+        cls = type("Shape", (FWasher,), {"sdf_formula": body})
+        try:
+            cls(10, 5, 4).to_ir()
+        except exc as e:
+            return "Shape.sdf_formula" in str(e) and all(x in str(e) for x in needles), str(e)[:90]
+        except Exception as e:  # the wrong kind of error
+            return False, f"{type(e).__name__}: {e}"[:90]
+        return False, "no error"
+
+    check("a Python if on the point says to use select", *raises(lambda self, p, k: p.x if p.y > 0 else p.z, "select"))
+    check("np.sin names the function and fluidform.formula", *raises(lambda self, p, k: np.sin(p.x), "np.sin", "fluidform.formula"))
+    check("np.linalg.norm on the point says NumPy's functions run on NumPy only",
+          *raises(lambda self, p, k: np.linalg.norm(p) - k[0], "fluidform.formula"))
+    check("indexing the point says p.x, p.y, p.z", *raises(lambda self, p, k: p[:, 0] - k[0], "p.x"))
+    check("returning a vector says a formula returns a distance", *raises(lambda self, p, k: p.xz, "distance", "vec2"))
+    check("an array constant says arrays have no place in the GPU's copy",
+          *raises(lambda self, p, k: p.x - np.array([1.0, 2.0]), "array"))
+
+    class Both(FWasher):
+        WGSL = "return 0.0;"
+    try:
+        Both(10, 5, 4).to_ir()
+        check("sdf_formula and WGSL together raise", False)
+    except TypeError as e:
+        check("sdf_formula and WGSL together raise", "both" in str(e))
+
+    class NpNumbers(FWasher):
+        def sdf_formula(self, p, k):
+            return np.float64(2.0) * p.x - np.float32(1.0) + k[0] * np.float64(0.0)
+    try:
+        text = NpNumbers(10, 5, 4).custom_ir().wgsl
+        check("arithmetic with a NumPy number is fine", "2.0 * p.x - 1.0" in text, text.strip())
+    except Exception as e:
+        check("arithmetic with a NumPy number is fine", False, f"{type(e).__name__}: {e}"[:90])
+
+
 if __name__ == "__main__":
     test_forms()
     test_live()
@@ -386,6 +549,8 @@ if __name__ == "__main__":
     test_refusals()
     test_inputs()
     test_direct_params()
+    test_formula()
+    test_formula_errors()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

@@ -71,6 +71,7 @@ nav:
   - Geometry:
       - Primitives.md
       - Boolean-CSG-and-Transforms.md
+      - Surface-Textures.md
       - Infills-and-Lattices.md
       - Pipes-and-Sweeps.md
       - Custom-SDFs.md
@@ -83,8 +84,12 @@ nav:
       - Fluid-Simulation.md
       - Flow-and-Thermal-Validation.md
       - Scene-Files.md
+  - Libraries:
+      - Medical-Imaging.md
+      - Structural-Optimisation.md
   - Rendering:
       - Rendering-Modes.md
+      - Production-Finishes.md
       - Controls-Panel.md
       - Camera-and-Keyboard.md
   - Reference:
@@ -100,4 +105,11 @@ nav:
       - api/meshes-fields.md
       - api/generative.md
       - api/export.md
+      - api/finishes.md
+      - api/textures.md
+      - api/studio.md
+      - api/denoise.md
       - api/runtime.md
+      - Libraries:
+          - api/medical.md
+          - api/physics.md

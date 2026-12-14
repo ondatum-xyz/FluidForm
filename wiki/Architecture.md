@@ -50,8 +50,53 @@ Everything is in `fluidform/`. Public names are re-exported lazily from `fluidfo
 | `step_writer.py` | STEP export. |
 | `voxelizer.py`, `poly_hex_grid.py` | Voxel grids and hex/polyhedral volume meshes. |
 | `printability.py` | `PrintabilityAnalyser`, `FeatureSizeChecker`. |
+| `finishes.py` | Production finishes (`FDMFinish`, `PowderBedFinish`, `ResinFinish`, `MachinedFinish`): render-only surfaces drawn as an `ir.nodes.Finish` node. |
 | `scene_io.py`, `undo_stack.py` | Scene files and undo. |
-| `physics/` | Material data and loads for the engineering examples. |
+
+### Domain libraries
+
+Domain libraries are subpackages beside the core, listed once in `fluidform/_libraries.py`:
+
+| Package | Holds |
+|---|---|
+| `medical/` | CT and MRI scans as shapes: `readers.py` (NIfTI, DICOM), `volume.py` (`ImageVolume`), `scan.py` (`ScanObject`, `volume_sdf`). |
+| `physics/` | Experimental. Mechanical materials, load cases, voxel FEA, stress-graded lattices, topology optimisation, the stress overlay, and `panel.py`, the Build tab's Structure section. |
+| `flow/` | Planned: CFD export and checks. |
+
+**The rule: core never imports a domain library. A library may import core.** Core is everything else
+under `fluidform/`. `import fluidform`, building a scene, sampling, meshing and exporting never load a
+library. `Tests/test_library_boundary.py` checks this in a fresh interpreter, and also reads every core
+module's imports, so CI fails if one names a library.
+
+Core reaches a library in two ways only:
+
+- **Lazy names.** `fluidform/__init__.py` maps `ScanObject` and the other medical names to
+  `fluidform.medical`, so `from fluidform import ScanObject` imports the library when that name is first
+  used, not before.
+- **The extension hook, `fluidform/extensions.py`.** Where core has a place a library fills, it asks the
+  registry, and the registry imports the libraries that fill that kind of place the first time one is
+  asked for. A library lists one register function in `_libraries.EXTENSIONS`, with the kinds it
+  registers. Third-party packages use the `fluidform.extensions` entry-point group the same way:
+
+    ```toml
+    [project.entry-points."fluidform.extensions"]
+    mylib = "mylib.fluidform_hooks:register"
+    ```
+
+  The register function calls:
+
+    | Call | Fills |
+    |---|---|
+    | `register_panel_section(tab, key, draw)` | A section in a controls-panel tab, `draw(gui, renderer, state)`. The Build tab draws its extension sections after Minimum Feature; `fluidform.physics` adds Structure this way, so physics is imported when the panel first draws the Build tab. |
+    | `register_object_type(name, attrs, factory)` | An object type scene files hold: `save_scene` writes `attrs`, `load_scene` rebuilds the object with `factory(attrs)` and then applies its operators, material and finish. |
+
+  A register function that raises is reported with a warning and skipped, so a broken extension can't
+  break core. `extensions.py` is the only core module that may import a library, and only inside a
+  function (it does so through `importlib`).
+
+A new library goes in `fluidform/<name>/`, is added to `LIBRARIES`, and plugs into core only through the
+hook. A library that needs a new kind of place in core adds a `register_*` call to `extensions.py` and
+the lookup where core uses it.
 
 ### `fluidform/ir/`
 
@@ -184,14 +229,11 @@ Write a `CustomSDF`. It needs no change to the package:
 ```python
 import numpy as np
 from fluidform import CustomSDF, Scene
+from fluidform.formula import length, max, vec3
 
 
 class Lens(CustomSDF):
     """Two spheres of radius k[0] whose centres are k[1] apart, intersected."""
-    WGSL = """
-    let d1 = length(p - vec3<f32>(0.0, 0.0, k[1] * 0.5)) - k[0];
-    let d2 = length(p + vec3<f32>(0.0, 0.0, k[1] * 0.5)) - k[0];
-    return max(d1, d2);"""
 
     def __init__(self, radius, spacing, **kw):
         super().__init__(**kw)
@@ -200,11 +242,9 @@ class Lens(CustomSDF):
     def sdf_params(self):
         return (self.radius, self.spacing)
 
-    def sdf_numpy(self, p, k):
-        off = np.array([0.0, 0.0, k[1] * 0.5])
-        a = np.linalg.norm(p - off, axis=1) - k[0]
-        b = np.linalg.norm(p + off, axis=1) - k[0]
-        return np.maximum(a, b)
+    def sdf_formula(self, p, k):
+        off = vec3(0.0, 0.0, k[1] * 0.5)
+        return max(length(p - off) - k[0], length(p + off) - k[0])
 
     def sdf_bounds(self):
         r = self.radius
@@ -217,7 +257,7 @@ scene = Scene(objects=[lens])
 scene.start()
 ```
 
-In the WGSL body, `p` is the point in the object's own frame and `k` is the tuple from `sdf_params()`. The body is pasted into a function whose arguments are `p` and `b`, so do not declare a local called `b`. See [Custom SDFs](Custom-SDFs.md).
+`sdf_formula` is the shape's formula, written once with the functions of `fluidform.formula`. It runs on NumPy arrays for the CPU and is traced into WGSL for the GPU. `p` is the point in the object's own frame and `k` is the tuple from `sdf_params()`. A formula can also be given as a WGSL string plus a NumPy method. See [Custom SDFs](Custom-SDFs.md).
 
 ### Inside the library
 
@@ -227,12 +267,11 @@ A built-in primitive touches these places. `Torus` is a short one to copy; searc
 |---|---|---|
 | 1 | `fluidform/primitives.py` | The class. Store the constructor arguments as attributes and give `aabb_hint()`. |
 | 2 | `fluidform/ir/nodes.py` | A frozen dataclass node with its `PARAMS`. Export it from `fluidform/ir/__init__.py`. |
-| 3 | `fluidform/ir/numpy_eval.py` | The formula in NumPy, registered in `_EVAL`. |
-| 4 | `fluidform/ir/wgsl_emit.py` | The formula as a WGSL helper function, registered in `_PRIMITIVE`. |
-| 5 | `fluidform/ir/analysis.py` | The bounding box, and the Lipschitz constant if the formula is not an exact distance. |
-| 6 | `fluidform/ir/from_objects.py` | A line in `_builders()` that maps the class to the node. |
-| 7 | `fluidform/__init__.py` | The name in the export table. |
-| 8 | `fluidform/scene_io.py` | Optional. An entry in `_PRIMITIVE_ATTRS` and in the constructor table so that scene files and undo can hold it. |
-| 9 | `Tests/` | A test that compares NumPy with WGSL and checks the bounds. `Tests/test_sdf_ir_nodes.py` is the pattern. Register a new file in `SUITES`. |
+| 3 | `fluidform/ir/formulas.py` | The formula, once: a Python function decorated `@leaf(n.Torus, "ir_sd_torus")`, written with the names from `fluidform/ir/formula.py` (`length`, `max`, `select`, `vec2`, ...). |
+| 4 | `fluidform/ir/analysis.py` | The bounding box, and the Lipschitz constant if the formula is not an exact distance. |
+| 5 | `fluidform/ir/from_objects.py` | A line in `_builders()` that maps the class to the node. |
+| 6 | `fluidform/__init__.py` | The name in the export table. |
+| 7 | `fluidform/scene_io.py` | Optional. An entry in `_PRIMITIVE_ATTRS` and in the constructor table so that scene files and undo can hold it. |
+| 8 | `Tests/` | A case in `CASES` in `Tests/test_formula.py` (it fails until every formula has one), and a test of the bounds. `Tests/test_sdf_ir_nodes.py` is the pattern. Register a new file in `SUITES`. |
 
-Keep the NumPy and WGSL formulas line for line the same. The formula must never report a distance larger than the true one, or rays step through the surface.
+The one function in step 3 runs on NumPy arrays as the CPU evaluator and is traced into the WGSL function the GPU calls, so the two cannot drift apart. A branch on the point is `select(if_false, if_true, condition)`; a Python `if` on a point raises an error that says so. The formula must never report a distance larger than the true one, or rays step through the surface.

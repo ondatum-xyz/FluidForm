@@ -6,13 +6,15 @@ analyse_lattice reports solid fraction, surface area, pore and strut sizes
 and interconnectivity. Each check compares with a shape whose answer is known:
 
 L1  A 2 mm slab: strut thickness 2 mm (within a voxel), surface density
-    2 faces / region width, no closed pores
+    2 faces / region width (within 0.5%), no closed pores; a region under a
+    voxel thick still measures (marching cubes needs two samples per axis)
 L2  A sealed 4 mm spherical pore: one closed pore, interconnectivity 0,
     pore size 4 mm within three voxels (ball centres sit on voxel centres,
     and here the pore's centre is on a voxel corner: the worst case), closed
     volume = the sphere's
 L3  The gyroid minimal surface (sheet, thickness 0): area per volume
-    3.0915 / period (Schoen's constant) within 4%, solid fraction 0.5
+    3.0915 / period (Schoen's constant) within 0.5% (the mesh is clipped at
+    the region's faces, not half a voxel inside them), solid fraction 0.5
 L4  Gyroid solid fractions match the manual's table (skeletal 0.2 -> 0.13,
     sheet 0.5 -> 0.66); every gyroid labyrinth is open (interconnectivity 1)
 L5  Sizes scale with the period: doubling it doubles pore and strut sizes
@@ -23,6 +25,7 @@ L6  Grid lattice: round struts of radius 0.5 measure 1 mm thick, and the
 L7  A Scene works as the target (region defaults to the scene's bounds) and
     gives the object's answer for the same region
 L8  The report: to_dict, print_summary, keep_fields, resolution_ok, errors
+L9  Local thickness computed in blocks on threads is the whole-grid result
 
 Run:
     python Tests/run_tests.py issue311
@@ -61,11 +64,14 @@ def test_slab():
     _assert(abs(r.strut_thickness.median - 2.0) <= r.cell, "strut thickness 2 mm",
             f"{r.strut_thickness.median:.3f}, cell {r.cell:.3f}")
     _assert(abs(r.solid_fraction - 0.2) < 0.01, "solid fraction 0.2", f"{r.solid_fraction:.3f}")
-    _assert(abs(r.surface_density - 2 / 10.0) < 0.01, "surface density = two faces / 10 mm",
+    _assert(abs(r.surface_density - 2 / 10.0) < 0.001, "surface density = two faces / 10 mm",
             f"{r.surface_density:.4f}")
-    _assert(abs(r.specific_surface - 1.0) < 0.05, "specific surface = 2 faces / 2 mm",
+    _assert(abs(r.specific_surface - 1.0) < 0.01, "specific surface = 2 faces / 2 mm",
             f"{r.specific_surface:.4f}")
     _assert(r.n_closed_pores == 0 and r.interconnectivity == 1.0, "no closed pores")
+    thin = analyse_lattice(slab, ((-5, -4, -4), (5, 4, -3.95)), resolution=100)
+    _assert(abs(thin.surface_density - 2 / 10.0) < 0.002 and abs(thin.solid_fraction - 0.2) < 0.01,
+            "a region thinner than a voxel still measures", f"{thin.surface_density:.4f}")
 
 
 def test_closed_pore():
@@ -87,7 +93,7 @@ def test_minimal_surface():
     r = analyse_lattice(Gyroid(period=a, thickness=0.0, lattice_type="sheet"),
                         ((0, 0, 0), (2 * a, 2 * a, 2 * a)), resolution=96)
     expect = 3.0915 / a
-    _assert(abs(r.surface_density - expect) / expect < 0.04, "area per volume = 3.0915 / period",
+    _assert(abs(r.surface_density - expect) / expect < 0.005, "area per volume = 3.0915 / period",
             f"{r.surface_density:.4f} vs {expect:.4f}")
     _assert(abs(r.solid_fraction - 0.5) < 0.01, "solid fraction 0.5", f"{r.solid_fraction:.3f}")
 
@@ -171,9 +177,38 @@ def test_report():
             _assert(True, f"{label} raises ValueError")
 
 
+def test_blocks():
+    print("\nL9  Local thickness in blocks is the whole-grid result")
+    from fluidform import lattice_metrics as lm
+    n = 72
+    x, y, z = np.meshgrid(*(np.arange(n) * (2 * np.pi / 18.0),) * 3, indexing="ij")
+    gyroid = np.abs(np.sin(x) * np.cos(y) + np.sin(y) * np.cos(z) + np.sin(z) * np.cos(x)) < 0.5
+    i = np.indices((n, n, n)) - 30
+    mask = gyroid | ((i ** 2).sum(0) < 14 ** 2)          # thin walls and one ball 14 voxels in radius
+    old = lm._BLOCK
+    try:
+        lm._BLOCK = 10 ** 6
+        whole = lm._local_thickness(mask)
+        _assert(len(lm._band_blocks(mask.shape, 3)) == 1, "one block when the block is larger than the grid")
+        lm._BLOCK = 16
+        _assert(len(lm._band_blocks(mask.shape, 3)) == 4 ** 3 and len(lm._band_blocks(mask.shape, 15)) == 1,
+                "64 blocks for a band of small balls, one for a band of large ones")
+        for workers in (1, 4):
+            blocks = lm._local_thickness(mask, workers=workers)
+            diff = np.abs(blocks - whole)
+            # Only a voxel exactly as far from two centres may take the other's radius (same band).
+            _assert(float(diff.max()) < 0.5 and np.count_nonzero(diff) <= 1e-4 * mask.sum(),
+                    f"{workers} thread(s): the same thickness at every voxel but ties",
+                    f"{np.count_nonzero(diff)} of {int(mask.sum())} differ, by at most {float(diff.max()):.3f} voxel")
+        _assert(abs(float(whole.max()) - 14.0) < 1.0 and not whole[~mask].any(),
+                "the ball reads 14 voxels in radius; nothing outside the mask", f"{float(whole.max()):.2f}")
+    finally:
+        lm._BLOCK = old
+
+
 if __name__ == "__main__":
     for t in (test_slab, test_closed_pore, test_minimal_surface, test_gyroid_fractions,
-              test_scaling, test_grid_lattice, test_scene_target, test_report):
+              test_scaling, test_grid_lattice, test_scene_target, test_report, test_blocks):
         t()
     print()
     if _failures:

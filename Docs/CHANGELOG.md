@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Example: a generative engine bracket** (`Examples/Advanced/example_generative_bracket.py`, suite
+  `example_generative_bracket`). This is the Ti-6Al-4V bracket from GE's 2013 jet-engine bracket challenge:
+  four 0.375 in bolts, a clevis for a 0.75 in pin, and the challenge's four load cases. It is
+  topology-optimised on a half model, for all four cases together, and printed without support. It is
+  compared on the same voxel FEA (1 mm) with a bracket milled from billet, with the same interfaces, that is
+  sized until its peak stress sits just under the allowable. The printed bracket is 2.1x lighter (368 g vs
+  776 g) and 1.42-2.27x stiffer in every case (1.21-2.02x on 1.5 mm voxels), and both brackets are under
+  min(F_ty, F_tu / 1.5). The interfaces and load directions are representative and documented as such. The
+  optimisation (about 5 minutes) is cached as an `.npz` in `~/.cache/fluidform`.
 - **Flow and thermal validation (#308).** `fluidform.openfoam` writes OpenFOAM v2312 cases from SDFs:
   `export_flow_case` (laminar `simpleFoam`, the solid snapped out of a `blockMesh` box, temperature as a passive
   scalar from isothermal walls) and `export_cht_case` (counterflow `chtMultiRegionSimpleFoam`: two fluids and
@@ -16,8 +25,245 @@ Most recent work at the top. Dates are approximate (derived from git log).
   example gains `--openfoam DIR [--run]` and `--cfd-report DIR`; on a section of its core (0.125 mm wall cells), CFD
   gives a UA 29% above the porous-medium model's and a pressure drop 36-46% above it, with a mesh study across three meshes (manual page Flow and Thermal Validation; reference results in
   `Examples/Advanced/cfd_reference`). Suite `issue308_openfoam`.
+- **Topology optimisation over several load cases.** `optimise_topology` and `TopologyProblem` take a list
+  of `LoadCase`s and optional `weights`. The objective is the weighted sum of the compliances, and the
+  history records each case's compliance. The new `case_weights` gives 1 / each case's compliance on the
+  filled space. `TopologyResult` carries `cases` and `weights`, and `case` is the first case.
+  `TopologyResult.distance` and `to_object` gain two clean-ups for a part to be made. `one_piece` keeps the
+  largest piece. `printable` hangs a 45 deg cone under every overhang that the interpolated surface still
+  has, adding material only.
+- **Names settled for 1.0: British spelling, and `path` for a file.** The old names keep working until 1.0
+  and raise a `DeprecationWarning` that names the replacement.
+
+  | Old | New |
+  |---|---|
+  | `SceneVoxelizer` | `SceneVoxeliser` |
+  | `SceneVoxelizer.voxelize()` | `SceneVoxeliser.voxelise()` |
+  | `MeshObject.voxelize_mesh()` | `voxelise_mesh()` |
+  | `PrintabilityAnalyser.optimize_orientation()` | `optimise_orientation()` |
+  | `MarchingCubes.export_sdf_to_stl(filename=)`, `export_3mf(filename=)` | `path=` |
+  | `MarchingCubes.export_multi_material_stl(base_filename=)` | `path=` |
+  | `MeshObject.export_mesh(file_path=)` | `path=` |
+  | `Scene.freeze_fluid(filename=)` | `path=` |
+
+  A file passed by position is unaffected. A subclass that overrides `voxelize_mesh` should override
+  `voxelise_mesh` instead: the constructor calls the new name. The module `fluidform.voxelizer` keeps its
+  name. The names for sampling density (`resolution`, `cell`, `voxel`) and their defaults are unchanged.
+- **Already-deprecated aliases go in 1.0.** `fluidform.api` now warns on import (it was silent), and the
+  warning for the CamelCase module names from 0.2.0 (`fluidform.SceneRenderer` and the rest) says so. The
+  `[wgpu]` extra, a no-op since wgpu became a core dependency, goes at the same time; two error messages
+  that told users to install it now say `pip install wgpu`.
+- **`SampledDomain`: several exports from one sampling.** STL, 3MF and tessellated STEP of one scene each
+  sampled the same grid. `SampledDomain(scene, resolution=..., voxel=..., printed_only=...)` holds the
+  export grid (`origin`, `step`, `shape`; samples at the vertices of cubic cells) and keeps each set of
+  samples a reader asks for; pass it as `domain=` to `MarchingCubes.mesh_scene`, `export_sdf_to_stl`,
+  `export_multi_material_stl`, `export_3mf` or `Scene.export_step` and the second and third export sample
+  nothing. The files are byte for byte the ones written without a domain. `domain.sdf` is the field as a
+  read-only array and `domain.value(points)` interpolates it. A domain is a snapshot: reading it after the
+  scene changed (an object moved or switched off, a grid edit) raises `ValueError`. Material groups and the
+  blocks of a large grid are kept the same way. Measured on a gyroid cube at 256³, STL + 3MF + mesh: 7.6 s
+  to 5.5 s on NumPy; no measurable change with a GPU, where sampling is already a few hundredths of a
+  second. `Tests/test_sampled_domain.py`. The analyses
+  (`SceneVoxelizer`, the feature-size check, `analyse_lattice`, `physics.voxelise`) do not take a domain
+  yet: they sample at cell centres over other boxes.
+- **CPU grid sampling no longer builds every point at once.** `scene_sampling.sample_grid` on NumPy made the
+  whole point array (48 bytes a sample, 6 GB at 512³) before evaluating it in chunks. Each chunk now makes
+  its own points. The values are the same to the last bit; peak memory for a 240³ sample fell from 1,055
+  to 198 MiB.
+- **CI: pull requests no longer wait on the Windows software rasteriser.** The Direct3D 12 (WARP) job took
+  1 h 45 min to 2 h 20 min a run and timed a suite out at random; on a pull request it now stops after the
+  adapter and grid checks, and runs in full on pushes to `main`, weekly and on demand. The `advanced_renders`
+  suite, which checks how the six advanced examples stage their renders, built every example twice and
+  printed the manifold's fatigue report each time; it builds each once and skips the report (about half the
+  time; what is left is the manifold's routing).
+- **Threaded NumPy sampling without a GPU.** Large CPU evaluations (`sample_grid` and `sample_points` on
+  NumPy, so the grid bake, meshing, printability and the voxeliser without an adapter; the detail bake;
+  `GeometryObject.evaluate`; the production check's fallback) run in 256k-point chunks on a pool of
+  `min(4, cpu_count)` threads (`fluidform.cpu_parallel`; `FLUIDFORM_CPU_THREADS` or
+  `cpu_parallel.set_workers` changes it, 1 turns it off). NumPy's ufuncs release the GIL: 1.4-1.6x faster
+  on 2M points and on 256^3 grids of complex scenes, with lower peak memory, and bitwise the same result.
+  Inputs under 512k points run as before. A scene holding a `CustomSDF` stays on one thread unless the class
+  sets `THREAD_SAFE = True` (its `sdf_numpy` is user code that may keep state).
+- **Tests say when they did not run.** A suite that can do nothing without a wgpu adapter now exits 77 and
+  `Tests/run_tests.py` reports it as SKIP; a suite that leaves some checks out prints a `[SKIP]` line for each
+  and is reported as PASS with the count. Before, both counted as plain passes: with no adapter twelve suites
+  passed having checked nothing. `--no-skips` fails a run on either (`--allow-skip NAME` exempts a suite), and
+  the CI jobs that have an adapter use it. A new `no-gpu` job in `ci.yml` runs the per-PR suites with no
+  adapter, which no job did before; `FLUIDFORM_NO_GPU=1` hides the adapter on a machine that has one. Thirteen
+  suites are tagged `needs_gpu` (the tag was documented and passed to CI, but no suite carried it); the unused
+  `macos` and `timing` tags are gone.
+- **Fixed without a GPU adapter:** `Scene.precompile()` raised instead of doing nothing, which stopped the
+  whole STL/3MF export suite at its first call. Six suites that failed there now pass: `export`,
+  `issue99_grid_edit_export`, `issue89_references_render` and `controls_panel` (their render checks are
+  skipped and counted), `light_env` (its guard tested that wgpu imports, not that it finds an adapter) and
+  `coral_vent` (S7's NumPy branch asked for more surface samples than its 200,000 points can give).
+- **The heat exchanger is the same part on both backends.** Its closed-cell and island scans used 0.3 mm
+  spacing on NumPy and 0.2 / 0.25 mm on the GPU, so the plugs and erasers differed and the NumPy part kept two
+  islands that the suite's S9 check rejects. Both backends now scan at the finer spacing (the suite takes
+  about 3.5 min without an adapter).
+- **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
+  template (the same text), and models over a million vertices and triangles are deflated on a
+  thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
+  (`zipfile` can't take pre-compressed data). The file holds the same text, is the same size to
+  within a few hundred bytes, and small models give the same bytes as before. STL from
+  `MarchingCubes` is written in chunks on a few threads, byte for byte what trimesh wrote, without
+  trimesh's cache hashing the whole mesh first.
+- **Fixed: `PrintabilityAnalyser(resolution=)` was ignored.** Every value gave the same 64-cell grid. It now
+  sets the grid (64 is still the default, so default results are unchanged; a value under 4 or not an integer
+  raises). The analyser also samples the scene as rendered, so a part that was offset or shelled on the grid
+  is analysed as edited, not as it was before.
+- **Fixed: `bakeable` depended on which operand a CSG method was called on.**
+  `Box.intersection(Gyroid(period=2))` counted as bakeable while the reverse did not, so with the SDF cache on
+  the box-first form was drawn from a grid that can't resolve it. `bakeable` is now a property: a composition
+  is bakeable only if every operand is.
+- **Fixed: non-bakeable objects were baked into the SDF grid anyway**, and the renderer took the minimum of
+  the grid and *every* object. The grid kept an aliased copy of a fine lattice or a mesh in the picture, and
+  after a grid edit the unedited objects filled the edit back in: a shelled part rendered and exported solid
+  whenever the scene also held a reference, a mesh or a fine lattice. The grid now holds the bakeable objects
+  only and the others are evaluated beside it (`Scene.grid_objects()`, `Scene.analytic_objects()`), as the wiki
+  already described. The first grid edit on a scene with non-bakeable geometry logs which objects it leaves
+  alone. `Scene.has_analytic_layer` is now a read-only property.
+- **The renderer's grid lookup is plain trilinear** (it was smoothstep-weighted, up to 0.17 of a voxel from
+  the trilinear surface of the same samples). `GridSDF`, the exporter's marching cubes and the simplifier
+  already read a grid that way, so a cached or edited scene is now drawn where it is exported. The detail
+  bake's test for "the grid misses the field here" uses the same lookup; at factor 2 it used to find no error
+  on smooth surfaces because smoothstep and trilinear agree at the midpoints it sampled. A point on a top
+  face of the grid reads the last cell instead of giving a small weight to a sample past the grid. Renders of
+  scenes with `sdf_cache=True` or grid edits change slightly.
+- **Grid re-distancing (`fillet`, `smoothen`) no longer falls back silently.** The GPU path was skipped
+  without a word for a grid over 128 MiB a buffer, or on any error, and the NumPy path then needed 114 bytes
+  a voxel (over 14 GiB at 512³). The size limit is now the device's, a fallback logs a warning with the
+  reason, and the NumPy path works the seeds' offsets out at the seeds only: 28 bytes a voxel, the same
+  result bit for bit.
+- **A detail layer that can't fit is given up before it is baked.** With more candidate cells than
+  `grid_detail_max_bytes` holds, 4,096 of them are sampled first and the bake stops there if they say the
+  layer would pass the limit by a quarter (it used to bake up to the limit and then drop the lot).
+  `GridStore.sample_wgsl` takes any number of points (it failed above 4,194,240, one dispatch).
+- **FEA says when the part is in pieces.** A lattice with walls thinner than a voxel breaks into specks at
+  the analysis resolution; the solve then had no solution and ran to its iteration limit ("is the part held by
+  its supports?"). Solid voxels that no face-to-face path joins to a support are now left out with a warning
+  that counts them and says whether load was on them (`FEAResult.unsupported`, also in `summary()`), and a
+  solve that still runs out of iterations on walls under four voxels thick says so.
+- **Advanced examples: the STL is the same on NumPy and the GPU.** `export_stl` in the micromixer,
+  manifold and conformal-cooling examples sampled exactly on the part's flat faces, where the field is 0 on
+  NumPy and ±1e-8 in the GPU's float32, and marching cubes cut the two differently (8,332 triangles apart on
+  the micromixer at 0.1 mm). Such a sample now counts as outside on both, and the sample planes sit half a
+  step off round coordinates.
+- **Mesh simplification stops after a round that removes under 1%** (`mesh_simplify.simplify`,
+  `min_fraction`, was 0.2%). Each round sweeps the whole mesh, so a lattice that barely simplifies at a
+  fine tolerance spent most of its time on rounds that removed almost nothing: a 128³ gyroid lattice at
+  `tolerance=0.05` now runs 4 rounds instead of 11, for 2% more triangles. Other parts measured keep up to
+  4% more triangles. The tolerance guarantee is unchanged (stopping sooner only collapses fewer edges).
+  `min_fraction=0.002`, or `with mesh_simplify.stopping(0.002):` round an export, gives the old meshes;
+  build records keep the value (`simplify_min_fraction`), and records from before rebuild with 0.002.
+- **`analyse_lattice` is faster and uses less memory.** The strut and pore sizes come from one distance
+  transform per band of radius; each now runs block by block with a halo of the band's reach, on four
+  threads, so memory follows the block and not the grid. A gyroid at `resolution=256`: 168 s to 69 s and a
+  peak of 7.8 GiB to 3.0 GiB (128: 9.3 s to 4.0 s; its peak rises from 1.2 to 1.5 GiB). Every voxel's
+  thickness is what it was.
+- **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
+  bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
+  `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
+  once per candidate direction. On a 256-cell gyroid and Schwarz P lattice the feature-size check goes
+  from 60 s to 11 s, and a 50-direction orientation search from 5.4 s to 0.38 s on the CPU (2.6 s to
+  1.1 s with a GPU). Results are bitwise identical.
+- **Docs: `ARCHITECTURE.md` and `ROADMAP.md` describe the code as it is.** The last third of
+  `ARCHITECTURE.md` described the pre-0.4 Taichi renderer and said the grid was the unconditional render path;
+  it is replaced by a short section on the baked SDF grid as it works now (off by default, what turns it on,
+  what a rebake discards, which objects are not baked). The physics section described `fluidform/physics/` as
+  planned; it lists the modules. An orphaned table is gone. `ROADMAP.md`'s two sparse-grid phases, which gave
+  a Taichi limitation as the reason not to build one, are replaced by one note with the measured reason.
+- **Optional `edt` extra.** `pip install "fluidform[edt]"` adds the `edt` package (LGPL-3.0-or-later,
+  optional only) for the Euclidean distance transforms of `FeatureSizeChecker` and `analyse_lattice`
+  (`fluidform/_edt.py`); without it scipy's run as before. With it the lattice feature-size check takes
+  2.2 s. `analyse_lattice` gains about 10%: most of its time is the nearest-centre transform, which needs
+  scipy's indices. On unit voxels (`analyse_lattice`) the distances are bitwise scipy's; on anisotropic
+  voxels they are float32, within about 1e-7 relative.
+- **Mesh simplification is about a third faster, with the same meshes.** A round picks its collapses with one
+  minimum over each vertex's neighbours where it listed every candidate edge's ring, sorts once for the
+  tie-break, and reads the grid by flat index. A million-triangle gyroid at half a cell of tolerance: 13.0 s to
+  8.5 s; the output is bit for bit what it was. Each round can remove only about 15% of the mesh (collapses
+  made together must not touch), which NumPy cannot improve on: more speed needs a compiled kernel.
+- **The mesher warns when the grid is too coarse for the part's walls.** A wall or gap under about 1.5
+  samples across is partly lost by marching cubes. `mesh_scene` and the exporters now log a warning when
+  more than a tenth of the surface is on such walls, with a finer `voxel` to use.
+- **Docs: what an export `tolerance` does and does not bound.** It bounds distance to the sampled grid's
+  surface, not to the formula and not surface area. The manual gives measured area and volume changes
+  against a finer mesh (most of the "area growth" under simplification was the unsimplified coarse mesh
+  measuring thin walls low) and advises a quarter-cell tolerance where area matters.
+- **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
+  (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
+  being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
+  was 1.6x lighter, under the 2x rule), `cold_plate` (a flat version of the heat exchanger's lattice),
+  `mechanical_assembly`, `porous_implant` and `scan_to_casting`. `example_ct_vertebra.py` moves to
+  `Examples/Features/` as the medical library's demo.
+- **A `CustomSDF` from one Python function.** Define `sdf_formula(self, p, k)` with the functions of the new
+  `fluidform.formula` module (`length`, `max`, `select`, `vec2` ...) and the one function is both forms of
+  the shape: it runs on NumPy arrays for the CPU and is traced into the WGSL the GPU runs, so the two can't
+  disagree. `p` is a vector (`p.x`, `p.xz`), `k` the `sdf_params()` tuple, and each `sdf_inputs()` shape an
+  extra argument (a function from a point to a distance). A choice on the point is `select(f, t, cond)`; a
+  Python `if` there, a NumPy function or `p[:, 0]` raises a `TraceError` that names the class and says what
+  to write. Values that are neither the point nor a parameter (an attribute, a loop count) are baked in, so
+  a Python loop over one unrolls and changing one recompiles. `WGSL` plus `sdf_numpy` still work and are
+  the way to write a loop whose count depends on the point. The manual's Custom SDFs page leads with the
+  new form. `Tests/test_custom_sdf.py` C10 and C11.
+- **Every closed-form SDF node has one definition.** The lattices (the TPMS family, `CurvilinearGyroid`,
+  `GridLattice`), the domain operators (`Twist`, `Shear`, `Bend`, `Tile`, the patterns, `Shell`), the gizmo,
+  the fractal manifold's tree and the value noise are now formulas in `fluidform/ir/formulas.py`: run on
+  NumPy they are the reference evaluator, traced they are the WGSL. About 700 lines of hand-written NumPy
+  and WGSL twins are gone. NumPy results are the same to the last bit, except `Shear` (it was a BLAS
+  `matmul`; now within 1.3e-13 relative), and rendered images are unchanged. NumPy evaluation is 2% faster
+  for lattices, 16% for the operators and about twice as fast for `FractalTree` and `Roughen`; a `Tile` on
+  one infinite axis is 17% slower (2 ms per two million points). Only the nodes that read buffers or loop
+  a run-time number of times keep hand-written rules.
+- **Domain libraries inside the package.** The top-level `fluidform` package is the geometry core;
+  `fluidform.medical` and `fluidform.physics` are domain libraries beside it, listed in
+  `fluidform/_libraries.py`. Core never imports a library: `import fluidform`, building, sampling and
+  exporting load neither, and the new suite `library_boundary` enforces it (in a fresh interpreter, and by
+  reading every core module's imports). `fluidform/medical.py` becomes the package `fluidform/medical/`
+  (`readers`, `volume`, `scan`), with the same public names. A new extension hook, `fluidform.extensions`,
+  is how a library plugs into core: panel sections and scene-file object types, found lazily from
+  `_libraries.py` and from the `fluidform.extensions` entry-point group for third-party code. The Build tab's
+  Structure section moves to `fluidform/physics/panel.py` and is drawn through the hook, unchanged. Every
+  0.5.0 import keeps working (`from fluidform import ScanObject`, `from fluidform.medical import ...`,
+  `import fluidform.Physics`). The manual and the API reference group the two under "Libraries"; the
+  hook and the rule are documented in Architecture.
+- **Removed: three no-ops kept for old scripts.** `fluidform.init()` (and `fluidform._runtime.ensure_init`),
+  `Scene.set_render_tier()` and `Scene.sync_uniforms()` did nothing since 0.4.0, and the first two warned that
+  they would go. Delete the calls.
+- **Deprecated: `Scene(rt_enabled=...)` and `Scene(cell_lists=...)`.** They have done nothing since 0.4.0 and
+  now raise a `DeprecationWarning` when passed; they will be removed. The examples no longer pass them.
+- The `taichi_step5` suite is named `scene_queries` (`Tests/test_scene_queries.py`): it tests scene queries
+  and the grid bake, and nothing of Taichi.
+
+### Transparent backgrounds and a procedural studio
+
+- `Scene.render_image(alpha=True)` returns RGBA with the background transparent: alpha is
+  each pixel's coverage, the colour straight (not premultiplied). `save_image` writes it to
+  PNG and WebP (`quality=` for WebP and JPEG) and refuses JPEG.
+- `Scene.shadow_catcher`: an invisible floor (`shadow_catcher_height`, default the bottom of
+  the scene's box) that shows only the shadow the scene casts, as alpha, scaled by
+  `shadow_catcher_strength`. Parts sit on the page instead of floating.
+- `Scene.set_studio_environment()` and `fluidform.studio`: softboxes over a gradient,
+  computed in NumPy and installed as the HDRI, in three presets (`product`, `dramatic`,
+  `soft`) or from your own `Softbox` list. Studio lighting with no HDRI file.
+- The renderer's configuration grew from 160 to 168 floats (`wgsl_scene.CFG_LEN`); in an
+  alpha render the denoiser guide's normal sum carries the coverage in its fourth component.
+  The transparent-background code is compiled only into alpha pipelines.
+
+## 0.5.0 (9 December 2026)
+
+A minor release, and the first to be published on PyPI (`pip install fluidform`). Lattices become production
+data: large and fine meshes export in blocks, as 3MF and as exact STEP; build records make an export
+traceable and repeatable; `analyse_lattice` measures what was built. Structural optimisation is back as FEA,
+stress-graded lattices and topology optimisation. Parts can show a production method's surface finish and be
+checked against its limits; height-map textures are displaced into the shape; CT and MRI scans load as
+SDFs. The path tracer gains coloured and cloudy glass, emissive objects as lights, and denoising with Intel
+Open Image Denoise. Vulkan and Direct3D 12 are tested in CI, the minimum dependency versions move up
+(Python 3.11, Pillow 13), and the manual builds as a documentation site with an API reference.
+
 - **Lattice export (#309).** Large and fine meshes: a grid over 256 cells per axis is meshed in blocks of 128
-  (memory follows the block, empty blocks skipped, seams welded watertight to the one-piece mesh), `voxel=` sets
+  (memory follows the block, empty blocks skipped, seams welded watertight into a mesh equivalent to the one-piece one), `voxel=` sets
   the cell size in mm, and `tolerance=` simplifies by quadric edge collapse checked against the sampled SDF
   (`fluidform.mesh_simplify`, NumPy; watertight, genus kept). `MarchingCubes.export_3mf`: one coloured, named
   object per material, millimetres, Z-up, deterministic bytes. `export_step` writes `Cone` (frustum), `Torus`,
@@ -30,10 +276,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   the export settings, the scene, and each file's hash and mesh statistics. `fluidform.build_record.verify`
   checks files against a record and `rebuild` makes them again from it (byte for byte for every export kind;
   `python -m fluidform.build_record`). A record names what it can't rebuild (a `CustomSDF`, a mesh, grid edits).
-  `scene_io` gains `scene_to_dict` / `scene_from_dict`. Suite `issue310_build_record`.
+  Records name their files relative to themselves (no absolute paths), so `verify` works wherever the record is
+  written. `scene_io` gains `scene_to_dict` / `scene_from_dict`, and scene files now keep each object's `printed`
+  flag (absent in older files: printed), so a `printed_only` export rebuilds too. Suite `issue310_build_record`.
 - **Lattice metrology (#311).** `analyse_lattice(target, region, resolution)` returns a `LatticeReport`:
   solid fraction and porosity, surface area per total and per solid volume, pore-size and strut-thickness
-  distributions (local thickness, `SizeStats`), interconnectivity and closed pores. Checked against a slab,
+  distributions (local thickness, `SizeStats`), interconnectivity and closed pores. The surface is meshed
+  one voxel past the region and clipped at its faces, so no boundary shell of area is lost (the slab's area
+  is exact, the gyroid minimal surface within 0.2% of Schoen's constant). Checked against a slab,
   a sealed sphere, Schoen's gyroid area constant, the manual's gyroid fractions and a grid lattice
   (suite `issue311_lattice_metrics`); documented under "Measuring a lattice" in Infills and Lattices.
 - **Porous implant design studies (#314).** `Examples/Advanced/example_porous_implant.py`: a graded
@@ -42,9 +292,141 @@ Most recent work at the top. Dates are approximate (derived from git log).
   published targets (`--report`; suite `porous_implant`). Design studies, not medical devices.
 - **Lattice cold plate (#313).** `Examples/Advanced/example_cold_plate.py`: a printed copper cold plate whose
   gyroid is graded towards the die (58% to 66% porosity), measured with `analyse_lattice`, with a reduced-order
-  thermal and hydraulic report against a skived-fin plate (`--report`: 8% lower thermal resistance at about twice
-  the pressure drop at 1 L/min), printability checks, and `--stl` with a build record. Suite `cold_plate`;
-  in the advanced gallery.
+  thermal and hydraulic report against a skived-fin plate (`--report`: each wall a full-height fin fed from the
+  base, the lid unheated; at the same 1 L/min the lattice has about 9% lower thermal resistance at about 2.2 times
+  the pressure drop, but at the same pressure drop the skived plate is lower), printability checks, and `--stl`
+  with a build record. Suite `cold_plate`; in the advanced gallery.
+- **Structural optimisation: analysis, stress-graded lattices and topology optimisation (#114).**
+  `fluidform.physics` now analyses parts under load and puts material where the loads need it, on the CPU
+  (NumPy and SciPy). `analyse(parts, case)` is a voxel finite-element solve (8-node bricks, matrix-free, conjugate
+  gradients with a geometric multigrid preconditioner) giving displacement, von Mises stress, safety factor (each
+  voxel against its own part's yield strength) and compliance; it is checked against beam theory, Kirsch and Lamé. `grade_lattice(part, lattice, case, safety=2)`
+  sizes a TPMS infill from place to place with Gibson-Ashby laws fitted by periodic homogenisation of one unit cell,
+  so its walls stay `safety` below yield, with an optional solid skin and `keep` regions that are solid in both the
+  analysis and the exported part. `optimise_topology(space, case,
+  volume_fraction=0.3)` is SIMP with a density filter, Heaviside projection and optimality criteria, and with
+  `build_direction=` Langelaar's overhang filter keeps the design printable without supports. Both take `Gravity`,
+  each voxel's self-weight following its graded or design density. Both results are
+  ordinary objects (`to_object()`) that render, combine and export. `show_stress(part, result)` colours a part by
+  its stress, and the Build tab's new Structure section analyses parts that have a `load_case` (solving in the
+  background with a progress readout, and clearing a part's results when it is edited), shows peak stress, safety
+  factor and deflection, and toggles that overlay. New manual page: Structural Optimisation; new
+  example `Examples/Features/example_structural_optimisation.py`; suites `issue114_s2_fea`, `issue114_s4_lattice`,
+  `issue114_s5_topology` and `issue114_s6_overlay`.
+- **Production finishes (#221).** `obj.set_finish(...)` renders a part as it would come out of a machine:
+  `FDMFinish` (layers extruded from the mid-layer section so slopes step, a groove at each layer line, perimeter
+  loops and an alternating raster on exposed skins), `PowderBedFinish` (fine layers, grain, heavier on downskins),
+  `ResinFinish` (very fine layers) and `MachinedFinish` (ball-end scallops on faces turned toward the tool). Render
+  only: the renderer wraps the object's tree in a new `ir.nodes.Finish` node (NumPy and WGSL), while `to_ir()`,
+  `evaluate`, the bakes and every export keep the designed surface. Scene files save the finish. The node's
+  bounds and Lipschitz bound are in `ir.analysis`; the field is continuous (no jumps at layer planes, band edges
+  or skin edges, normals over a wide floored tetrahedron), so dividing by the bound gives the tracer a true lower
+  bound, checked by brute force on parts with edges and by grazing-ray traces to 5 um. New page
+  `wiki/Production-Finishes.md`, new example `Examples/Features/example_production_finishes.py`, new suite `wgsl_finishes`.
+
+- **Production limits (#221).** Each finish carries its method's limits: `max_overhang`, `min_wall`, `min_gap`,
+  `check_trapped` (powder and resin), and for `MachinedFinish` the tool radius and `max_depth`.
+  `obj.check_production()` samples the part on a grid in the finish's frame and returns a
+  `production.ProductionReport`: overhangs, thin walls, narrow gaps, closed voids that trap powder or resin, and
+  for a mill the undercuts, corners and slots sharper or narrower than the ball and anything past its reach.
+  After a check the renderer tints the violations and draws a milled part as the tool leaves it (a leftover
+  `GridSDF` unioned with the design). The design never changes; `obj.as_made()` returns the part as made, as a
+  new object, to export on purpose. `obj.optimise_for_production()` returns a version the method can make: the
+  build direction (or tool axis) needing the least added material, then repairs on the check's grid (overhangs
+  filled self-supporting, closed voids roofed, thin walls thickened, narrow gaps widened or closed, drain holes
+  for trapped powder or resin, a mill's corners and undercuts), re-checked and repaired up to three times; the
+  repairs are grid patches on the analytic design, and the original object is unchanged. New module
+  `fluidform/production.py`, new example `Examples/Features/example_production_limits.py`, new suite
+  `production_limits`.
+- **Surface textures: height maps displaced into the shape.** `obj.displace(pattern, depth, size, mapping)` moves a
+  part's surface along its normal by `depth` times a height map, so grips, knurls, tiles and lettering are real
+  geometry that exports to STL. `fluidform.textures` makes the maps: `knurl`, `ribs`, `hexagons`, `dimples`,
+  `voronoi` (all tile seamlessly), `text` (IBM Plex Sans) and `image` (a picture file or array). Mappings: `planar`
+  (faces toward an axis), `triplanar` (every face, blended at edges) and `cylindrical` (whole tiles of a pattern
+  round an axis; text and pictures keep their width). A new IR node, `Displace`, runs on NumPy and WGSL; near the
+  surface it divides by a bound on the texture's slope, and the result is checked to be a 1-Lipschitz lower bound on
+  the true distance. Scene files store patterns, text (the default font by name, not path) and image files, with
+  their `blurred()` / `inverted()` steps replayed in order, so they reload to the bit. New manual page: Surface
+  Textures; example `Examples/Features/example_surface_textures.py`; suite `displacement_maps`.
+- **Ready for PyPI: `pip install fluidform`.** `.github/workflows/release.yml` publishes with trusted publishing
+  (no API token) when a `vX.Y.Z` tag is pushed. It builds once, smoke-tests the wheel on Linux, macOS and Windows
+  (Python 3.11 and 3.14, no GPU), uploads to TestPyPI and installs from there, then uploads to PyPI behind an
+  approval and creates the GitHub Release from the changelog section. Run by hand, it is a dry run that stops after
+  TestPyPI and uploads `X.Y.Z.devN` there, so the tag's later upload of `X.Y.Z` isn't refused; the TestPyPI install
+  checks the wheel's SHA-256 against the one built, PyPI and the Release run only on a tag push, and every action is
+  pinned to a commit SHA. `Tests/ci_release.py` checks the tag against the version and the changelog. The README's links and
+  images are absolute, so they work on PyPI's project page. `setup.cfg` gains project URLs and keywords, and declares the licence as a PEP 639 expression
+  (`license_expression = Apache-2.0`, built with setuptools 77 or newer) in place of the deprecated classifier. The README
+  and the manual's Installation page now say `pip install fluidform`, from 0.5.0, and how to install a tag until then. New suite `release`. Publishing needs the
+  owner's one-off PyPI setup (`Docs/RELEASE_ROADMAP.md`, Phase 5).
+- **Python 3.11 or newer; Python 3.10 is no longer supported.** 3.10 reached end of life in October 2026, and
+  Pillow 13, which carries the fixes for Pillow's 2026 security advisories, needs 3.11. `python_requires` is
+  `>=3.11`; CI tests 3.11 (at the minimum dependency versions) and 3.14, and the Metal runner and
+  `Tests/ci_local.sh` use the 3.14 framework build (its `--min` job finds a Python 3.11, the `python_requires`
+  floor, as CI's does). Two minimum versions rise to the first releases with Python 3.11
+  wheels: `lxml>=4.9.3`, `rtree>=1.0.1`. The Pillow floor rises from 10.0 to `Pillow>=13.0`, the first release
+  not covered by any of the 2026 advisories, so the minimum-versions job tests it. The development pins in
+  `requirements.txt` move to Pillow 13.0.0 and Pygments 2.20.0, which clears all 61 Dependabot alerts on main. 0.4.x is the last series for 3.10.
+- **Vulkan and Direct3D 12 are tested.** `.github/workflows/gpu-software.yml` runs the GPU suites and the golden
+  images on GitHub's hosted runners with software adapters: Mesa's lavapipe (Vulkan, Linux) and Microsoft's WARP
+  (Direct3D 12, Windows), weekly, on pushes to main and on pull requests. `Tests/gpu_adapter_check.py` checks the
+  adapter, a traced sphere and a render, then the scene grid stage by stage. Found on the way: wgpu's default
+  Direct3D 12 compiler, FXC, builds shaders that lose the device, so `wgsl_run` now compiles with DXC when
+  `dxcompiler.dll` is installed (Windows SDK, wgpu's resources or `FLUIDFORM_DXC_PATH`) and, when it isn't, warns
+  if the adapter is Direct3D 12 (never when Vulkan is forced or chosen); a machine with no GPU falls back to a
+  software adapter; the goldens allow 0.1% of pixels past the per-pixel limit on those backends
+  (`FLUIDFORM_GOLDEN_PIXEL_SLACK`), each by at most 0.25 (`FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX`); `wgsl_hdri`'s sky
+  check is looser on software adapters only; and `run_tests` shows a failing suite's stderr. New suite `gpu_backends`.
+
+- **Medical imaging input (#312).** `fluidform.medical`: `read_dicom` (a series; built-in reader for
+  uncompressed files, pydicom for compressed ones) and `read_nifti` / `write_nifti` (NIfTI-1 built in, nibabel
+  for the rest) give an `ImageVolume` in the patient frame (LPS, mm, CT in HU) with `crop`, `resample` and
+  `smooth`. `ScanObject` thresholds one into a distance grid (sub-voxel surface from the intensity, within half
+  a voxel of a CT phantom's exact distance), with `keep_largest`, `fill_holes`, a band (`upper`) and `copy`
+  sharing the grid; it renders, takes lattices and CSG, and exports. `pip install fluidform[medical]` adds the
+  optional readers. `Examples/Advanced/example_ct_vertebra.py`: a lumbar vertebra from an open CC0 CT as a
+  print model with a 1 mm skin and a gyroid core. A gantry-tilted (sheared) DICOM stack is resampled onto an
+  axis-aligned grid from its slices' positions; mixed orientations are refused; `PixelSpacing` is [row, column].
+  Out to four voxels the distance is to the grid's own zero set (its marching-cubes mesh), and the voxels next to
+  it are checked exactly, so every value is a lower bound on the distance to the surface the grid holds. A missing optional reader raises an `ImportError` naming the
+  `medical` extra. Manual page Medical Imaging; suite `issue312_medical`.
+- **Denoised path-traced renders with Intel Open Image Denoise.** `render_image(denoise=True)` / `save_image` (or
+  "balanced" / "fast") and, in the window, `scene.rt_denoise` (the Render tab's Denoise toggle) clean up a
+  path-traced picture from a few samples. The path kernel can also sum each pixel's first-surface albedo and normal
+  (`PathSession(aov=True)`, binding 15, compiled in only when asked for, so other renders' kernels are unchanged);
+  `PathSession.denoise` hands OIDN the linear radiance with those guides and shows the result through the usual tone
+  map and overlays. A live session denoises at 16, 32, 64 ... samples and when it settles, and holds the last
+  denoised picture in between. New module `fluidform.denoise`, on OIDN's GPU device where it has one (Metal on Apple
+  silicon: about 0.15 s for 1600 x 900, against 1 s on the CPU). Optional extra `denoise` (`pyoidn>=2.5`); without
+  it `denoise=True` raises `ImportError` with the install line. The Metal CI job installs the extra. New example
+  `Examples/Features/example_denoise.py` (render `Renders/denoise.jpg`) and suite `denoise`.
+
+- **Emissive objects light the scene directly in the path tracer.** An opaque object with `emissivity` above 0 is now
+  a light the path tracer samples: at each diffuse hit one ray is aimed at a uniform point in a picked emitter's
+  bounding box (picked by brightness times box area), and that light sample and the surface's own cosine-weighted
+  bounce are combined by the power heuristic (next-event estimation with multiple importance sampling), so a
+  small lamp lights a scene in a few dozen samples instead of a speckle of fireflies. A coated surface samples
+  its diffuse lobe; metals, glass and the coat keep their own rays. The emitters ride in the environment rows
+  (`WgslScene._emitter_rows`, two per emitter) and follow `set_tree` and `set_hidden` at the next restart; scenes
+  without emitters draw no extra random numbers and render as before. New example
+  `Examples/Features/example_lamps.py` (render `Renders/lamps.jpg`) and suite `emissive_nee`: the closed-form
+  irradiance under a sphere lamp, the same converged image as BSDF rays alone, and about 5x less noise at 16
+  samples.
+
+- **Coloured and cloudy glass: volumetric media in the path tracer.** `GeometryObject.set_medium(attenuation_distance,
+  scatter, anisotropy, color)` fills a glass object with a medium, stored on `Material` as three new fields (saved in
+  scene files; older files load with none). `attenuation_distance` absorbs along the path (Beer-Lambert: `color` is
+  what is left after that many mm), so thick parts are deeper in colour than thin ones; `scatter` (per mm) and
+  `anisotropy` (Henyey-Greenstein `g`) scatter light inside it, sampled by free-flight distance, with each
+  scattering lit directly by the lights and sun (next-event estimation, extinction along the way out). Glass with
+  no medium is still tinted once, as before. Scattering has its own bounce budget (`volume_bounces`, 64 per path, apart from `max_bounces`), and a path
+  cut off while still inside a medium adds nothing rather than the backdrop, so few bounces read slightly dark,
+  never too bright. The WGSL shader's material table has a fifth row per object for it;
+  the deterministic glass preview (`WgslScene.render(glass=True)`) applies the absorption. New example
+  `Examples/Features/example_glass_media.py` (render `Renders/glass_media.jpg`) and suite `volumetric_scattering`:
+  Beer-Lambert through a slab against `color ** (L / d)`, a white-furnace test (scattering neither makes nor loses
+  light) and single scattering against a NumPy integral.
+
 - **A documentation site, with an API reference.** `mkdocs.yml` builds the manual in `wiki/` and an API reference
   generated from the docstrings (mkdocstrings) into one MkDocs site, which `.github/workflows/docs.yml` builds with
   `--strict` on pull requests and publishes to GitHub Pages (https://fluidform.xyz) from main, on a GitHub-hosted runner (`pip install -r requirements-docs.txt`,
@@ -53,15 +435,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
   (`Scene`, `GeometryObject`, `Box`, `Gyroid`, `MeshObject`, `MarchingCubes` and others) have one, and nine
   older docstrings were straightened so their parameter lists parse. The new `docs_site` suite checks that
   the nav lists every page, that the reference covers `fluidform.__all__`, that every public name has a docstring,
-  and that the manual's links resolve.
+  and that the manual's links resolve. The modules imported on their own have pages too: `fluidform.physics`,
+  `fluidform.textures` and `fluidform.denoise`, with build records (`fluidform.build_record`) on the export page;
+  `docs_site` checks each of their public classes and functions has one entry and a docstring.
 
-- **The nine advanced examples render as a set, on one contact sheet.** Every `Examples/Advanced` script now has
+- **The twelve advanced examples render as a set, on one contact sheet.** Every `Examples/Advanced` script now has
   `render(path, quick=False)` behind `--render PATH [--quick]`, staged alike: 1600 x 1000 at 256 samples (800 x 500
   at 24 with `--quick`), the path tracer in full mode, a dark backdrop with no floor, grid or build-volume box, the
   part's own material colours and one cutaway. The coral injector is restaged: the head cut lengthwise through its
   middle row of tips, turned to lie along the frame's diagonal, flange to face. The micromixer lies flat, landscape,
   inlets on the left; the conformal-cooling insert's steel is a shade darker so its cut face and lattice separate.
-  `Renders/generate_advanced_gallery.py` renders all nine, one process each, and tiles
+  `Renders/generate_advanced_gallery.py` renders all twelve (with this release's porous implant, cold plate and
+  CT vertebra), one process each, and tiles
   `Renders/advanced_examples.jpg`, now in the README and the wiki's Examples page. A new `advanced_renders` suite
   checks the sheet lists every advanced example and each `render()` stages its scene the same way (nothing traced).
 
@@ -137,6 +522,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
   everywhere the foot loads it. `--pressure grid.csv` grades the sole from a measured pressure-plate grid,
   fitted with the shader's Gaussians, and `--render` draws the medial half cut heel to toe on a dark backdrop.
   Checks S10-S12 of the `midsole` suite.
+- **Faster grid sampling and meshing.** `scene_sampling.sample_grid` on the GPU no longer uploads a point per
+  cell or reads each object's distances back to take the union in NumPy: `wgsl_run.sample_grid_union` works out
+  each cell's point in the shader and keeps the running union and owner id on the GPU, reading back only the
+  result. The values are bit for bit the old path's on Metal (the point is one `fma`, a single rounding).
+  Marching cubes no longer runs trimesh's vertex merge, which never merged anything (Lewiner's output already
+  shares its vertices) and was about 60% of meshing time; the exported bytes are unchanged. On an Apple-silicon
+  Mac, for a four-object scene with a gyroid lattice (`Examples/Benchmark/bench_grid_sampling.py`): sampling
+  256³ 0.38 s → 0.016 s, 512³ 4.2 s → 0.10 s; `mesh_scene` 256³ 1.13 s → 0.27 s, 512³ 5.9 s → 1.4 s;
+  `SceneVoxelizer` at 256 1.35 s → 0.20 s. Suite `scene_sampling` (S8).
+- **Experimental modules.** `fluidform.physics` and `fluidform.denoise` are marked experimental: their APIs
+  may change between minor releases, and they may move to separate packages, with the old imports kept
+  working, with a deprecation warning, for at least one release.
 
 ## 0.4.2 (30 November 2026)
 

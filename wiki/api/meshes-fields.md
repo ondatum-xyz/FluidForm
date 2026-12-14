@@ -1,6 +1,7 @@
 # Meshes, fluids and fields
 
-Imported meshes, particle fluids, point clouds and fields.
+Imported meshes, particle fluids, point clouds and fields. Medical image volumes are in the
+[medical imaging](medical.md) library.
 
 ::: fluidform.mesh_object.MeshObject
 

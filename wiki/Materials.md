@@ -38,6 +38,9 @@ scene.start()
 | `radiance` | RGB | Colour of the emitted light. The emission is `radiance` scaled by `emissivity`. |
 | `coat` | float, 0 to 1 | Weight of a clear glossy layer over the base, such as a glaze or lacquer. `0` is off. It applies to opaque non-metals only. |
 | `coat_roughness` | float, 0 to 1 | Roughness of the clear coat |
+| `attenuation_distance` | float, mm | Glass only. How far light goes before only `color` of it is left (Beer-Lambert absorption), so thick parts are deeper in colour than thin ones. `0` tints once, on the way out. See [Coloured and cloudy glass](#coloured-and-cloudy-glass). |
+| `scatter` | float, per mm | Glass only. How often light scatters inside the object: about 1 over the distance it goes between scatterings. `0` is clear. |
+| `anisotropy` | float, -0.99 to 0.99 | Glass only. Where scattered light goes: `0` every way, above `0` mostly onward (milk, smoke), below `0` mostly back. |
 | `diffusivity` | float | Stored on the material and saved in scene files. The current renderer does not read it. |
 
 `color` and `radiance` accept any sequence of three numbers and are stored as `Vec`.
@@ -56,6 +59,7 @@ There are two sets of defaults, depending on how the material is created:
 | `radiance` | `(0, 0, 0)` | `(0, 0, 0)` |
 | `coat` | not a constructor argument | `0.0` |
 | `coat_roughness` | not a constructor argument | `0.0` |
+| `attenuation_distance`, `scatter`, `anisotropy` | not constructor arguments (`set_medium`) | `0.0` |
 
 A bare `Material()` has every field at zero, including `alpha` and `ior`. When you construct one by hand, set at least `color`, `alpha` and `ior`.
 
@@ -116,6 +120,63 @@ scene = Scene(name="Material recipes", camera=Camera(pos=(0, 8, 22), target=(0, 
               objects=[floor, lamp, lens, chrome])
 scene.start()
 ```
+
+## Lamps
+
+An object with `emissivity` above 0 glows. In the path tracer (`render_mode = "full"`) it also lights the scene: every diffuse surface aims one ray at a lamp each sample, besides its random bounce, and weighs the two so the light is counted once. A small lamp therefore lights a room cleanly in a few dozen samples, with no scene lights at all:
+
+```python
+from fluidform import Box, Scene, Sphere
+
+floor = Box(center=(0, -0.5, 0), bounds=(30, 0.5, 20), color=(0.75, 0.75, 0.78), roughness=0.8)
+lamp = Sphere(center=(1, 10, 4), radius=0.8, emissivity=6.0, radiance=(1.0, 0.8, 0.55))
+strip = Box(center=(-14, 7, -4), bounds=(0.3, 5, 0.3), emissivity=2.0, radiance=(0.6, 0.8, 1.0))
+
+scene = Scene(objects=[floor, lamp, strip], background_color=(0, 0, 0), use_gradient=False)
+scene.render_mode = "full"
+for light in scene.lights:
+    light.intensity = 0.0
+scene.set_skylight(enabled=False)
+scene.set_light_env(0.0)
+scene.start()
+```
+
+- A lamp is aimed at through its bounding box, so a lamp that fills its box (a sphere, a bar, a panel) works best. A thin ring or a lattice still lights the scene correctly, but takes more samples.
+- Lamps are picked in proportion to their brightness times the area of their box.
+- Glass that glows (`alpha` below 0.99) and objects with no finite bounds still glow and light the scene, but only through random bounces, so they are noisier.
+- Metals and the coat of a coated surface pick up a lamp's light through their own reflections, as before.
+- `render_mode = "low"` shows lamps glowing, but they don't light their neighbours there.
+
+`Examples/Features/example_lamps.py` lights a gyroid block and a glazed ball with a lamp and a strip light alone.
+
+## Coloured and cloudy glass
+
+A glass object's `color` is applied once by default, as light leaves it, so a thin part and a thick one look the same. `set_medium` fills the object with a medium instead, and returns the object:
+
+```python
+from fluidform import Sphere, Box
+
+# Resin: deeper in colour the thicker it is (absorbs to `color` every 6 mm)
+part = Box(center=(0, 5, 0), bounds=(4, 4, 4), color=(0.95, 0.55, 0.15), alpha=0.3, ior=1.5)
+part.set_medium(attenuation_distance=6.0)
+
+# Opal: light scatters inside it
+opal = Sphere(center=(10, 5, 0), radius=5, color=(0.85, 0.92, 0.98), alpha=0.1, ior=1.45)
+opal.set_medium(attenuation_distance=25.0, scatter=0.8, anisotropy=0.2)
+```
+
+| Argument | Meaning |
+|---|---|
+| `attenuation_distance` | mm after which the light left is `color`. `None` or `0`: no absorption along the way. |
+| `scatter` | Scatterings per mm. `0.05` is a light haze through a 20 mm part; `1` is milky. |
+| `anisotropy` | `-0.99` to `0.99`, the Henyey-Greenstein `g`: `0` scatters every way, `0.7` mostly onward. |
+| `color` | Sets `material.color` too, when given. |
+
+`set_medium` makes an opaque object glass (`alpha` 0.5). Scattered light is lit by the scene's lights and sun (each light's shadow ray leaves the object along a straight line, without bending at its surface) and by the sky. The [path tracer](Rendering-Modes.md) (`render_mode = "full"`) renders media; in `"low"` mode glass is drawn opaque. Media are saved in [scene files](Scene-Files.md). Media that overlap are not mixed: a ray is in the medium of the last glass object with a medium that it went into, and leaving any glass object with a medium leaves it. Plain glass (no medium) inside a medium doesn't change it. Objects inside glass (a core in a glass block) are not yet drawn reliably: a ray inside glass can step past the near side of an object within it.
+
+Scattered light is lit along a straight line out of the medium's own object, so an opaque object inside the medium doesn't shade the medium around it (its shadow starts where the light leaves the glass). Scattering has its own bounce budget, apart from `rt_max_bounces`: up to 64 scatterings per path. A path that runs out of bounces while still inside a medium adds nothing, so very few bounces read slightly dark rather than too bright.
+
+`Examples/Features/example_glass_media.py` shows tinted glass, absorbing resin, opal and smoky quartz side by side.
 
 ## Presets: `MaterialsLibrary`
 

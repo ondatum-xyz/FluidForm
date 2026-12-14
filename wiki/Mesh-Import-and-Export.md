@@ -7,9 +7,11 @@ FluidForm models are distance functions, not triangles. This page covers the fou
 | Mesh in | `MeshObject` | A `GeometryObject` built from an STL, OBJ or other mesh file. |
 | Mesh out | `MarchingCubes` | STL or 3MF (or any format trimesh writes). |
 | CAD out | `Scene.export_step` | STEP AP214. |
-| Voxels out | `SceneVoxelizer` | NumPy arrays, CSV, PNG slices. |
+| Voxels out | `SceneVoxeliser` | NumPy arrays, CSV, PNG slices. |
 
-All four classes and methods are available from the top level: `from fluidform import MeshObject, MarchingCubes, SceneVoxelizer`.
+All four classes and methods are available from the top level: `from fluidform import MeshObject, MarchingCubes, SceneVoxeliser`.
+
+CT and MRI scans come in as volumes rather than meshes: see [Medical Imaging](Medical-Imaging.md).
 
 ## Importing a mesh
 
@@ -73,9 +75,9 @@ Things to know:
 | Method | Returns |
 |---|---|
 | `MarchingCubes.mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None)` | A `trimesh.Trimesh`, or `None` when the scene has no surface. |
-| `MarchingCubes.export_sdf_to_stl(scene, filename, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | The same mesh, after writing it to `filename`. |
-| `MarchingCubes.export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | A list of the files written, one per material: `{base_filename}_mat0.stl`, `_mat1.stl`, ... |
-| `MarchingCubes.export_3mf(scene, filename, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None, z_up=True)` | The path written: one 3MF file with an object per material. See [3MF](#3mf). |
+| `MarchingCubes.export_sdf_to_stl(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | The same mesh, after writing it to `filename`. |
+| `MarchingCubes.export_multi_material_stl(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | A list of the files written, one per material: `{path}_mat0.stl`, `_mat1.stl`, ... |
+| `MarchingCubes.export_3mf(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None, z_up=True)` | The path written: one 3MF file with an object per material. See [3MF](#3mf). |
 
 | Parameter | Meaning |
 |---|---|
@@ -115,7 +117,7 @@ A headless scene is enough for exports; no window is opened. Use `mesh_scene` wh
 
 Marching cubes spends triangles evenly, so a fine lattice at print resolution makes a very large, very dense mesh. Two things keep it manageable:
 
-* **Blocks.** A grid over 256 cells along any axis is meshed in blocks of 128 cells. Memory follows the block, not the part. A coarse pass skips blocks no surface can reach, and the blocks are welded at their seams into one watertight mesh, the same mesh one piece would give. Smaller grids are meshed in one piece, exactly as before.
+* **Blocks.** A grid over 256 cells along any axis is meshed in blocks of 128 cells. Memory follows the block, not the part. A coarse pass skips blocks no surface can reach, and the blocks are welded at their seams into one watertight mesh, equivalent to the one-piece mesh: the same number of triangles and the same volume and area to about one part in ten million, though not vertex for vertex (the order differs, and a few vertices at the seams sit apart). Smaller grids are meshed in one piece, exactly as before.
 * **`tolerance`.** Each block's mesh is simplified by quadric edge collapse. An edge collapses only when the new vertex, and the centroid and edge midpoints of every triangle it changes, stay within `tolerance` of the sampled surface. The mesh stays watertight and keeps its genus. Flat and gently curved regions thin out, while tight curves keep their triangles. A sphere meshed at 128 drops from 126k to 5k triangles at `tolerance=0.01`, and every sampled surface point stays within 0.0102 mm of the exact sphere. A gyroid keeps about a fifth of its triangles. Seam vertices never move, so blocks still meet exactly, and the seams stay at full density.
 
 ```python
@@ -130,7 +132,11 @@ light = MarchingCubes.mesh_scene(scene, voxel=0.1, tolerance=0.01)
 print(len(fine.faces), "->", len(light.faces), "triangles; watertight:", light.is_watertight)
 ```
 
-The tolerance is measured against the sampled grid, so it adds to the grid's own error: marching cubes rounds a sharp edge by up to about a fifth of a cell. Simplification is NumPy and takes about 25 µs per input triangle.
+The tolerance is measured against the sampled grid, not against the formula, so it adds to the grid's own error: marching cubes rounds a sharp edge by up to about a fifth of a cell, and a wall under about 1.5 samples across is partly lost before simplification starts. The mesher logs a warning when more than a tenth of the surface is on such walls or gaps, with a finer `voxel` to use. It cannot see a wall thinner than one sample that the grid missed altogether.
+
+The tolerance bounds distance, not surface area. A simplified mesh may zigzag inside the tolerance, and a coarse marching-cubes mesh measures a thin wall's area low to begin with. On a gyroid part at 96 samples, against a mesh at half the spacing: the unsimplified mesh has 2.0% less area, a quarter-cell tolerance 0.5% less (with 6% of the triangles), and a half-cell tolerance 0.8% more (3% of the triangles); a thinner-walled lattice reached 3% more at half a cell. Volume stayed within 1.5%. Where the area matters (a heat exchanger's surface, say), keep the tolerance to a quarter of a cell or less.
+
+Simplification is NumPy and takes about 9 µs per input triangle on an Apple M-series machine. It works in rounds, each sweeping the whole mesh, and stops after a round that removes under 1% of what is left: later rounds cost as much and remove less still. On the parts measured that leaves up to 4% more triangles, and saves most of the time on a lattice that barely simplifies at a fine tolerance. For the meshes from before this stop (at 0.2%), wrap the export in `fluidform.mesh_simplify.stopping(0.002)`; `stopping(0)` runs until no edge can collapse. Build records keep the value, so a record rebuilds the same mesh, and records from before rebuild with 0.002.
 
 ### 3MF
 
@@ -146,6 +152,33 @@ scene = Scene(objects=[cube, ball], headless=True)
 
 MarchingCubes.export_3mf(scene, "parts.3mf", resolution=96, tolerance=0.02)
 ```
+
+### Several files from one sampling
+
+Each export samples the scene's distance field on a grid before it meshes. Exporting the same scene to STL, then 3MF, then STEP samples the same grid three times. A `SampledDomain` holds the grid and the samples, so the exports that are given it sample once between them:
+
+```python
+from fluidform import Scene, Box, Gyroid, MarchingCubes, SampledDomain
+
+cube = Box(center=(0.0, 5.0, 0.0), bounds=(5.0, 5.0, 5.0))
+cube.intersection(Gyroid(period=4.0, thickness=0.6), k=0.0)
+scene = Scene(objects=[cube], headless=True)
+
+domain = SampledDomain(scene, resolution=128)          # or voxel=0.1
+MarchingCubes.export_sdf_to_stl(scene, "cube.stl", domain=domain)
+MarchingCubes.export_3mf(scene, "cube.3mf", domain=domain)             # no new samples
+scene.export_step("cube.step", domain=domain, analytic=False)          # none here either
+print(domain.samples_taken, domain.samples_reused)
+```
+
+The files are byte for byte what the exports write without a domain. `resolution`, `voxel` and `printed_only` are set on the domain, and the exports use the domain's.
+
+- **The grid.** Sample `(i, j, k)` is at `domain.origin + (i, j, k) * domain.step`. `domain.shape` is the number of samples along each axis. Samples are at the grid's vertices and the cells are cubes.
+- **The samples.** `domain.sdf` is the signed distance at every sample as a read-only `float32` array. `domain.value(points)` interpolates it at world points.
+- **Memory.** A domain keeps what the exports ask for: 4 bytes a sample, so 64 MB for a 256³ grid, and one such array per material for a multi-material export. A grid meshed in blocks keeps the blocks near the surface. `domain.clear()` frees the samples.
+- **A domain is a snapshot.** It belongs to the scene as it was when the domain was made. After an object moves, is added or is switched off, or after a grid edit, an export given the old domain raises `ValueError`. Make a new one.
+
+The saving is the sampling time of the second and later exports. Without a GPU that is about a second per export of a gyroid cube at 256³ (three exports: 7.6 s without a domain, 5.5 s with one, on a 4-core Mac mini). With a GPU, sampling is a few hundredths of a second and the saving is not measurable. Meshing, simplification and writing are done per file as before.
 
 ## Exporting STEP
 
@@ -210,7 +243,7 @@ Imported into a CAD package, the tube above is one solid of four exact faces (tw
 ## Voxelising a scene
 
 ```text
-SceneVoxelizer(scene, resolution=128, padding=0.05)
+SceneVoxeliser(scene, resolution=128, padding=0.05)
 ```
 
 `voxelize()` samples the scene on a `resolution`³ grid and records which cells are solid and which object owns each one.
@@ -236,7 +269,7 @@ The grid covers the build volume when the scene has one, and the objects' boundi
 
 ```python
 import numpy as np
-from fluidform import Scene, BuildVolume, Box, Gyroid, SceneVoxelizer
+from fluidform import Scene, BuildVolume, Box, Gyroid, SceneVoxeliser
 
 block = Box(center=(0.0, 10.0, 0.0), bounds=(10.0, 10.0, 10.0), color=(0.8, 0.5, 0.2))
 block.intersection(Gyroid(period=10.0, thickness=0.6, center=(0.0, 10.0, 0.0)), k=0.0)
@@ -247,8 +280,8 @@ scene = Scene(
     headless=True,
 )
 
-vox = SceneVoxelizer(scene, resolution=48)
-result = vox.voxelize()
+vox = SceneVoxeliser(scene, resolution=48)
+result = vox.voxelise()
 
 solid = result["solid"]
 volume = int(solid.sum()) * float(np.prod(result["cell"]))
@@ -262,7 +295,7 @@ preview.save("voxels.png")
 
 ## Exports and grid edits
 
-When a scene holds [Grid Edits](Grid-Edits.md) (offset, shell, smoothen, grid booleans), `MarchingCubes`, `export_step` and `SceneVoxelizer` read the edited grid, so the export matches what is on screen. In that case:
+When a scene holds [Grid Edits](Grid-Edits.md) (offset, shell, smoothen, grid booleans), `MarchingCubes`, `export_step` and `SceneVoxeliser` read the edited grid, so the export matches what is on screen. In that case:
 
 - The export box is the grid's box, not the build volume.
 - `export_step` always uses the tessellated mode.
@@ -285,12 +318,12 @@ build_record.rebuild("part.stl.build.json").ok    # True: the scene rebuilds the
 |---|---|
 | `software` | FluidForm's version and git commit, `git_dirty` when the checkout had uncommitted changes, Python, the platform, and the versions of NumPy, SciPy, scikit-image, trimesh and wgpu. |
 | `export` | The export kind (`stl`, `stl-multi`, `3mf`, `step`) and its arguments; `tolerance` and `voxel` only when they were set. |
-| `files` | Each file's name, size and SHA-256, and for an STL or 3MF its triangle count, volume, area, bounding box and whether it is watertight. |
+| `files` | Each file's name, its `path` relative to the record's folder, its size and SHA-256, and for an STL or 3MF its triangle count, volume, area, bounding box and whether it is watertight. |
 | `scene` | The whole scene, in the [scene-file](Scene-Files.md) format. |
 | `geometry_sha256` | A hash of the objects and build volume only, so a moved camera keeps it and a moved object changes it. |
 | `rebuildable`, `not_rebuildable_because` | Whether the record can make the part again, and if not, why. |
 
-`rebuild` loads the record's scene, runs the same export into a temporary folder and compares the hashes. `verify` checks the files beside the record. From a shell, each exits 0 on a match and 1 otherwise:
+`rebuild` loads the record's scene, runs the same export into a temporary folder and compares the hashes. `verify` checks the files where the record says they are, relative to the record's own folder, so a record written elsewhere with `record=PATH` still finds them (`verify(record, directory)` looks by name in `directory` instead). Records hold no absolute paths: files are named relative to the record, and a multi-material export's `base` is a file name. From a shell, each exits 0 on a match and 1 otherwise:
 
 ```bash
 python -m fluidform.build_record verify part.stl.build.json
@@ -299,13 +332,14 @@ python -m fluidform.build_record rebuild part.stl.build.json
 
 Things to know:
 
+- Scene files keep each object's `printed` flag, so a `printed_only=True` export rebuilds the same part.
 - A record can rebuild only what a scene file can store. A `CustomSDF`, a `MeshObject`, a fluid or a [grid edit](Grid-Edits.md) makes `rebuildable` false and is named in `not_rebuildable_because`; the hashes and statistics are still recorded, so `verify` still works.
 - STEP files carry the write time and path in their `FILE_NAME` header line, so STEP hashes leave that line out.
 - A rebuild matches byte for byte with the same FluidForm and library versions. Across versions, compare the mesh statistics instead.
 
 ## Freezing a fluid
 
-`scene.freeze_fluid(fluid_system, filename=None, resolution=128, bounds=None)` meshes the current surface of a `FluidSystem` and optionally writes it to a file. See [Fluid Simulation](Fluid-Simulation.md).
+`scene.freeze_fluid(fluid_system, path=None, resolution=128, bounds=None)` meshes the current surface of a `FluidSystem` and optionally writes it to a file. See [Fluid Simulation](Fluid-Simulation.md).
 
 ## See also
 

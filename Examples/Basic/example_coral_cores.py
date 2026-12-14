@@ -347,7 +347,7 @@ def build_coral_scene(*, res=(1280, 720), show_controls=False, headless=False, t
     camera = Camera(pos=(30.0, top + 0.9 * back, back + (100.0 if sections else 0.0)),
                     target=(0.0, 0.5 * top, 30.0 if sections else 0.0))
     scene = Scene(name="Coral Heat-Exchanger Cores", res=res, camera=camera, build_volume=build_volume,
-                  theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False,
+                  theme=theme, show_controls=show_controls, objects=objects,
                   headless=headless)
     if not sections:
         scene.slices[0].data = (0.0, 0.0, 1.0, 0.0)      # keep z <= 0

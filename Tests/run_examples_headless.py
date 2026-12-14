@@ -69,7 +69,7 @@ SR.Scene.start = _start
 SR.Scene.show = lambda self, *a, **k: None
 SR.Camera.update = lambda self, *a, **k: None
 import fluidform.voxelizer as VX
-VX.SceneVoxelizer.show = lambda self, *a, **k: None    # its own window, open until closed
+VX.SceneVoxeliser.show = lambda self, *a, **k: None    # its own window, open until closed
 
 sys.argv = [sys.argv[1]]
 runpy.run_path(sys.argv[0], run_name="__main__")

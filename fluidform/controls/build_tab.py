@@ -1,7 +1,11 @@
 """Build tab — preparing the part to print: overhangs, analysis, export.
 
 Printability shows the build-direction overhang overlay and its settings,
-and runs PrintabilityAnalyser on demand. Printed Objects sets which objects
+and runs PrintabilityAnalyser on demand. Structure analyses the parts that
+have a ``load_case`` (finite elements) and shows their stress on the
+surface: ``fluidform.physics`` draws it through the extension hook
+(``fluidform.extensions``), since core never imports a domain library.
+Printed Objects sets which objects
 are the part (each object's ``printed`` flag, e.g. the heat exchanger's
 fluids aren't): the overlay, the analysis and the exports all use it.
 Export writes the printed part to files under ``exports/`` in the working
@@ -13,6 +17,7 @@ import os
 import re
 import traceback
 
+from .. import extensions
 from ..vec import Vec
 from .widgets import colour_bar, cycle_button, f32_eq, hint, item_row, readout, section, slider
 
@@ -34,6 +39,7 @@ def draw(gui, renderer, state):
     r = renderer
     _printability(gui, r, state)
     _min_feature(gui, r, state)
+    _library_sections(gui, r, state)
     _printed_objects(gui, r, state)
     _export(gui, r, state)
 
@@ -184,6 +190,23 @@ def _check_features(r, size):
         traceback.print_exc()
         return f"Check failed: {type(exc).__name__}: {exc}"
     return None
+
+
+# --- Library sections ----------------------------------------------------
+
+def _library_sections(gui, r, state):
+    """Sections a domain library adds to this tab (Structure, from
+    ``fluidform.physics``), through the extension hook: the library is imported
+    here, the first time the tab is drawn, never by core itself."""
+    for s in extensions.panel_sections("build"):
+        s.draw(gui, r, state)
+
+
+def _structure(gui, r, state):
+    """The Structure section alone (``fluidform.physics.panel.draw_structure``)."""
+    s = extensions.panel_section("build", "structure")
+    if s is not None:
+        s.draw(gui, r, state)
 
 
 # --- Printed Objects ----------------------------------------------------

@@ -122,7 +122,7 @@ def _voxels(obj, h, lo=None, hi=None):
 def test_parity():
     print("\nS1  WGSL vs NumPy")
     if not WGSL:
-        print("  (no wgpu adapter: skipped)")
+        print("  [SKIP] no wgpu adapter")
         return
     for name, parts in CORES.items():
         worst, flips = 0.0, 0
@@ -192,7 +192,7 @@ def test_walls():
 def test_islands():
     print("\nS4  No islands in the printed wall")
     if not WGSL:
-        print("  (no wgpu adapter: skipped)")
+        print("  [SKIP] no wgpu adapter")
         return
     h, dy = 0.2, 0.4                     # a 0.7 mm wall is 3+ voxels across; 45 deg: dy of reach per layer
     for name, (_, wall, _) in CORES.items():
@@ -227,7 +227,7 @@ def test_islands():
 def test_drainage():
     print("\nS5  No sealed pockets in either fluid")
     if not WGSL:
-        print("  (no wgpu adapter: skipped)")
+        print("  [SKIP] no wgpu adapter")
         return
     h = 0.25
     for name, (hot, _, cold) in CORES.items():
@@ -273,7 +273,7 @@ def test_distance_bound():
         lip = analysis.lipschitz(wall.to_ir(), native=float("nan"))
         _assert(np.isnan(lip), f"{name}: the IR claims no Lipschitz constant for it", f"{lip}")
     if not WGSL:
-        print("  (no wgpu adapter: distance check skipped)")
+        print("  [SKIP] no wgpu adapter: distance check skipped")
         return
     h, cap = 0.1, _BandMixin._NEAR_CAP
     for name, (_, wall, _) in CORES.items():

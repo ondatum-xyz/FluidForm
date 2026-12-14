@@ -22,11 +22,47 @@ neighbourhoods don't touch, and applies them at once, all vectorised:
 * border: vertices on an edge with other than two triangles (an open
   border, such as a seam between meshing blocks, or a non-manifold edge)
   never move, so blocks simplified apart still meet exactly.
+
+Rounds stop after one removes little. Every round sweeps the whole mesh, so
+it costs about the same whatever it removes, and once a round removes under
+1% of the mesh (``min_fraction``) the later ones remove less still. On the
+parts and lattices measured, stopping there kept up to 4% more
+triangles than running on to 0.2% (the old stop), and saved the rounds that
+cost most for least: a gyroid lattice at a fine tolerance, already close to
+minimal, ran 11 rounds to remove 11% of its triangles where 4 remove 9%.
+Stopping sooner only collapses fewer edges, so the tolerance holds either way.
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+
 import numpy as np
+
+#: Default ``min_fraction``: stop after a round that collapses under 1% of the
+#: vertices. Before this default it was 0.002 (pass that for the old meshes).
+MIN_FRACTION = 0.01
+
+_min_fraction = contextvars.ContextVar("fluidform_simplify_min_fraction", default=MIN_FRACTION)
+
+
+@contextlib.contextmanager
+def stopping(min_fraction):
+    """Within the block, `simplify` calls that don't pass ``min_fraction``
+    use this one: for the export paths (``tolerance=``), which call
+    `simplify` themselves. ``stopping(0.002)`` gives the meshes from before
+    the 1% default; build records rebuild with the value they were made with."""
+    token = _min_fraction.set(float(min_fraction))
+    try:
+        yield
+    finally:
+        _min_fraction.reset(token)
+
+
+def current_min_fraction() -> float:
+    """The ``min_fraction`` a `simplify` call without one uses here."""
+    return _min_fraction.get()
 
 
 def _gather(offsets, data, keys):
@@ -71,7 +107,7 @@ def _cost(q, p):
     return np.maximum(np.einsum("ni,nij,nj->n", h, q, h), 0.0)
 
 
-def simplify(vertices, faces, tolerance, distance=None, max_rounds=60, max_turn_deg=60.0, min_fraction=0.002):
+def simplify(vertices, faces, tolerance, distance=None, max_rounds=60, max_turn_deg=60.0, min_fraction=None):
     """Collapse edges while every vertex stays within ``tolerance`` (root
     mean square) of the original triangles' planes it stands for.
 
@@ -87,8 +123,12 @@ def simplify(vertices, faces, tolerance, distance=None, max_rounds=60, max_turn_
             real deviation, not just on the planes.
         max_rounds: Rounds of simultaneous collapses at most.
         max_turn_deg: Largest turn of a surviving triangle's normal in one collapse.
-        min_fraction: Stop when a round collapses fewer than this fraction
-            of the vertices.
+        min_fraction: Stop after a round that collapses fewer than this
+            fraction of the remaining vertices (each collapse removes one
+            vertex and two triangles, so about the same fraction of the
+            triangles). None: `MIN_FRACTION` (0.01), or the value of an
+            enclosing `stopping` block. 0.002 was the default before; 0
+            runs until no edge can collapse or ``max_rounds``.
 
     Returns:
         (vertices, faces, kept): the simplified mesh, and for each of its
@@ -100,6 +140,8 @@ def simplify(vertices, faces, tolerance, distance=None, max_rounds=60, max_turn_
     n = len(v)
     if len(f) == 0 or tolerance <= 0:
         return v, f, np.arange(n)
+    if min_fraction is None:
+        min_fraction = _min_fraction.get()
     q = _quadrics(v, f)
     planes = np.bincount(f.ravel(), minlength=n).astype(np.float64)   # planes each quadric holds
     alive = np.ones(n, bool)
@@ -140,18 +182,20 @@ def simplify(vertices, faces, tolerance, distance=None, max_rounds=60, max_turn_
         n_off, n_val = _csr(np.concatenate([eu, ev]), np.concatenate([ev, eu]), n)
 
         # Independent set. Collapse A changes the triangles round its ends, whose
-        # corners are its ring (the ends' neighbours); two collapses can go ahead
-        # together when neither's ends lie in the other's ring. Luby's rule with
-        # the cost as priority, a few passes so the set is nearly maximal.
+        # corners are its ring (the ends and their neighbours); two collapses can go
+        # ahead together when neither's ends lie in the other's ring, which is to say
+        # no end of one is an end of the other or next to one. Luby's rule with the
+        # cost as priority, a few passes so the set is nearly maximal: a candidate
+        # wins a pass when it has the lowest priority of all those with an end at or
+        # next to its own ends, which takes one minimum over each vertex's
+        # neighbours and no list of every candidate's ring.
         # Ties (flat regions all cost 0) break in a seeded random order: by index
         # they'd form a gradient with almost no local minima.
         tie = np.random.default_rng(_round).permutation(len(cu))
         prio = np.empty(len(cu), np.int64)
-        prio[np.lexsort((tie, cost))] = np.arange(len(cu))
-        o_u, r_u = _gather(n_off, n_val, cu)
-        o_v, r_v = _gather(n_off, n_val, cv)
-        r_owner = np.concatenate([o_u, o_v, np.arange(len(cu)), np.arange(len(cu))])
-        ring = np.concatenate([r_u, r_v, cu, cv])
+        shuffled = np.empty(len(cu), np.int64)     # candidates in the order of their tie number
+        shuffled[tie] = np.arange(len(cu))
+        prio[shuffled[np.argsort(cost[shuffled], kind="stable")]] = np.arange(len(cu))   # by cost, then tie
         f_off, f_val = _csr(f.ravel(), np.repeat(np.arange(len(f)), 3), n)
 
         def valid(cu, cv, p):
@@ -187,43 +231,32 @@ def simplify(vertices, faces, tolerance, distance=None, max_rounds=60, max_turn_
                 good &= np.bincount(who[far], minlength=len(cu)) == 0
             return good
 
+        has_nbr = np.flatnonzero(n_off[1:] > n_off[:-1])
         live = np.ones(len(cu), bool)
         chosen = np.zeros(len(cu), bool)
-        used = np.zeros(n, bool)                   # in a chosen collapse's ring
-        ends_taken = np.zeros(n, bool)             # an end of a chosen collapse
-        in_ring = np.full(n, big)
-        as_end = np.full(n, big)
+        used = np.zeros(n, bool)                   # an end of a chosen collapse, or next to one
+        best = np.full(n, big)
         for _pass in range(8):
-            # A candidate drops out when a chosen collapse's ends are in its ring,
-            # or its own ends are in a chosen collapse's ring.
+            # A candidate drops out when one of its ends is in a chosen collapse's ring.
             if _pass:
-                blocked = np.bincount(r_owner[ends_taken[ring]], minlength=len(cu)) > 0
-                live &= ~blocked & ~used[cu] & ~used[cv]
-                keep = live[r_owner]
-                r_owner, ring = r_owner[keep], ring[keep]
+                live &= ~used[cu] & ~used[cv]
             lv = np.flatnonzero(live)
             if len(lv) == 0:
                 break
-            in_ring.fill(big)                      # lowest live candidate whose ring holds the vertex
-            np.minimum.at(in_ring, ring, prio[r_owner])
-            as_end.fill(big)                       # lowest live candidate with the vertex as an end
-            np.minimum.at(as_end, cu[lv], prio[lv])
-            np.minimum.at(as_end, cv[lv], prio[lv])
-            win = np.zeros(len(cu), bool)
-            win[lv] = (in_ring[cu[lv]] >= prio[lv]) & (in_ring[cv[lv]] >= prio[lv])
-            beaten = as_end[ring] < prio[r_owner]
-            win &= np.bincount(r_owner[beaten], minlength=len(cu)) == 0
-            w = np.flatnonzero(win)
+            best.fill(big)                         # lowest live candidate with the vertex as an end ...
+            np.minimum.at(best, cu[lv], prio[lv])
+            np.minimum.at(best, cv[lv], prio[lv])
+            near = best.copy()                     # ... or with a neighbour of the vertex as an end
+            near[has_nbr] = np.minimum(best[has_nbr], np.minimum.reduceat(best[n_val], n_off[has_nbr]))
+            w = lv[(near[cu[lv]] >= prio[lv]) & (near[cv[lv]] >= prio[lv])]
             if len(w) == 0:
                 break
             live[w] = False                        # tried: kept if valid, dropped if not
             w = w[valid(cu[w], cv[w], p[w])]
             chosen[w] = True
-            mark = np.zeros(len(cu), bool)
-            mark[w] = True
-            used[ring[mark[r_owner]]] = True
-            ends_taken[cu[w]] = True
-            ends_taken[cv[w]] = True
+            ends = np.concatenate([cu[w], cv[w]])
+            used[ends] = True
+            used[_gather(n_off, n_val, ends)[1]] = True
         g = np.flatnonzero(chosen)
         if len(g) == 0:
             break

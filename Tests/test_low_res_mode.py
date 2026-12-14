@@ -260,7 +260,7 @@ def main() -> int:
         test_settles_fast(sc)
         test_window_path(sc)
     else:
-        print("\n  (no wgpu adapter: L2-L6 skipped)")
+        print("\n  [SKIP] no wgpu adapter: L2-L6 skipped")
     print()
     if _failures:
         print(f"{len(_failures)} failure(s)")

@@ -161,7 +161,7 @@ if __name__ == "__main__":
             raise RuntimeError("no working slangpy or wgpu device")
     except Exception as e:
         print(f"  [SKIP] needs slangpy (with a target compiler) and wgpu ({type(e).__name__}: {e})")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     test_field()
     test_trace()
     test_shading()

@@ -13,7 +13,7 @@ runs:
   steps:
     # uv, not actions/setup-python: setup-python's macOS installer is a .pkg
     # that wants /Users/runner and sudo, and would write into
-    # /Library/Frameworks, where the maintainer's own 3.10 lives. uv uses an
+    # /Library/Frameworks, where the maintainer's own interpreters live. uv uses an
     # interpreter already on the Mac, or downloads one into ~/.local/share/uv.
     - shell: bash
       run: |

@@ -187,7 +187,7 @@ def test_state():
 if __name__ == "__main__":
     if not _wgpu():
         print("  [SKIP] wgpu unavailable")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     test_plate()
     test_overhang_tint()
     test_features()

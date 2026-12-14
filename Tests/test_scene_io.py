@@ -11,6 +11,7 @@ Covers Docs/TESTING.md section 4:
   - Loaded scene → sync_objects_to_gpu() → no crash (smoke test)
   - Unknown class name in JSON → graceful skip (no exception; warning emitted)
   - Output file is valid JSON
+  - The printed flag survives (absent in older files: printed)
 
 Usage
 -----
@@ -560,6 +561,21 @@ def test_format_version_written():
         os.unlink(path)
 
 
+def test_printed_flag_survives():
+    """An object's printed flag round-trips; a file without it (older versions) loads as printed."""
+    print("\n[test_printed_flag_survives]")
+    ref = Sphere(center=(3, 0, 0), radius=1.0, name="Reference")
+    ref.printed = False
+    loaded, _ = _file_roundtrip([Box(center=(0, 0, 0), bounds=(1, 1, 1)), ref])
+    _assert(len(loaded) == 2 and getattr(loaded[0], "printed", True) is True and loaded[1].printed is False,
+            "printed=False survives, printed objects stay printed",
+            f"got {[getattr(o, 'printed', True) for o in loaded]}")
+    rec = _serialise_obj(ref)
+    rec.pop("printed")
+    old = _sio._deserialise_obj(rec)
+    _assert(getattr(old, "printed", True) is True, "no printed key (an older file): printed")
+
+
 def test_too_many_lights_warns():
     """Scene(lights=...) warns when given more lights than its 3 slots (they were dropped silently)."""
     print("\n[test_too_many_lights_warns]")
@@ -596,6 +612,7 @@ def main() -> int:
     test_lattice_state_reloads()
     test_unsavable_operand_skips_whole_object()
     test_format_version_written()
+    test_printed_flag_survives()
     test_too_many_lights_warns()
 
     print()
@@ -605,7 +622,7 @@ def main() -> int:
             print(f"  - {f}")
         return 1
     else:
-        n = 15
+        n = 16
         print(f"All {n} tests passed.")
         return 0
 

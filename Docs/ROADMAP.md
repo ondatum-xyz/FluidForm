@@ -15,25 +15,27 @@ fields or compile times describe the pre-0.4 renderer and are kept as history.
 
 A review of what FluidForm needs before it can carry heat-exchanger and
 biomedical design work. Each item is a GitHub issue; this list is the index.
+Everything ticked here ships in 0.5.0. #308 is still open, and #316 closes when
+the v0.5.0 tag publishes the package.
 
 **Validation and analysis**
 - [ ] #308 Flow and thermal validation: OpenFOAM case export and conjugate heat transfer (L)
-- [ ] #114 Structural optimisation, including voxel FEA and its validation (L; see the section below)
+- [x] #114 Structural optimisation, including voxel FEA and its validation (L; see the section below)
 
 **Export and traceability**
-- [ ] #309 Lattice export: adaptive meshing, larger STL/3MF, analytic STEP for the solid envelope (L)
-- [ ] #310 Traceability: a build record (version, parameters, hashes) beside every export (M)
+- [x] #309 Lattice export: adaptive meshing, larger STL/3MF, analytic STEP for the solid envelope (L)
+- [x] #310 Traceability: a build record (version, parameters, hashes) beside every export (M)
 
 **Lattices and input**
-- [ ] #311 Lattice metrology: pore size, strut thickness, specific surface area, interconnectivity (M)
-- [ ] #312 Medical imaging input: DICOM / NIfTI volumes as SDF objects (M)
+- [x] #311 Lattice metrology: pore size, strut thickness, specific surface area, interconnectivity (M)
+- [x] #312 Medical imaging input: DICOM / NIfTI volumes as SDF objects (M)
 
 **Examples**
-- [ ] #313 A lattice cold plate with a thermal report (M)
-- [ ] #314 A porous scaffold and a lattice implant block (M; needs #311)
+- [x] #313 A lattice cold plate with a thermal report (M)
+- [x] #314 A porous scaffold and a lattice implant block (M; needs #311)
 
 **Platform and release**
-- [ ] #315 Test the renderer on Vulkan and Direct3D 12 (M)
+- [x] #315 Test the renderer on Vulkan and Direct3D 12 (M)
 - [ ] #316 Publish FluidForm to PyPI (S; steps in `RELEASE_ROADMAP.md`)
 
 ---
@@ -47,7 +49,7 @@ the library used, and was removed in October 2026. Physics comes back with
 a different job: making the parts FluidForm builds stronger and lighter. The
 pieces it builds on already exist:
 
-- `SceneVoxelizer` (`Voxelizer.py`) turns a scene into a solid voxel grid on
+- `SceneVoxeliser` (`Voxelizer.py`) turns a scene into a solid voxel grid on
   the GPU, the natural mesh for a voxel finite-element solve.
 - TPMS infills take a spatially varying thickness through
   `set_field_driven()`, fed by a grid field (`Field.py`); a stress field can
@@ -60,8 +62,7 @@ pieces it builds on already exist:
 Done: `fluidform/physics/materials.py` (`MechanicalMaterial`, six-material
 library, `obj.mechanical`) and `fluidform/physics/loads.py` (`LoadCase`,
 `FixedSupport`, `Force`, `Pressure`, `Gravity`, rasterised onto voxel-grid
-nodes by `LoadCase.rasterise(VoxelGrid)`, handed to the solver as
-`ti.ndarray` via `to_taichi()`). Units mm, N, MPa. Regions select the
+nodes by `LoadCase.rasterise(VoxelGrid)`, which the solver reads). Units mm, N, MPa. Regions select the
 boundary faces whose centres lie in them. Tests:
 `Tests/test_issue114_s1_materials_loads.py`.
 
@@ -71,49 +72,67 @@ boundary faces whose centres lie in them. Tests:
 - Load cases defined with SDF regions, the same way geometry is: fixed
   supports, point and distributed forces, pressure on a surface, gravity.
 
-### S2 — Voxel linear-elastic FEA on the GPU (L)
+### S2 — Voxel linear-elastic FEA (L) [x]
 
-- 8-node hexahedral elements on the voxel grid, one per solid voxel, all
-  sharing one element stiffness matrix (the grid is regular), solved
-  matrix-free with preconditioned conjugate gradients in Taichi: the global
-  stiffness matrix is never assembled.
-- Outputs: displacement, von Mises stress, strain energy (compliance),
-  safety factor against yield.
-- Grids are `ti.ndarray`, not fields (each field is a new SNode tree, 512 per
-  process; see the MarchingCubes exporters).
-- Resolution has to resolve the thinnest wall in a cell or two, which
-  TPMS lattices make demanding: plan on homogenised lattice properties (S4)
-  rather than resolving every strut.
+Done: `fluidform/physics/fea.py`. Every solid voxel is an 8-node brick
+sharing one element matrix; the operator is matrix-free (gather, one batched
+product, scatter) and the solve is conjugate gradients preconditioned by a
+geometric multigrid V-cycle: Galerkin coarse operators built element by
+element (each fine element lies in one coarse cell), damped Jacobi smoothing
+at omega 0.5, semi-coarsening of thin axes, a direct solve on the coarsest
+level (and on the whole grid when it is small). 17 iterations at 64k
+elements and about as many at 500k; high-contrast designs (solid next to
+near-void) stay at tens of iterations. It runs on the CPU in NumPy/SciPy,
+not Taichi as first planned (Taichi has left the project): about 15 s for
+half a million elements. Outputs: displacement, element stresses, von Mises,
+strain energy, compliance, safety factor; `analyse(parts, case)` voxelises
+parts with per-part materials.
 
-### S3 — Validation (M)
+### S3 — Validation (M) [x]
 
-Run on the CPU backend so CI can cover small cases: a cantilever against
-Euler-Bernoulli tip deflection, a plate with a hole against the stress
-concentration factor (about 3), a pressurised thick cylinder against Lamé,
-and convergence with grid resolution.
+Done: `Tests/test_issue114_s2_fea.py` (24 checks): the element's rigid-body
+modes, a patch test, a cantilever within 3% of Timoshenko at 8 elements
+through the depth (converging), a plate with a hole against Kirsch, a thick
+cylinder within 1% of Lamé, multigrid against Jacobi, and analyse() with two
+materials and gravity.
 
-### S4 — Stress-graded lattices (M)
+### S4 — Stress-graded lattices (M) [x]
 
-- Effective lattice stiffness from relative density (Gibson-Ashby scaling,
-  E* ≈ C·Es·ρⁿ, with C and n fitted per TPMS type from S2 runs on unit
-  cells), so a lattice region solves as a continuum.
-- Iterate: analyse → set each region's infill thickness from its stress →
-  re-analyse, until the target safety factor holds with the least material.
-  The result is the graded infill field, rendered and exported like any
-  other.
+Done: `fluidform/physics/lattice.py`. Periodic homogenisation of one unit
+cell (opposite faces share nodes; a solid cell returns E and nu exactly)
+gives E*/E = C rho^n and the peak wall stress per carried stress, A rho^-b,
+fitted per lattice type (stored for the gyroid, Schwarz P and D; others
+fitted on first use). `grade_lattice(part, lattice, case, safety=...)` is a
+fully stressed design on the homogenised continuum, smoothed over a lattice
+period without going below what a region needs, with an optional solid skin
+and kept regions; `to_object()` is the lattice with a `FieldThickness`
+volume of its thickness, clipped to the part. Skeletal lattices only (a
+sheet lattice's thin end is a negative thickness). Tests:
+`Tests/test_issue114_s4_lattice.py`.
 
-### S5 — Topology optimisation (L)
+### S5 — Topology optimisation (L) [x]
 
-SIMP density optimisation on the voxel grid (minimise compliance for a
-mass budget), with an overhang constraint from `Printability`; the density
-field becomes an SDF (level set, baked like the existing SDF cache) so the
-optimised part renders, combines with CSG and exports to STL.
+Done: `fluidform/physics/topology.py`. SIMP (p = 3) with a cone density
+filter, Heaviside projection with beta continuation, optimality criteria
+(move limit halved when the compliance two-cycles) and an optional overhang
+constraint: Langelaar's additive-manufacturing filter, layer by layer up a
+grid-axis build direction (45°), rather than `Printability`, so it has exact
+sensitivities. `keep`/`avoid` regions; loaded faces kept solid. The result
+becomes a shape through a 1-Lipschitz distance field of the filtered
+density's 0.5 level (cubic refinement, EDT, Gaussian), a `GridSDF`, so it
+renders, combines and exports. Tests: `Tests/test_issue114_s5_topology.py`
+(gradients against finite differences, the classic cantilever, overhangs).
 
-### S6 — In the panel (M)
+### S6 — In the panel (M) [x]
 
-A stress overlay in the viewport (like the overhang overlay), and a Build
-tab section to run an analysis and show peak stress, safety factor and
-deflection. Load-case editing stays in code at first.
+`show_stress(part, result)` (`fluidform.physics.view`) colours a part by von
+Mises stress or displacement, blue to red at the 99th percentile, the yield
+stress or a given value. It is a `VolumePaint` over the part, drawn the same
+way as a `get_material` override, so the renderer needs nothing new. The
+Build tab's Structure section lists the parts that have a `load_case`, runs
+the analysis at a chosen resolution, shows peak stress, safety factor and
+deflection, and toggles the overlay (red at yield). Load cases are still set
+in code. Suite `issue114_s6_overlay`.
 
 ---
 
@@ -579,10 +598,6 @@ filter / query) becomes available on the Python API.
 
 ### Phase 2 — Voxel bake path becomes primary (M) 🔧
 
-- **[ ] Narrow-band sparse `sdf_grid`** (M)
-  Replace dense grid with `ti.root.pointer` block-sparse tree.
-  Currently 256³ dense (64 MB). Sparse needed for 512³+.
-
 - **[x] Automatic grid invalidation** (S)
   `_grid_dirty` paired with `_bvh_dirty`. `sync_objects_to_gpu()` sets both.
   `_ensure_grid_clean()` rebakes lazily at the start of `render()`.
@@ -693,60 +708,19 @@ moving a slider or tweaking a material.
   the scene is stable for ≥ 1 frame. Flag: `_anim_mode` (bool, auto-set when
   `_scene_dirty` fires on ≥ 2 consecutive frames).
 
-### Phase 9 — Narrow-Band Sparse SDF Grid (M)
+### Phase 9 — Sparse SDF grid: not built
 
-> **Status: ⛔ Reverted** — commit `a1a52f8` ("fix(renderer): restore PBR shading
-> as default, drop sparse grid"), April 2026. Reason: `ti.root.pointer` SNodes
-> are unsupported on the Metal and CPU backends — the two backends this project
-> actually ships on. `SceneRenderer.py` currently has none of the fields this
-> section describes (`sdf_coarse`, `_narrow_band_world`, `_BLOCK_SIZE`,
-> `_sdf_block` — zero grep hits) and uses a plain dense
-> `ti.field(f32, shape=(256,256,256))` again. The checklist below is kept as a
-> historical record of what was tried; do not treat it as describing current
-> code. If sparse storage is revisited, it needs a mechanism that works on
-> Metal/CPU (e.g. a coarse dense occupancy mask alongside the dense field, or
-> CPU-side bounds-only baking), not a retry of the same SNode approach.
+The scene grid is dense: a 256³ float32 NumPy array in `GridStore` (64 MB), with an optional
+detail layer (`Scene.grid_detail`) that adds bricks of finer samples in the cells the surface
+crosses. A block-sparse grid was written on Taichi in April 2026 and reverted, because Taichi's
+pointer structures did not run on Metal; that reason went with Taichi, and the detail layer is
+already an index-plus-bricks structure addressed by hand in WGSL.
 
-Replace the dense `ti.field(f32, shape=(256,256,256))` (64 MB, fixed resolution)
-with a `ti.root.pointer` block-sparse layout. Only voxel blocks within the narrow
-band of the surface are allocated. Enables substantial memory reduction and cuts
-bake time by skipping empty space.
-
-- **[x] Block-sparse `sdf_grid`** (M)
-  Layout: `ti.root.pointer(ti.ijk, (32,32,32)).dense(ti.ijk, (8,8,8)).place(sdf_grid)`.
-  For 256³: 32³ pointer blocks × 8³ dense leaf = 256³ addressable cells. Blocks outside
-  the narrow band (`|SDF| ≥ _narrow_band_world`) are never activated.
-
-- **[x] Two-pass bake: coarse + narrow-band** (M)
-  `_bake_coarse_pass()`: 32³ = 32 768 BVH queries → `sdf_coarse` (dense 32³ block-centre
-  SDF). `_bake_narrow_band_pass(narrow_band)`: iterates 256³ via `ti.ndrange`, activates
-  and writes only cells where `|coarse_d| < narrow_band`. `_narrow_band_world` = 3 blocks
-  × 8 voxels × voxel_size (≈ 9 mm for a 100 mm build volume).
-
-- **[x] `sdf_coarse` fallback in `_safe_grid_fetch`** (S)
-  `ti.is_active(self._sdf_block, [bi, bj, bk])` gates the fine read; inactive blocks
-  return `sdf_coarse[bi, bj, bk]`. Prevents spurious zero-crossings at band edges
-  during trilinear sampling in `sample_sdf_grid`.
-
-- **[x] Boolean ops correctness** (M)
-  `_grid_bool_min/subtract/max` rewritten to use `ti.ndrange` (reaches cells active
-  in either grid). Coarse fallback applied to both self and other via `ti.is_active` /
-  `other_coarse` parameter, preserving sparsity in the result.
-
-- **[x] Pre-allocated `sdf_scratch`** (S)
-  Dense 256³ scratch field declared once in `__init__`; replaces three per-call
-  `ti.field(shape=grid_res)` allocations in `gaussian`, `mean`, `median` that leaked
-  memory on every operator call.
-
-- **[x] Benchmark gate** (S)
-  `bench_risc_voxel_path.py` extended with four Phase 9 tests: coarse-pass
-  population check, sparse activation ratio < 100%, `sdf_scratch` pre-allocation
-  assertion, and memory-estimate report showing actual MB reduction.
-
-- **[ ] 512³ grid option** (S) — deferred to Phase 10+
-  `_BLOCK_SIZE = 8`, `_n = 256` are Python-side constants; changing `_n = 512`
-  gives 512³ addressable cells at the same block granularity. A `grid_res`
-  constructor parameter can expose this when needed.
+A sparse grid is still not planned. Measured in December 2026: a dense grid is enough up to 512³ (512 MB); at 1024-equivalent pitch a block-sparse
+float16 grid would take 100–450 MB against 4 GiB dense, but sparsity saves a lattice only 4–5×,
+and the mesher, the checks and the grid edits would each need a sparse path. Build it only when
+a real part needs a pitch finer than 512-equivalent for export, and then by extending the detail
+layer's layout so the mesher and the checks can read it.
 
 ### Phase 10 — Adaptive LOD for Lattice Infills (M)
 
@@ -821,7 +795,7 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 > **Status: Complete.**  `Scene.freeze_fluid()` samples the metaball SDF
 > over a tight AABB and exports a watertight STL via marching cubes.
 
-- **[x] `scene.freeze_fluid(fluid, filename=None, resolution=128, bounds=None)`** (M)
+- **[x] `scene.freeze_fluid(fluid, path=None, resolution=128, bounds=None)`** (M)
   Evaluates `fluid.SDF(p)` (world-space metaball SDF) over a dense voxel
   grid, runs `skimage.measure.marching_cubes` at level 0.0, and returns a
   `trimesh.Trimesh`.  `bounds` defaults to particle AABB + `radius+0.5`.
@@ -928,11 +902,12 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   where `p_bsdf` is `_ggx_pdf` (metallic) or `_lambert_pdf` (diffuse).
   Zero overhead when disabled. See Phase 16 entry below.
 
-- **[ ] Volumetric scattering** (L) — deferred
-  Participating media (fog, glass interiors) via delta tracking.
+- **[x] Volumetric scattering** (L) — glass interiors (`set_medium`), free-flight sampling in a
+  homogeneous medium per object; see "RT mode: volumetric scattering".
 
-- **[ ] OIDN wrapper** (L) — deferred
-  Optional offline quality pass using OpenImageDenoise.
+- **[x] OIDN wrapper** (L) — done December 2026
+  `fluidform.denoise` (the `denoise` extra, `pyoidn`): `render_image(denoise=...)` and the viewer's
+  `rt_denoise`, guided by first-hit albedo and normal from the path kernel (`PathSession(aov=True)`).
 
 ### Phase 16 — Full NEE / MIS Integration (M) ✅
 
@@ -953,9 +928,8 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 - **[x] Tests** (S)
   `Tests/test_nee_mis.py` Section M (M1–M7). Registered as `nee_mis` suite.
 
-- **[ ] Area light NEE sampling** (L) — deferred to Phase 17
-  Sample random points on emissive scene objects; apply balance-heuristic
-  weight against BSDF PDF to prevent double-counting with the scatter path.
+- **[x] Area light NEE sampling** (L) — emissive objects in the WGSL path tracer: a uniform point in a
+  picked emitter's bounding box, power-heuristic MIS against the diffuse bounce (`emissive_nee` suite).
 
 ### Phase 17 — Baseline profiling (prerequisite for everything below) (S)
 
@@ -1014,30 +988,6 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   objects; Phase 21's bake-time cost only matters for interactive-editing
   responsiveness, not the steady-state render loop, so it stays lowest
   priority of the three.
-
----
-
-### Phase 18 — Correct Phase 9 documentation drift (S)
-
-> **Status: Planned.** Documentation-only; no code change.
-
-Phase 9 above is marked ✅ Implemented, but commit `a1a52f8` ("fix(renderer):
-restore PBR shading as default, drop sparse grid") reverted the
-`ti.root.pointer` block-sparse layout entirely — `SceneRenderer.py` today
-declares a plain dense `ti.field(f32, shape=(256,256,256))`
-(`SceneRenderer.py:827-834`), with an inline comment explaining why:
-`ti.root.pointer` SNodes aren't supported on Metal or CPU backends, which are
-real deployment targets here. Reintroducing sparse storage (even gated by
-backend) is **not** proposed as its own phase below — the only stated driver
-was a hypothetical 512³ grid, which remains deferred with no concrete need,
-so the maintenance cost of a second grid-storage code path (threaded through
-`sample_sdf_grid`, `_safe_grid_fetch`, and every boolean op) isn't justified
-yet. Revisit only if 512³ becomes an actual requirement.
-
-- **[ ] Amend Phase 9 status line** (S)
-  Replace "✅ Implemented — April 2026" with a note pointing at `a1a52f8` and
-  the Metal/CPU limitation, so future readers don't plan on top of sparse
-  storage that isn't there.
 
 ---
 
@@ -1169,8 +1119,7 @@ in the scene got re-sorted and re-split needlessly each frame too.
 
 `_bake_dense_pass` (`SceneRenderer.py:867-878`) runs a full BVH query for
 every one of 256³ = 16.7M cells on every bake, regardless of storage layout.
-Independent of grid storage (dense today, sparse-if-ever per Phase 18's
-note): bake a coarse 32³ pass first (32,768 BVH queries), then in the fine
+Independent of grid storage: bake a coarse 32³ pass first (32,768 BVH queries), then in the fine
 pass use each coarse cell's value to bound whether a fine cell can possibly
 be near the surface, skipping the exact query and writing a coarse-derived
 estimate when it can't be. Works on every backend and doesn't touch
@@ -1224,13 +1173,11 @@ here so they aren't silently forgotten, not because they're queued work.
   entirely in favour of a hardware BVH over non-empty voxels (RTX cores) with
   an analytic cubic solve per hit voxel. Doesn't port: Taichi doesn't expose
   hardware ray-tracing BVH acceleration (no RTX API surface), and FluidForm's
-  own sparse-grid attempt was already reverted once (Phase 18, see below) for
-  an unrelated backend-support reason. Would only become relevant alongside a
+  own sparse-grid attempt was reverted once (Phase 9). Would only become relevant alongside a
   from-scratch hardware-RT backend, which is a different project than this
   renderer today.
-- **Sparse/block-sparse SDF grid.** See Phase 18 — reverted once already for
-  a real backend-support reason; only worth reintroducing if 512³ becomes a
-  concrete requirement.
+- **Sparse/block-sparse SDF grid.** See Phase 9: only when a part needs a pitch finer than
+  512-equivalent for export.
 - **Cone/patch marching with patch interpolation** (#68 spike, Aug 2026).
   The survey's headline variant — march one representative ray per pixel
   patch and *interpolate* the rest — is a dead end for this renderer, and the
@@ -1304,12 +1251,17 @@ here so they aren't silently forgotten, not because they're queued work.
 - **[x] RT mode: denoiser** (M) — Phase 15. Temporal EMA denoiser.
 - **[x] Adaptive LOD for lattice infills** (M) — Phase 10. Period scaling at distance.
 
-- **[ ] RT mode: volumetric scattering** (L)
-  Fog / participating media for glass objects.
+- **[x] RT mode: volumetric scattering** (L) — `set_medium`: Beer-Lambert absorption, Henyey-Greenstein
+  scattering with next-event estimation, in the WGSL path tracer (Dec 2026).
 
-- **[ ] Displacement map support** (L)
-  Sample a texture/field to perturb surface normals or SDF.
-  Texture infrastructure now present via Phase 14 HDRI field — feasible.
+- **[x] Displacement map support** (L)
+  `GeometryObject.displace(pattern, depth, size, mapping)` moves the surface
+  along its normal by a height map (`fluidform.textures`: knurl, ribs,
+  hexagons, dimples, Voronoi, text, pictures), mapped planar, triplanar or
+  cylindrical. It is geometry (the `Displace` IR node, on NumPy and WGSL), so
+  it exports; near the surface the field is divided by a bound on the
+  texture's slope, so it stays a 1-Lipschitz lower bound on the distance.
+  Saved in scene files. Suite `displacement_maps`; manual page Surface Textures.
 
 ---
 

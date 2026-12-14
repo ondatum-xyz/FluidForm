@@ -22,7 +22,7 @@ rest of this page is the record as written.
 **Update (28 November 2026, 0.4.1 plus unreleased fixes):** what is left
 before the repository is made public is in "Before the repository goes
 public" below. Phases 1 to 3 are done; Phase 4 is done except the generated
-API reference and an examples gallery; Phase 5 (PyPI) has not started.
+API reference and an examples gallery; Phase 5 (PyPI) has not started. (Since done, apart from the owner's PyPI setup: see Phase 5.)
 
 **Update (30 November 2026, 0.4.2):** `Scene.grid_detail` is merged and
 0.4.2 is tagged. The history rewrite (author emails, the old orbit video) is
@@ -130,6 +130,47 @@ Things that are fine in an app but surprise someone importing the package.
    linked from the README) in a Keep a Changelog style keyed by version.
 
 ## Phase 5 — Release mechanics (S)
+
+**Status (6 December 2026):** the workflow is in `.github/workflows/release.yml`
+(issue #316). A `vX.Y.Z` tag builds the sdist and wheel once, smoke-tests the
+wheel on Linux, macOS and Windows (Python 3.11 and 3.14, no GPU), uploads to
+TestPyPI, installs from there, uploads to PyPI behind the `pypi` environment and
+creates the GitHub Release from the changelog section. Running it by hand is a
+dry run that stops after TestPyPI and uploads a development release,
+`X.Y.Z.devN` (N = run number x 100 + attempt), so TestPyPI never holds
+`X.Y.Z` before the tag uploads it (it refuses a version it already has, and
+PyPI waits for the TestPyPI install). The TestPyPI install downloads the wheel
+back and checks its SHA-256 against the one built in the same run. PyPI and the
+GitHub Release run only on a tag push, never on a manual run, even one started
+on a tag; every action is pinned to a commit SHA. `Tests/ci_release.py` checks the tag against
+`fluidform/__init__.py` and `Docs/CHANGELOG.md`; the `release` suite checks the
+workflow. Both names, `fluidform` on pypi.org and on test.pypi.org, were free
+on 6 December 2026.
+
+One-off setup, by the owner (needs the PyPI accounts):
+
+1. On pypi.org: Account → Publishing → add a pending publisher: PyPI project
+   `fluidform`, owner `ondatum-xyz`, repository `FluidForm`, workflow
+   `release.yml`, environment `pypi`. This reserves the name too.
+2. The same on test.pypi.org (a separate account), with environment `testpypi`.
+3. In the repository: Settings → Environments → create `testpypi` and `pypi`;
+   give `pypi` a required reviewer and limit it to `v*` tags (leave `testpypi`
+   open to main, where the dry run runs).
+
+Each release:
+
+1. Move "Unreleased" in `Docs/CHANGELOG.md` to `## X.Y.Z (date)` and set
+   `__version__` in `fluidform/__init__.py`, in one pull request.
+2. Optional dry run: Actions → Release → Run workflow on main. It uploads
+   `X.Y.Z.devN` to TestPyPI, not `X.Y.Z`, so step 3 can still upload
+   `X.Y.Z`; it never reaches PyPI. Repeat it as often as needed.
+3. Tag the merge: `git tag vX.Y.Z && git push origin vX.Y.Z`, then approve
+   the `pypi` deployment when the TestPyPI install has passed. If a job
+   after the TestPyPI upload fails, use "Re-run failed jobs", not "Re-run
+   all jobs": a full re-run rebuilds, and TestPyPI refuses `X.Y.Z` a second
+   time.
+
+The plan as written:
 
 1. **Versioning:** semantic versioning; 0.x while the API can still change.
    Bump `fluidform/__init__.py`, add a changelog section, tag `vX.Y.Z`.

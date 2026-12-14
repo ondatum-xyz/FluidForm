@@ -11,7 +11,10 @@ B4  STEP, analytic and tessellated: rebuild matches, and the hash leaves out
     the FILE_NAME line (the same scene written to two paths hashes alike)
 B5  What a record can't rebuild: a CustomSDF (scene files can't store
     one) and a grid edit are named, the record says rebuildable False, rebuild raises
-B6  record=False writes nothing; record="path" writes there
+B6  record=False writes nothing; record="path" writes there, and verify and
+    the command line find the files from there; no absolute paths stored
+B6b printed_only=True with an unprinted object: the record rebuilds the
+    same file (scene files keep the printed flag)
 B7  The command line: verify 0 on a match, 1 on a mismatch, 2 on bad usage
 B8  geometry_sha256 follows the geometry, not the camera
 
@@ -152,6 +155,36 @@ def test_switch():
     custom = TMP / "records" / "custom.json"
     MarchingCubes.export_sdf_to_stl(_scene(), str(TMP / "plain.stl"), resolution=24, record=str(custom))
     _assert(custom.exists(), "record=path writes there")
+    rec = json.loads(custom.read_text())
+    _assert(rec["files"][0]["path"] == "../plain.stl", "the file is stored relative to the record",
+            rec["files"][0]["path"])
+    _assert(br.verify(custom).ok, "verify finds the file from a record written elsewhere")
+    run = subprocess.run([sys.executable, "-m", "fluidform.build_record", "verify", str(custom)],
+                         cwd=ROOT, capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=ROOT))
+    _assert(run.returncode == 0, "the command line too", run.stdout[-200:])
+    _assert(br.rebuild(custom).ok, "rebuild matches")
+    sub = TMP / "nested"
+    sub.mkdir(exist_ok=True)
+    MarchingCubes.export_multi_material_stl(_scene(), str(sub / "multi"), resolution=24, record=True)
+    text = (sub / "multi.build.json").read_text()
+    rec = json.loads(text)
+    _assert(rec["export"]["base"] == "multi" and str(TMP) not in text and str(TMP.resolve()) not in text,
+            "no absolute path in the record", rec["export"]["base"])
+    _assert(br.verify(sub / "multi.build.json").ok, "multi-material: verify matches")
+
+
+def test_printed_only():
+    print("\nB6b printed_only with an unprinted object")
+    scene = _scene()
+    scene.objects[1].printed = False
+    path = TMP / "printed.stl"
+    MarchingCubes.export_sdf_to_stl(scene, str(path), resolution=40, printed_only=True, record=True)
+    rec_path = TMP / "printed.stl.build.json"
+    rec = json.loads(rec_path.read_text())
+    _assert(rec["rebuildable"] and rec["scene"]["objects"][1].get("printed") is False,
+            "the record keeps the printed flag")
+    _assert(br.verify(rec_path).ok, "verify matches")
+    _assert(br.rebuild(rec_path).ok, "rebuild matches byte for byte (the sphere left out again)")
 
 
 def test_cli():
@@ -177,7 +210,7 @@ def test_geometry_hash():
 
 if __name__ == "__main__":
     for t in (test_stl, test_tampered, test_multi, test_step, test_not_rebuildable, test_switch,
-              test_cli, test_geometry_hash):
+              test_printed_only, test_cli, test_geometry_hash):
         t()
     print()
     if _failures:

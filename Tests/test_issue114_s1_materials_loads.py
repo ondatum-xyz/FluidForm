@@ -14,7 +14,7 @@ quantities known in closed form.
 3  Pressure on a cylinder's end face totals p * pi r² within voxel error,
    pointing into the part; on a closed surface it cancels
 4  Gravity on a PLA cube is rho V g, downwards
-5  End to end: a Scene with two parts, SceneVoxelizer, densities from each
+5  End to end: a Scene with two parts, SceneVoxeliser, densities from each
    object's `mechanical`, a region given as a FluidForm object, and the
    arrays handed over as contiguous float32/int32 (solver_arrays)
 
@@ -164,16 +164,16 @@ def test_gravity():
 
 
 def test_end_to_end():
-    print("\n5  Scene -> SceneVoxelizer -> load case")
+    print("\n5  Scene -> SceneVoxeliser -> load case")
     from fluidform.scene_renderer import Scene
-    from fluidform.voxelizer import SceneVoxelizer
+    from fluidform.voxelizer import SceneVoxeliser
     beam = Box(center=as_vec([0.0, 0.0, 0.0]), bounds=as_vec([20.0, 3.0, 3.0]))
     beam.mechanical = PLA
     ball = Sphere(center=as_vec([22.0, 0.0, 0.0]), radius=4.0)
     ball.mechanical = SS316L
     sc = Scene(name="test_issue114", res=(32, 32), headless=True, objects=[beam, ball])
-    vox = SceneVoxelizer(sc, resolution=64)
-    vox.voxelize()
+    vox = SceneVoxeliser(sc, resolution=64)
+    vox.voxelise()
     grid = VoxelGrid.from_voxelizer(vox, sc.objects)
     dens = set(np.unique(grid.density[grid.solid]).round(3))
     _assert(dens == {PLA.density, SS316L.density}, "each part's voxels take its density", f"{dens}")

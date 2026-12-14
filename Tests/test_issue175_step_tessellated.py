@@ -48,7 +48,6 @@ from fluidform.step_writer import write_scene_step
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
-SKIP = "\033[33mSKIP\033[0m"
 
 _failures: list[str] = []
 # Low on purpose: OpenCascade's STEP import costs ~3 ms per face, so the
@@ -122,7 +121,7 @@ def test_shelled_box():
     _assert(text.startswith("ISO-10303-21") and "BREP_WITH_VOIDS" in text and "ADVANCED_FACE" in text,
             "a STEP file of tessellated solids, with a void")
     if not HAVE_OCP:
-        print(f"  {SKIP}  OpenCascade read-back (OCP not installed)")
+        print(f"  [SKIP] OpenCascade read-back (OCP not installed)")
         return
     mesh = MarchingCubes.mesh_scene(s, RES)
     solids, shells, valid, vol = _occ(path)
@@ -138,7 +137,7 @@ def test_csg_default_path():
     path = os.path.join(tempfile.mkdtemp(), "csg.step")
     _assert(s.export_step(path, resolution=RES) is True, "export_step returns True")
     if not HAVE_OCP:
-        print(f"  {SKIP}  OpenCascade read-back (OCP not installed)")
+        print(f"  [SKIP] OpenCascade read-back (OCP not installed)")
         return
     mesh = MarchingCubes.mesh_scene(s, RES)
     solids, _, valid, vol = _occ(path)
@@ -155,7 +154,7 @@ def test_units_millimetres():
     _assert("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))" in text,
             "length unit declared as SI millimetre")
     if not HAVE_OCP:
-        print(f"  {SKIP}  OpenCascade read-back (OCP not installed)")
+        print(f"  [SKIP] OpenCascade read-back (OCP not installed)")
         return
     _, _, valid, vol = _occ(path)
     _assert(valid and abs(vol - 1000.0) < 1e-6, "a 10 mm cube reads back as 1000 mm^3 (was 1e12)",

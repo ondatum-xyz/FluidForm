@@ -34,10 +34,10 @@ def _trees(scene, only=None):
 
 def grid_values(grid, gmin, gmax, pts, detail=None):
     """The renderer's grid lookup on NumPy: the baked ``grid`` (an (n, n, n)
-    array over the box ``gmin..gmax``) at each row of ``pts``, smoothstep-
-    trilinear inside the box, the distance to the box (+ 0.1) outside it, and
-    100 for a neighbour fetched past the last index (as the WGSL
-    ``scene_grid_fetch``). With ``detail`` (a ``grid_store.GridDetail``) a
+    array over the box ``gmin..gmax``) at each row of ``pts``, trilinear
+    inside the box (a point on a top face in the last cell, so every sample
+    read is in the grid), the distance to the box (+ 0.1) outside it (as
+    the WGSL ``sample_scene_grid``). With ``detail`` (a ``grid_store.GridDetail``) a
     point in a cell that has a brick is plain trilinear in the brick."""
     gmin = np.asarray(gmin, np.float64)
     gmax = np.asarray(gmax, np.float64)
@@ -49,9 +49,8 @@ def grid_values(grid, gmin, gmax, pts, detail=None):
     out[~inside] = np.linalg.norm(np.maximum(q, 0.0), axis=1) + 0.1
     p = pts[inside]
     gp = (p - gmin) / (gmax - gmin) * (res - 1.0)
-    base = np.floor(gp)
-    f = gp - base
-    f = (f * f * (3.0 - 2.0 * f)).astype(np.float32)
+    base = np.clip(np.floor(gp), 0.0, res - 2.0)
+    f = (gp - base).astype(np.float32)
     b = base.astype(np.int64)
 
     def fetch(di, dj, dk):
@@ -92,18 +91,23 @@ def _grid_values(scene, pts):
                        np.asarray(scene.grid_bounds_max, np.float32), pts, scene.grid_store.detail)
 
 
-# Points per evaluation chunk: bounds the NumPy path's temporaries (a 256^3 bake is 16.7M points).
+# Points per evaluation chunk when NumPy runs unthreaded: bounds its temporaries (a 256^3 bake is
+# 16.7M points). Threaded, cpu_parallel.CHUNK applies.
 _CHUNK = 1 << 20
 
 
-def _evaluate_points(scene, trees, idx, pts, backend, with_ids, reach=None):
+def _evaluate_points(scene, trees, idx, pts, backend, with_ids, reach=None, rows=None):
     """(distance, ids) of the objects' union at ``pts`` (n, 3): float32 distances
     (1e10 with no objects) and, with ``with_ids``, the index in ``scene.objects`` of the
-    object with the lowest value (-1 where none). ``reach``: an object with a finite
+    object with the lowest value (-1 where none; None without ``with_ids``). ``reach``: an object with a finite
     box is evaluated only at the points within this of the box, and is absent (1e10)
-    at the others: for points known to be nearer than ``reach`` to the union."""
-    d = np.full(len(pts), 1e10, np.float32)
-    ids = np.full(len(pts), -1, np.int32)
+    at the others: for points known to be nearer than ``reach`` to the union.
+
+    On NumPy the points are evaluated in chunks on ``cpu_parallel``'s thread pool
+    (bitwise the same result), unless a tree holds user code that hasn't opted in.
+
+    With ``rows``, ``pts`` is a ``range`` of point numbers and ``rows(r)`` makes the
+    points of a sub-range: each chunk builds its own, so the whole array never exists."""
     evaluate = None
     if backend == "wgsl" or (backend == "auto" and len(pts) >= _WGSL_MIN_SAMPLES):
         try:
@@ -117,14 +121,34 @@ def _evaluate_points(scene, trees, idx, pts, backend, with_ids, reach=None):
             if backend == "wgsl":
                 raise
     if evaluate is None:
+        from . import cpu_parallel
         from .ir import numpy_eval
         evaluate = lambda t, q: numpy_eval.evaluate(t, q)
+        boxes = _boxes(trees, reach)       # once, not per chunk
+        run = lambda q: _union_at(trees, idx, q if rows is None else rows(q), evaluate, with_ids, reach, boxes)
+        if not with_ids:                    # one output, so no ids array is joined
+            d = cpu_parallel.map_rows(lambda q: run(q)[0], pts, cpu_parallel.thread_safe(trees),
+                                      serial_chunk=_CHUNK)
+            return d, None
+        return cpu_parallel.map_rows(run, pts, cpu_parallel.thread_safe(trees), serial_chunk=_CHUNK)
+    return _union_at(trees, idx, pts if rows is None else rows(pts), evaluate, with_ids, reach, _boxes(trees, reach))
+
+
+def _boxes(trees, reach):
+    """Each tree's finite box (None: unbounded), or all None without ``reach``."""
+    if reach is None:
+        return [None] * len(trees)
+    from .ir import analysis
+    return [analysis.finite_bounds(t) for t in trees]
+
+
+def _union_at(trees, idx, pts, evaluate, with_ids, reach, boxes):
+    """``_evaluate_points`` with ``evaluate(tree, points)`` the per-object evaluator
+    and ``boxes`` from ``_boxes`` (ids None without ``with_ids``)."""
+    d = np.full(len(pts), 1e10, np.float32)
+    ids = np.full(len(pts), -1, np.int32) if with_ids else None
     span = None
-    for t, i in zip(trees, idx):
-        box = None
-        if reach is not None:
-            from .ir import analysis
-            box = analysis.finite_bounds(t)
+    for t, i, box in zip(trees, idx, boxes):
         if box is not None:
             lo, hi = np.asarray(box[0], np.float64) - reach, np.asarray(box[1], np.float64) + reach
             if span is None:
@@ -159,31 +183,73 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rend
     """The scene's SDF on the grid ``origin + (i, j, k) * step``: the objects'
     union, or with ``rendered=True`` the field as the renderer marches it,
     which includes the baked grid's edits (offset, shell, smoothen,
-    booleans): the grid when the cache is on, min()ed with the objects'
-    union when there are non-bakeable objects (or instead of the grid, with
-    the cache off). With ``with_ids`` also the index in ``scene.objects`` of
+    booleans): the grid when the cache is on, min()ed with the union of the
+    objects the grid doesn't hold (``Scene.analytic_objects``), or the
+    objects' union instead of the grid with the cache off. With ``with_ids`` also the index in ``scene.objects`` of
     the object with the lowest value at each sample (-1 where there is
     none); returns ``(distance, ids)``. ``only``: the indices in
     ``scene.objects`` to sample (their union; references included), instead
     of every enabled object."""
     use_grid = rendered and scene.has_grid_edits
     cache = bool(int(scene.use_sdf_cache))
-    analytic = not use_grid or scene.has_analytic_objects or not cache
-    trees, idx = _trees(scene, only) if (analytic or with_ids) else ([], [])
+    beside = None        # with the grid: only the objects it doesn't hold
+    if use_grid and cache and only is None:
+        beside = [i for i in scene.analytic_objects()
+                  if getattr(scene.objects[i], "enabled", True) and not isinstance(scene.objects[i], References)]
+    analytic = not (use_grid and cache) or bool(beside)
+    if with_ids or beside is None:
+        trees, idx = _trees(scene, only)
+    else:
+        trees, idx = _trees(scene, beside) if beside else ([], [])
     nx, ny, nz = (int(s) for s in shape)
+    total = nx * ny * nz
     o = np.asarray(origin, np.float64)
     st = np.asarray(step, np.float64)
-    ijk = np.stack(np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nz), indexing="ij"), -1)
-    pts = o + ijk.reshape(-1, 3) * st
-    d = np.full(len(pts), 1e10, np.float32)
-    ids = np.full(len(pts), -1, np.int32)
-    if with_ids or analytic:
-        for lo in range(0, len(pts), _CHUNK):
-            d[lo:lo + _CHUNK], ids[lo:lo + _CHUNK] = _evaluate_points(
-                scene, trees, idx, pts[lo:lo + _CHUNK], backend, with_ids)
+
+    def rows(r):
+        """The grid points numbered ``r`` (a range; C order, as the result is reshaped)."""
+        i, rem = np.divmod(np.arange(r.start, r.stop), ny * nz)
+        j, k = np.divmod(rem, nz)
+        return o + np.stack([i, j, k], axis=1) * st
+
+    if (with_ids or analytic) and trees:
+        if _grid_on_gpu(backend, total):
+            # The points are made on the GPU and the union stays there: see wgsl_run.sample_grid_union.
+            from .ir import wgsl_run
+            d, ids = wgsl_run.sample_grid_union(trees, idx, o, st, (nx, ny, nz), with_ids)
+            if not with_ids:
+                ids = None
+        else:
+            # Chunked inside (in parallel on NumPy, in _CHUNK-point pieces otherwise), and each
+            # chunk makes its own points: all of them at once are 48 bytes a sample, 6 GB at 512^3.
+            d, ids = _evaluate_points(scene, trees, idx, range(total), backend, with_ids, rows=rows)
         if not analytic:
             d[:] = 1e10      # only the ids were wanted
+        elif beside is not None and with_ids:
+            # The ids came from every object; the distance beside the grid is only
+            # that of the objects the grid doesn't hold.
+            d = sample_grid(scene, origin, step, shape, backend, only=beside).reshape(-1)
+    else:
+        d, ids = np.full(total, 1e10, np.float32), None
+    if with_ids and ids is None:
+        ids = np.full(total, -1, np.int32)
     if use_grid and cache:
-        d = np.minimum(d, _grid_values(scene, pts))
+        for lo in range(0, total, _CHUNK):
+            r = range(lo, min(lo + _CHUNK, total))
+            d[lo:r.stop] = np.minimum(d[lo:r.stop], _grid_values(scene, rows(r)))
     d = d.reshape(nx, ny, nz)
     return (d, ids.reshape(nx, ny, nz)) if with_ids else d
+
+
+def _grid_on_gpu(backend, total):
+    """Whether :func:`sample_grid` samples the objects with ``wgsl_run.sample_grid_union``:
+    the ``wgsl`` backend, or ``auto`` with an adapter and at least ``_WGSL_MIN_SAMPLES`` cells."""
+    if backend == "numpy" or (backend == "auto" and total < _WGSL_MIN_SAMPLES):
+        return False
+    try:
+        from .ir import wgsl_run
+        return wgsl_run.available()
+    except Exception:
+        if backend == "wgsl":
+            raise
+        return False

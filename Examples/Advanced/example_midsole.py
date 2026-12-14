@@ -503,7 +503,7 @@ def build_midsole_scene(*, res=(1280, 720), show_controls=False, headless=False,
     # From the lateral side and a little in front, where the open lattice (or the cut) shows.
     camera = Camera(pos=(cx + 240.0, 105.0, cz + 140.0), target=(cx, 14.0, cz + 10.0))
     return Scene(name="Graded Lattice Midsole", res=res, camera=camera, build_volume=build_volume,
-                 theme=theme, show_controls=show_controls, objects=[sole], rt_enabled=False,
+                 theme=theme, show_controls=show_controls, objects=[sole],
                  headless=headless)
 
 
