@@ -149,6 +149,19 @@ part = result.to_object(color=(0.85, 0.42, 0.18))
 | `build_direction` | `"+z"`, `"-y"`, `(0, 0, 1)` and so on. When given, every voxel rests on one below it within 45°, so the part prints without supports (Langelaar's overhang filter). The space should reach the build plate. |
 | `iterations`, `tol` | At most this many updates. It stops early when the design stops changing. |
 | `callback` | `callback(iteration, density, info)`, called after each update. |
+| `weights` | With a list of load cases in place of `case`: the weight of each case's compliance in the objective (default: all 1). |
+
+### Several load cases
+
+Pass a list of `LoadCase`s and the objective becomes the weighted sum of their compliances, so a part is designed for every case at once. Compliances in different cases can differ by orders of magnitude, so weight them. `case_weights(space, cases, material)` gives 1 / each case's compliance on the filled space, which balances the cases against each other. To match an existing part's stiffness case by case, use 1 / that part's compliance in each case instead (`analyse(part, c).compliance`). `history` then also records each case's compliance, and the result carries `cases` and `weights`.
+
+```python
+from fluidform.physics import case_weights, optimise_topology
+
+cases = [lift, side_load, twist]
+w = case_weights(space, cases, PLA, cell=2.0)
+result = optimise_topology(space, cases, PLA, volume_fraction=0.2, cell=2.0, weights=w)
+```
 
 The result is a `TopologyResult`:
 
@@ -158,6 +171,9 @@ The result is a `TopologyResult`:
 | `history` | Per iteration: compliance, volume and change. |
 | `fea` | The last analysis. |
 | `to_object(iso=0.5, smooth=0.25)` | The design as a shape: a distance field of the density's 0.5 level, on a grid up to four times finer than the voxels. It renders, combines with CSG and exports. `smooth=0.75` takes out the voxel-scale ripples on the surface for a cleaner render, but it rounds corners and thins walls under about four voxels thick. |
+| `to_object(one_piece=True, printable=True)` | Clean-ups for a part to be made. `one_piece` keeps only the largest piece, since a grey density's level set can leave specks that carry nothing. `printable` needs a `build_direction`: it hangs a 45° cone under each overhang that the surface between voxel centres still has, and it only adds material. `distance()` takes the same arguments. |
+
+`Examples/Advanced/example_generative_bracket.py` uses all of this. It designs a printed engine bracket for four load cases on a half model, then compares it with a machined one.
 
 On the test cantilever (40% of a 2:1 plate), the design is about 17% less compliant than the same material spread evenly through the space. A design printable without supports is usually somewhat less stiff than an unconstrained one: on the same cantilever it is about 24% more compliant.
 
