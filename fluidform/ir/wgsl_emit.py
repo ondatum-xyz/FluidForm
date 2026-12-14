@@ -150,7 +150,6 @@ fn ir_soft_abs(x: f32, e: f32) -> f32 {
 }
 """ + HELPERS + "\n// Generated from fluidform.ir.formulas (formula.wgsl_library)\n" + F.wgsl_library()
 
-_AXIS = "xyz"
 
 
 def _cloud_key(node):
@@ -542,53 +541,6 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
             body.append("    return d;")
         out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
         return name, end
-    if t is n.Twist:
-        child, end = _emit(node.child, o + 4, counter, out, prefix)
-        ax = node.axis
-        i, j = [c for c in range(3) if c != ax]
-        u, v = _AXIS[i], _AXIS[j]
-        # q[i] = c*r[i] - s*r[j]; q[j] = s*r[i] + c*r[j] (GeometryObject.twist)
-        q = ["r.x", "r.y", "r.z"]
-        q[i] = f"cs * r.{u} - sn * r.{v}"
-        q[j] = f"sn * r.{u} + cs * r.{v}"
-        out.append(f"{sig} {{\n"
-                   f"    let c = {_vec3(o + 1)};\n"
-                   f"    let r = p - c;\n"
-                   f"    let a = {_p(o)} * r.{_AXIS[ax]};\n"
-                   f"    let cs = cos(a);\n"
-                   f"    let sn = sin(a);\n"
-                   f"    return {child}(vec3<f32>({q[0]}, {q[1]}, {q[2]}) + c, b);\n"
-                   f"}}\n")
-        return name, end
-    if t is n.Shear:
-        child, end = _emit(node.child, o + 9, counter, out, prefix)
-        out.append(f"{sig} {{\n"
-                   f"    let c = {_vec3(o + 6)};\n"
-                   f"    let r = p - c;\n"
-                   f"    let q = vec3<f32>(r.x + r.y * {_p(o)} + r.z * {_p(o + 1)},\n"
-                   f"                      r.y + r.x * {_p(o + 2)} + r.z * {_p(o + 3)},\n"
-                   f"                      r.z + r.x * {_p(o + 4)} + r.y * {_p(o + 5)});\n"
-                   f"    return {child}(q + c, b);\n"
-                   f"}}\n")
-        return name, end
-    if t is n.Bend:
-        child, end = _emit(node.child, o + 4, counter, out, prefix)
-        out.append(f"{sig} {{\n"
-                   f"    let c = {_vec3(o + 1)};\n"
-                   f"    let q = p - c;\n"
-                   f"    let k = {_p(o)};\n"
-                   f"    var qq = q;\n"
-                   f"    var fac = 1.0;\n"
-                   f"    if (abs(k) > 1e-6) {{\n"
-                   f"        let s = select(-1.0, 1.0, k > 0.0);\n"
-                   f"        let vy = q.y - 1.0 / k;\n"
-                   f"        let r = sqrt(q.x * q.x + vy * vy);\n"
-                   f"        qq = vec3<f32>(atan2(q.x, -s * vy) / abs(k), 1.0 / k - s * r, q.z);\n"
-                   f"        fac = clamp(r * abs(k), 0.25, 1.0);\n"
-                   f"    }}\n"
-                   f"    return {child}(qq + c, b) * fac;\n"
-                   f"}}\n")
-        return name, end
     if t is n.Finish:
         # numpy_eval._finish, branch for branch: see it for why each term is
         # continuous (the field must stay Lipschitz for the tracer).
@@ -738,57 +690,6 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
         return name, end
     if t is n.Displace:
         return _emit_displace(node, o, counter, out, prefix, name, sig)
-    if t is n.Tile:
-        child, end = _emit(node.child, o + 6, counter, out, prefix)
-        body = ["    var q = p;"]
-        for i, ax in enumerate("xyz"):
-            per, half = _p(o + i), _p(o + 3 + i)
-            body.append(f"    if ({per} > 0.0) {{\n"
-                        f"        var r = 0.0;\n"
-                        f"        if ({half} >= 0.0) {{\n"
-                        f"            let t = p.{ax} / {per};\n"
-                        f"            r = t - clamp(ir_round(t), floor(-{half}), floor({half}));\n"
-                        f"        }} else {{\n"
-                        f"            let t = p.{ax} / {per} + 0.5;\n"
-                        f"            r = (t - floor(t)) - 0.5;\n"
-                        f"        }}\n"
-                        f"        q.{ax} = r * {per};\n"
-                        f"    }}")
-        out.append(f"{sig} {{\n" + "\n".join(body) + f"\n    return {child}(q, b);\n}}\n")
-        return name, end
-    if t is n.PatternLinear:
-        child, end = _emit(node.child, o + 5, counter, out, prefix)
-        out.append(f"{sig} {{\n"
-                   f"    let d = normalize({_vec3(o)});\n"
-                   f"    let sp = {_p(o + 3)};\n"
-                   f"    let c = {_p(o + 4)};\n"
-                   f"    let idx = clamp(ir_round(dot(p, d) / sp), floor(-(c - 1.0) / 2.0), floor((c - 1.0) / 2.0));\n"
-                   f"    return {child}(p - d * (idx * sp), b);\n"
-                   f"}}\n")
-        return name, end
-    if t is n.PatternGrid:
-        child, end = _emit(node.child, o + 6, counter, out, prefix)
-        out.append(f"{sig} {{\n"
-                   f"    let sp = {_vec3(o)};\n"
-                   f"    let lim = ({_vec3(o + 3)} - vec3<f32>(1.0)) / 2.0;\n"
-                   f"    let idx = clamp(vec3<f32>(ir_round(p.x / sp.x), ir_round(p.y / sp.y), ir_round(p.z / sp.z)), floor(-lim), floor(lim));\n"
-                   f"    return {child}(p - sp * idx, b);\n"
-                   f"}}\n")
-        return name, end
-    if t is n.PatternCircular:
-        child, end = _emit(node.child, o + 1, counter, out, prefix)
-        out.append(f"{sig} {{\n"
-                   f"    let r = sqrt(p.x * p.x + p.z * p.z);\n"
-                   f"    let sector = 6.283185307179586 / {_p(o)};\n"
-                   f"    var a = atan2(p.z, p.x);\n"
-                   f"    a = a - floor(a / sector + 0.5) * sector;\n"
-                   f"    return {child}(vec3<f32>(r * cos(a), p.y, r * sin(a)), b);\n"
-                   f"}}\n")
-        return name, end
-    if t is n.Shell:
-        child, end = _emit(node.child, o + 1, counter, out, prefix)
-        out.append(f"{sig} {{ return abs({child}(p, b)) - {_p(o)}; }}\n")
-        return name, end
     if t in _BLEND:
         fa, mid = _emit(node.a, o + 1, counter, out, prefix)
         fb, end = _emit(node.b, mid, counter, out, prefix)

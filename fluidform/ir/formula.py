@@ -474,7 +474,9 @@ class Formula:
     ``kind`` is ``"leaf"``, ``"blend"``, ``"map"``, ``"map_scale"``, ``"unary"``
     or ``"helper"``. ``static`` is the node class's ``STATIC`` field names; when
     there are any, the formula is in static mode (traced per node, see
-    :meth:`node_wgsl`) and has no library function."""
+    :meth:`node_wgsl`) and has no library function. So is a formula with a
+    parameter wider than a vec4 (``per_node``): the parameter arrives as a tuple
+    of scalars (``k[0]`` ...), which a WGSL function could not take as one argument."""
 
     def __init__(self, fn, wgsl_name, kind, arg_types, node=None):
         self.fn, self.name, self.kind, self.node = fn, wgsl_name, kind, node
@@ -488,6 +490,8 @@ class Formula:
             self._sizes = sizes
             self._vec = tuple(s > 1 for s in sizes)
             self.static = tuple(node.STATIC)
+        #: traced per node (static mode): STATIC fields, or a parameter too wide for one WGSL argument
+        self.per_node = node is not None and (bool(self.static) or builtins.any(s not in _PARAM_TY for s in self._sizes))
         self._node_cache: dict[tuple, str] = {}
 
     def __call__(self, *args):
@@ -499,7 +503,10 @@ class Formula:
         out = []
         for name, is_vec in zip(self._params, self._vec):
             v = getattr(node, name)
-            out.append(NVec(float(x) for x in v) if is_vec else float(v))
+            if is_vec and len(v) not in _PARAM_TY:
+                out.append(tuple(float(x) for x in v))
+            else:
+                out.append(NVec(float(x) for x in v) if is_vec else float(v))
         return out
 
     def numpy_leaf(self, node, p):
@@ -538,7 +545,7 @@ class Formula:
     # -- WGSL
     def wgsl(self) -> str:
         """The library function (library mode only)."""
-        if self.static:
+        if self.per_node:
             raise TypeError(f"{self.name} is in static mode: it is traced per node (node_wgsl)")
         if self._wgsl is None:
             self._wgsl = emit_wgsl(self, self.arg_types)
@@ -560,7 +567,10 @@ class Formula:
         def body(p):
             args, slot = [], 0
             for size in self._sizes:
-                args.append(_mk("param", _PARAM_TY[size], (), (slot, size)))
+                if size in _PARAM_TY:
+                    args.append(_mk("param", _PARAM_TY[size], (), (slot, size)))
+                else:   # wider than a vec4: a tuple of scalars
+                    args.append(tuple(_mk("param", "f32", (), (slot + i, 1)) for i in range(size)))
                 slot += size
             return self._compose(p, args + list(statics),
                                  lambda i, q: _mk("child", "f32", (_lift(q),), i))
@@ -595,7 +605,7 @@ def node_formula(node_cls):
 def _register(f: Formula):
     if f.name in FUNCTIONS or builtins.any(g.name == f.name for g in STATIC_NODES.values()):
         raise ValueError(f"WGSL function {f.name} defined twice")
-    if f.static:
+    if f.per_node:
         STATIC_NODES[f.node] = f
     else:
         FUNCTIONS[f.name] = f
@@ -618,9 +628,9 @@ def _node_kind(kind, registry, lead, node_cls, wgsl_name):
             raise TypeError(f"{fn.__name__}: wants ({', '.join(want)})"
                             + (" (the static fields last, by those names)" if static else ""))
         tys = [(nm, ty) for nm, (_, ty) in zip(names, lead)]
-        tys += [(a, _PARAM_TY[s]) for a, (_, s) in zip(names[len(lead):len(lead) + n_par], node_cls.PARAMS)]
+        tys += [(a, _PARAM_TY.get(s)) for a, (_, s) in zip(names[len(lead):len(lead) + n_par], node_cls.PARAMS)]
         f = _register(Formula(fn, wgsl_name, kind, tys, node_cls))
-        if not f.static:
+        if not f.per_node:
             registry[node_cls] = f
         return f
     return deco

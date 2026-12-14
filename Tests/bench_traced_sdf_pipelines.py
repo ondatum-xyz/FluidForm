@@ -27,6 +27,18 @@ trees = [
     T(n.Union(n.RoundCone(0.5, 0.2, 1.0), n.Cone(0.5, 0.2, 1.0), 0.1), (-6, 0, 0)),
     T(n.Subtract(n.Pyramid(1.0, 1.0), n.HexPrism(0.3, 2.0), 0.0), (-6, 0, 3)),
     T(n.Union(n.Octahedron(0.6), n.CutSphere(0.6, 0.2), 0.0), (-6, 0, -3)),
+    # E2.3: lattices cut to a sphere (two Gyroids differing only in parameters share a group)
+    T(n.Intersect(n.Sphere(0.9), n.Gyroid(0.6, 0.2), 0.0), (0, 0, 6)),
+    T(n.Intersect(n.Sphere(0.8), n.Gyroid(0.5, 0.15), 0.0), (3, 0, 6)),
+    T(n.Intersect(n.Sphere(0.9), n.SchwarzD(0.7, 0.2, True, False, 1), 0.0), (-3, 0, 6)),
+    T(n.Intersect(n.Sphere(0.9), n.GridLattice(0.5, 0.05, 2, 0), 0.0), (6, 0, 6)),
+    T(n.Intersect(n.Sphere(0.9), n.CurvilinearGyroid(0.6, 0.2, 6.0, 5.0, 0.3, 0.3, 0.45, 0.25, 7), 0.0), (-6, 0, 6)),
+    # E2.4: domain operators
+    T(n.Twist(n.Box((0.3, 0.8, 0.3)), 1.5, (0.0, 0.0, 0.0), 1), (0, 0, -6)),
+    T(n.Bend(n.Shear(n.Box((0.9, 0.15, 0.3)), (0.0, 0.0, 0.3, 0.0, 0.0, 0.0)), 0.6), (3, 0, -6)),
+    T(n.Shell(n.PatternCircular(n.Transform(n.Sphere(0.2), (0.6, 0.0, 0.0)), 6.0), 0.02), (-3, 0, -6)),
+    T(n.PatternGrid(n.PatternLinear(n.Tile(n.Sphere(0.08), (0.0, 0.25, 0.0), (0.0, 1.0, 0.0)),
+                                    (1.0, 0.0, 0.0), 0.25, 3.0), (1.0, 1.0, 0.25), (1.0, 1.0, 3.0)), (6, 0, -6)),
 ]
 dev = wgsl_run._get_device()
 sources = []

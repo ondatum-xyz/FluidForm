@@ -10,8 +10,9 @@ so the reference values are unchanged.
 from __future__ import annotations
 
 from . import nodes as n
-from .formula import (abs, acos, atan2, blend, clamp, cos, cross, dot, floor, fract, helper, leaf, length, max,
-                      min, mix, point_map, select, sin, sqrt, vec2, vec3, vec4)
+from .formula import (abs, acos, atan2, blend, clamp, cos, cross, dot, floor, fract, helper, ir_round, leaf,
+                      length, map_scale, max, min, mix, normalize, point_map, select, sin, sqrt, unary, vec2,
+                      vec3, vec4)
 
 TWO_PI = 6.283185307179586
 PI = 3.141592653589793
@@ -276,7 +277,99 @@ def transform(p, center, quat):
     return rotate(p - center, vec4(-quat.xyz, quat.w))
 
 
+@point_map(n.Shear, "ir_shear")
+def shear(p, k, pivot):
+    """GeometryObject.apply_shear: axis a moves by k_ab times coordinate b, about ``pivot``.
+    ``k`` is (k_xy, k_xz, k_yx, k_yz, k_zx, k_zy)."""
+    r = p - pivot
+    return vec3(r.x + r.y * k[0] + r.z * k[1],
+                r.y + r.x * k[2] + r.z * k[3],
+                r.z + r.x * k[4] + r.y * k[5]) + pivot
+
+
+@map_scale(n.Bend, "ir_bend")
+def bend(p, k, pivot):
+    """GeometryObject.bend and bend_lipschitz: the straight-space point and the
+    distance rescale ``clamp(r * |k|, 0.25, 1)``. A branch per side, so NumPy
+    never divides by ``k = 0``."""
+    q = p - pivot
+    on = abs(k) > 1e-6
+
+    def radius():
+        vy = q.y - 1.0 / k
+        return sqrt(q.x * q.x + vy * vy)
+
+    def bent():
+        s = select(-1.0, 1.0, k > 0.0)
+        return vec3(atan2(q.x, -s * (q.y - 1.0 / k)) / abs(k), 1.0 / k - s * radius(), q.z)
+    return select(q, bent, on) + pivot, select(1.0, lambda: clamp(radius() * abs(k), 0.25, 1.0), on)
+
+
+def _tile_axis(x, per, half):
+    """One axis of Tile: ``x`` folded into its cell (``half`` copies each side, or all if < 0)."""
+    def finite():
+        t = x / per
+        return t - clamp(ir_round(t), floor(-half), floor(half))
+
+    def infinite():
+        t = x / per + 0.5
+        return (t - floor(t)) - 0.5
+    return select(x, lambda: select(infinite, finite, half >= 0.0) * per, per > 0.0)
+
+
+@point_map(n.Tile, "ir_tile")
+def tile(p, period, half):
+    """GeometryObject.tile: domain repetition per axis (``period`` 0 leaves the axis alone)."""
+    return vec3(_tile_axis(p.x, period.x, half.x), _tile_axis(p.y, period.y, half.y),
+                _tile_axis(p.z, period.z, half.z))
+
+
+@point_map(n.PatternLinear, "ir_pattern_linear")
+def pattern_linear(p, direction, spacing, count):
+    """``count`` copies ``spacing`` apart along ``direction``: the point in the nearest copy."""
+    d = normalize(direction)
+    lim = (count - 1.0) / 2.0
+    idx = clamp(ir_round(dot(p, d) / spacing), floor(-lim), floor(lim))
+    return p - d * (idx * spacing)
+
+
+@point_map(n.PatternGrid, "ir_pattern_grid")
+def pattern_grid(p, spacing, count):
+    """A finite rectangular grid of copies (whole copies for an even count too)."""
+    lim = (count - 1.0) / 2.0
+    idx = clamp(ir_round(p / spacing), floor(-lim), floor(lim))
+    return p - spacing * idx
+
+
+@point_map(n.PatternCircular, "ir_pattern_circular")
+def pattern_circular(p, count):
+    """``count`` copies around the Y axis: the point turned into the first sector."""
+    r = length(p.xz)
+    sector = TWO_PI / count
+    a = atan2(p.z, p.x)
+    a = a - floor(a / sector + 0.5) * sector
+    return vec3(r * cos(a), p.y, r * sin(a))
+
+
+@unary(n.Shell, "ir_shell")
+def shell(d, half):
+    """``|d| - half``: as_surface (half = 0) and thicken (half = t / 2)."""
+    return abs(d) - half
+
+
 # --- static mode: traced per node, the STATIC fields baked in as Python values --------
+
+@point_map(n.Twist, "ir_twist")
+def twist(p, k, pivot, axis):
+    """GeometryObject.apply_twist: the plane normal to ``axis`` (static) turned
+    by ``k`` radians per unit along it, about ``pivot``."""
+    r = p - pivot
+    q = [r.x, r.y, r.z]
+    i, j = [c for c in range(3) if c != axis]
+    a = k * q[axis]
+    cs, sn = cos(a), sin(a)
+    q[i], q[j] = cs * q[i] - sn * q[j], sn * q[i] + cs * q[j]
+    return vec3(*q) + pivot
 
 @leaf(n.Thread, "ir_sd_thread")
 def thread(p, major_r, half_len, pitch, taper, depth, external):

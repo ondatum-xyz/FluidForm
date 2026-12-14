@@ -7,8 +7,6 @@ them.
 """
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from . import formula as F
@@ -50,12 +48,6 @@ def _rotate(v, q):
 # square roots in the unused side are silenced) ---
 
 
-
-
-
-
-
-
 def _trilinear(arr, base, frac):
     hi = np.array(arr.shape) - 2
     b = np.clip(base, 0, hi)
@@ -95,8 +87,6 @@ def _grid_sdf(node, p):
     return np.where(inside, d, outside)
 
 
-
-
 def _field_value(node, p):
     """``strength`` times the field at ``p`` (0 with no field)."""
     if node.field is None:
@@ -131,47 +121,6 @@ def _field_blend(node, p):
     t = np.clip(_field_value(node, p), 0.0, 1.0)
     a, b = evaluate(node.skeletal, q), evaluate(node.sheet, q)
     return a + (b - a) * t
-
-
-
-def twist_points(p, k, axis):
-    """GeometryObject.twist for a batch of points."""
-    a = k * p[:, axis]
-    c, s = np.cos(a), np.sin(a)
-    q = p.copy()
-    if axis == 0:
-        q[:, 1], q[:, 2] = c * p[:, 1] - s * p[:, 2], s * p[:, 1] + c * p[:, 2]
-    elif axis == 1:
-        q[:, 0], q[:, 2] = c * p[:, 0] - s * p[:, 2], s * p[:, 0] + c * p[:, 2]
-    else:
-        q[:, 0], q[:, 1] = c * p[:, 0] - s * p[:, 1], s * p[:, 0] + c * p[:, 1]
-    return q
-
-
-def _twist(node, p):
-    c = np.asarray(node.pivot)
-    return evaluate(node.child, twist_points(p - c, node.k, node.axis) + c)
-
-
-def _shear(node, p):
-    c = np.asarray(node.pivot)
-    return evaluate(node.child, (p - c) @ np.asarray(node.matrix()).T + c)
-
-
-_rnd = F.ir_round   # C round(): halves away from zero (the GPU backends' rounding)
-
-
-def bend_points(q, k):
-    """GeometryObject.bend and bend_lipschitz for a batch of points relative
-    to the pivot: (straight-space points, distance rescale)."""
-    q = np.asarray(q, dtype=float)
-    if abs(k) <= 1e-6:
-        return q, np.ones(len(q))
-    s = 1.0 if k > 0 else -1.0
-    vy = q[:, 1] - 1.0 / k
-    r = np.sqrt(q[:, 0] ** 2 + vy ** 2)
-    out = np.stack([np.arctan2(q[:, 0], -s * vy) / abs(k), 1.0 / k - s * r, q[:, 2]], axis=1)
-    return out, np.clip(r * abs(k), 0.25, 1.0)
 
 
 def _hash13(i):
@@ -363,53 +312,6 @@ def _displace(node, p):
     return displace.evaluate(node, p, lambda q: evaluate(node.child, q))
 
 
-def _bend(node, p):
-    c = np.asarray(node.pivot)
-    q, f = bend_points(p - c, node.k)
-    return evaluate(node.child, q + c) * f
-
-
-def _tile(node, p):
-    q = np.array(p, dtype=float)
-    for i in range(3):
-        per, half = node.period[i], node.half[i]
-        if per > 0.0:
-            if half >= 0.0:
-                r = p[:, i] / per
-                r = r - np.clip(_rnd(r), np.floor(-half), np.floor(half))
-            else:
-                r = p[:, i] / per + 0.5
-                r = (r - np.floor(r)) - 0.5
-            q[:, i] = r * per
-    return evaluate(node.child, q)
-
-
-def _pattern_linear(node, p):
-    d = np.asarray(node.direction)
-    d = d / np.linalg.norm(d)
-    c = node.count
-    idx = np.clip(_rnd((p @ d) / node.spacing), np.floor(-(c - 1.0) / 2.0), np.floor((c - 1.0) / 2.0))
-    return evaluate(node.child, p - d * (idx * node.spacing)[:, None])
-
-
-def _pattern_grid(node, p):
-    sp, lim = np.asarray(node.spacing), (np.asarray(node.count) - 1.0) / 2.0
-    idx = np.clip(_rnd(p / sp), np.floor(-lim), np.floor(lim))     # whole copies for an even count too
-    return evaluate(node.child, p - sp * idx)
-
-
-def _pattern_circular(node, p):
-    r = np.hypot(p[:, 0], p[:, 2])
-    sector = 2.0 * math.pi / node.count
-    a = np.arctan2(p[:, 2], p[:, 0])
-    a = a - np.floor(a / sector + 0.5) * sector
-    return evaluate(node.child, np.stack([r * np.cos(a), p[:, 1], r * np.sin(a)], axis=1))
-
-
-def _shell(node, p):
-    return np.abs(evaluate(node.child, p)) - node.half
-
-
 def _custom(node, p):
     ins = tuple((lambda q, c=c: evaluate(c, np.asarray(q, dtype=np.float64).reshape(-1, 3))) for c in node.inputs)
     d = np.asarray(node.fn(p, node.params, *ins), dtype=np.float64)
@@ -418,16 +320,9 @@ def _custom(node, p):
     return d
 
 
-
-
-
-
 _EVAL = {
-    n.Twist: _twist, n.Shear: _shear,
     n.FieldThickness: _field_thickness, n.FieldBlend: _field_blend,
-    n.Bend: _bend, n.Finish: _finish, n.Roughen: _roughen, n.Displace: _displace, n.Tile: _tile, n.PatternLinear: _pattern_linear,
-    n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
-    n.Shell: _shell, n.Custom: _custom,
+    n.Finish: _finish, n.Roughen: _roughen, n.Displace: _displace, n.Custom: _custom,
 }
 # The traced formulas (fluidform.ir.formulas): the same functions emit the WGSL.
 _EVAL.update({t: f.numpy_leaf for t, f in F.LEAVES.items()})

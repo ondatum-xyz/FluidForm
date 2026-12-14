@@ -42,7 +42,18 @@ def cases(n):
             "GridLattice (axes)": n.GridLattice(1.4, 0.12, 0, 0),
             "GridLattice (both, polar)": n.GridLattice(1.4, 0.12, 2, 2),
             "CurvilinearGyroid (cylindrical)": n.CurvilinearGyroid(1.6, 0.3, 6.0, 5.0, 0.3, 0.3, 0.45, 0.25, 2),
-            "CurvilinearGyroid (blended)": n.CurvilinearGyroid(1.6, 0.3, 6.0, 5.0, 0.3, 0.3, 0.45, 0.25, 7)}
+            "CurvilinearGyroid (blended)": n.CurvilinearGyroid(1.6, 0.3, 6.0, 5.0, 0.3, 0.3, 0.45, 0.25, 7),
+            # E2.4 (each of a Sphere, so the row is the operator's own cost plus one sphere)
+            "Twist": n.Twist(n.Sphere(1.0), 0.6, (0.1, -0.2, 0.3), 1),
+            "Shear": n.Shear(n.Sphere(1.0), (0.1, -0.2, 0.3, 0.15, -0.25, 0.2), (0.2, 0.1, -0.1)),
+            "Bend": n.Bend(n.Sphere(1.0), 0.5, (0.1, 0.0, 0.2)),
+            "Bend (k = 0)": n.Bend(n.Sphere(1.0), 0.0, (0.1, 0.0, 0.2)),
+            "Tile (infinite, one axis)": n.Tile(n.Sphere(0.3), (1.2, 0.0, 0.0), (-1.0, -1.0, -1.0)),
+            "Tile (finite, three axes)": n.Tile(n.Sphere(0.3), (1.0, 1.1, 1.3), (1.5, 0.0, 2.0)),
+            "PatternLinear": n.PatternLinear(n.Sphere(0.3), (1.0, 2.0, -0.5), 0.9, 5.0),
+            "PatternGrid": n.PatternGrid(n.Sphere(0.3), (0.9, 1.1, 1.3), (3.0, 2.0, 1.0)),
+            "PatternCircular": n.PatternCircular(n.Transform(n.Sphere(0.3), (1.2, 0.0, 0.0)), 5.0),
+            "Shell": n.Shell(n.Sphere(1.0), 0.05)}
 
 
 A, B = cases(nb), cases(nn)
