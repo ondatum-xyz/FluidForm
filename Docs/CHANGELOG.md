@@ -6,12 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
-- **Docs: `ARCHITECTURE.md` and `ROADMAP.md` describe the code as it is.** The last third of
-  `ARCHITECTURE.md` described the pre-0.4 Taichi renderer and said the grid was the unconditional render path;
-  it is replaced by a short section on the baked SDF grid as it works now (off by default, what turns it on,
-  what a rebake discards, which objects are not baked). The physics section described `fluidform/physics/` as
-  planned; it lists the modules. An orphaned table is gone. `ROADMAP.md`'s two sparse-grid phases, which gave
-  a Taichi limitation as the reason not to build one, are replaced by one note with the measured reason.
+- **Threaded NumPy sampling without a GPU.** Large CPU evaluations (`sample_grid` and `sample_points` on
+  NumPy, so the grid bake, meshing, printability and the voxeliser without an adapter; the detail bake;
+  `GeometryObject.evaluate`; the production check's fallback) run in 256k-point chunks on a pool of
+  `min(4, cpu_count)` threads (`fluidform.cpu_parallel`; `FLUIDFORM_CPU_THREADS` or
+  `cpu_parallel.set_workers` changes it, 1 turns it off). NumPy's ufuncs release the GIL: 1.4-1.6x faster
+  on 2M points and on 256^3 grids of complex scenes, with lower peak memory, and bitwise the same result.
+  Inputs under 512k points run as before. A scene holding a `CustomSDF` stays on one thread unless the class
+  sets `THREAD_SAFE = True` (its `sdf_numpy` is user code that may keep state).
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
@@ -32,6 +34,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
   once per candidate direction. On a 256-cell gyroid and Schwarz P lattice the feature-size check goes
   from 60 s to 11 s, and a 50-direction orientation search from 5.4 s to 0.38 s on the CPU (2.6 s to
   1.1 s with a GPU). Results are bitwise identical.
+- **Docs: `ARCHITECTURE.md` and `ROADMAP.md` describe the code as it is.** The last third of
+  `ARCHITECTURE.md` described the pre-0.4 Taichi renderer and said the grid was the unconditional render path;
+  it is replaced by a short section on the baked SDF grid as it works now (off by default, what turns it on,
+  what a rebake discards, which objects are not baked). The physics section described `fluidform/physics/` as
+  planned; it lists the modules. An orphaned table is gone. `ROADMAP.md`'s two sparse-grid phases, which gave
+  a Taichi limitation as the reason not to build one, are replaced by one note with the measured reason.
 - **Optional `edt` extra.** `pip install "fluidform[edt]"` adds the `edt` package (LGPL-3.0-or-later,
   optional only) for the Euclidean distance transforms of `FeatureSizeChecker` and `analyse_lattice`
   (`fluidform/_edt.py`); without it scipy's run as before. With it the lattice feature-size check takes

@@ -254,7 +254,10 @@ Scene.render() / show() / pick_object_at() / render_image()
 - `Scene.ray_cast(origin, direction)` sphere-traces one ray on the same WGSL scene (`WgslScene.trace_ray`).
 - The grid bake (`bake_sdf_grid`), the grid edits (`offset`, `shell`, `fillet`, `smoothen`, filters,
   booleans; `fluidform/grid_ops.py`), `closest_point` / `surface_normal`, the voxeliser and marching
-  cubes evaluate the IR on NumPy (`fluidform/scene_sampling.py`).
+  cubes evaluate the IR on NumPy (`fluidform/scene_sampling.py`). Without a GPU, large evaluations run in
+  256k-point chunks on a thread pool of `min(4, cpu_count)` workers (`fluidform/cpu_parallel.py`; NumPy's
+  ufuncs release the GIL), bitwise equal to one call; trees holding a `CustomSDF` that hasn't set
+  `THREAD_SAFE = True` stay on the calling thread.
 
 **Fluid simulation controls** (Python-side, on Scene):
 - `fluid_paused: bool` — pause/resume automatic physics stepping
