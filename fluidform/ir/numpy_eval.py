@@ -7,8 +7,6 @@ them.
 """
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from . import formula as F
@@ -45,135 +43,9 @@ def _rotate(v, q):
     return F.as_array(formulas.rotate(F.as_vec(v), F.as_vec(q)), len(v))
 
 
-def _ls_gyroid(x, y, z):
-    return np.sin(x) * np.cos(y) + np.sin(y) * np.cos(z) + np.sin(z) * np.cos(x)
-
-
-def _ls_schwarz_p(x, y, z):
-    return np.cos(x) + np.cos(y) + np.cos(z)
-
-
-def _ls_schwarz_d(x, y, z):
-    sx, sy, sz, cx, cy, cz = np.sin(x), np.sin(y), np.sin(z), np.cos(x), np.cos(y), np.cos(z)
-    return sx * sy * sz + sx * cy * cz + cx * sy * cz + cx * cy * sz
-
-
-def _ls_lidinoid(x, y, z):
-    sx, sy, sz, cx, cy, cz = np.sin(x), np.sin(y), np.sin(z), np.cos(x), np.cos(y), np.cos(z)
-    c2x, c2y, c2z = np.cos(2.0 * x), np.cos(2.0 * y), np.cos(2.0 * z)
-    return (0.5 * (sx * cy * cz + cx * sy * cz + cx * cy * sz)
-            - 0.5 * (c2x * c2y + c2y * c2z + c2z * c2x))
-
-
-def _ls_neovius(x, y, z):
-    cx, cy, cz = np.cos(x), np.cos(y), np.cos(z)
-    return 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
-
-
-def _ls_fischer_koch(x, y, z):
-    sx, sy, sz, cx, cy, cz = np.sin(x), np.sin(y), np.sin(z), np.cos(x), np.cos(y), np.cos(z)
-    c2x, c2y, c2z = np.cos(2.0 * x), np.cos(2.0 * y), np.cos(2.0 * z)
-    return c2x * sy * cz + cx * c2y * sz + sx * cy * c2z
-
-
-def _ls_split_p(x, y, z):
-    sx, sy, sz, cx, cy, cz = np.sin(x), np.sin(y), np.sin(z), np.cos(x), np.cos(y), np.cos(z)
-    c2x, c2y, c2z = np.cos(2.0 * x), np.cos(2.0 * y), np.cos(2.0 * z)
-    return (1.1 * (np.sin(2.0 * x) * sz * cy + np.sin(2.0 * y) * sx * cz + np.sin(2.0 * z) * sy * cx)
-            - 0.2 * (c2x * c2y + c2y * c2z + c2z * c2x)
-            - 0.4 * (c2x + c2y + c2z))
-
-
-#: node type -> level set of the TPMS lattices (one rule, :func:`_tpms`)
-LEVEL_SETS = {
-    n.Gyroid: _ls_gyroid, n.GyroidShell: _ls_gyroid, n.SchwarzP: _ls_schwarz_p, n.SchwarzD: _ls_schwarz_d,
-    n.Lidinoid: _ls_lidinoid, n.Neovius: _ls_neovius,
-    n.FischerKoch: _ls_fischer_koch, n.SplitP: _ls_split_p,
-}
-
-
-def _map_coords(p, coords):
-    """Lattice.apply_coords (and, for the TPMS family, _coord_safety_factor)."""
-    if coords == 0:
-        return p, 1.0
-    x, y, z = p.T
-    if coords == 1:
-        pm = np.stack([np.hypot(x, z), np.arctan2(z, x), y], axis=1)
-    else:
-        r = np.sqrt(x * x + y * y + z * z)
-        pm = np.stack([r, np.arctan2(z, x), np.arccos(np.clip(y / (r + 1e-6), -1.0, 1.0))], axis=1)
-    return pm, np.maximum(1.0, 1.0 / np.maximum(pm[:, 0], 1e-3))
-
-
-def _tpms(node, p):
-    freq = 2.0 * np.pi / node.period
-    pm, safety = _map_coords(p, node.coords)
-    x, y, z = (pm * freq).T
-    val = LEVEL_SETS[type(node)](x, y, z)
-    if type(node) is n.GyroidShell:
-        d = np.abs(val) - node.thickness * 0.5
-    else:
-        if node.invert:
-            val = -val
-        d = val - node.thickness if node.sheet else np.abs(val) - node.thickness
-    return node.NORM * d / (freq * safety)
-
-
-def _gyroid_abc(a, b, c):
-    sa, ca, sb, cb, sc, cc = np.sin(a), np.cos(a), np.sin(b), np.cos(b), np.sin(c), np.cos(c)
-    return (sa * cb + sb * cc + sc * ca, ca * cb - sc * sa, cb * cc - sa * sb, cc * ca - sb * sc)
-
-
-def _curvilinear(node, p):
-    f = 2.0 * np.pi / node.period
-    x, y, z = p.T
-    fg = np.zeros((2, len(p)))
-    if node.mask & 1:
-        q = _gyroid_abc(x * f, y * f, z * f)
-        fg += node.w_planar * np.stack([q[0], f * np.sqrt(q[1] ** 2 + q[2] ** 2 + q[3] ** 2)])
-    if node.mask & 2:
-        r, theta = np.hypot(x, z), np.arctan2(z, x)
-        q = _gyroid_abc(r * f, node.n_theta * theta, y * f)
-        gt = node.n_theta / np.maximum(r, node.axis_floor)
-        fg += node.w_cyl * np.stack([q[0], np.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * f) ** 2)])
-    if node.mask & 4:
-        rho = np.sqrt(x * x + y * y + z * z) + 1e-6
-        d_axis, theta = np.hypot(x, z), np.arctan2(z, x)
-        phi = np.arctan2(d_axis, y)
-        q = _gyroid_abc(rho * f, node.n_theta * theta, node.m_phi * phi)
-        gt, gp = node.n_theta / np.maximum(d_axis, node.axis_floor), node.m_phi / rho
-        fg += node.w_sph * np.stack([q[0], np.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * gp) ** 2)])
-    val = -fg[0] if node.invert else fg[0]
-    d = val - node.thickness if node.sheet else np.abs(val) - node.thickness
-    return node.TRUST * d / np.maximum(fg[1], 0.5 * f)
-
-
-def _grid_lattice(node, p):
-    per = node.period
-    p, _ = _map_coords(p, node.coords)
-    q = (p / per + 0.5)
-    qa = np.abs((q - np.floor(q) - 0.5) * per)
-    dist = np.full(len(p), 1e10)
-    if node.kind in (0, 2):
-        dist = np.minimum(dist, np.minimum(np.hypot(qa[:, 1], qa[:, 2]),
-                                           np.minimum(np.hypot(qa[:, 0], qa[:, 2]),
-                                                      np.hypot(qa[:, 0], qa[:, 1]))))
-    if node.kind in (1, 2):
-        corner = np.full(3, 0.5 * per)
-        h = np.clip((qa * corner).sum(axis=1) / (corner @ corner), 0.0, 1.0)
-        dist = np.minimum(dist, np.linalg.norm(qa - h[:, None] * corner, axis=1))
-    return dist - node.thickness
-
-
 # --- Closed-form primitives: the formulas of ``fluidform.primitives``, with
 # ``np.where`` for their branches (both sides are evaluated, so negative
 # square roots in the unused side are silenced) ---
-
-
-
-
-
-
 
 
 def _trilinear(arr, base, frac):
@@ -215,8 +87,6 @@ def _grid_sdf(node, p):
     return np.where(inside, d, outside)
 
 
-
-
 def _field_value(node, p):
     """``strength`` times the field at ``p`` (0 with no field)."""
     if node.field is None:
@@ -240,7 +110,7 @@ def _field_thickness(node, p):
     if isinstance(c, n.GridLattice):
         return d - (m - 1.0) * c.thickness
     freq = 2.0 * np.pi / c.period
-    _, safety = _map_coords(q, c.coords)
+    _, safety = formulas.map_coords(F.as_vec(q), c.coords)
     return d - (m - 1.0) * n.field_scale(c) * c.thickness / (freq * safety)
 
 
@@ -253,78 +123,11 @@ def _field_blend(node, p):
     return a + (b - a) * t
 
 
-
-def twist_points(p, k, axis):
-    """GeometryObject.twist for a batch of points."""
-    a = k * p[:, axis]
-    c, s = np.cos(a), np.sin(a)
-    q = p.copy()
-    if axis == 0:
-        q[:, 1], q[:, 2] = c * p[:, 1] - s * p[:, 2], s * p[:, 1] + c * p[:, 2]
-    elif axis == 1:
-        q[:, 0], q[:, 2] = c * p[:, 0] - s * p[:, 2], s * p[:, 0] + c * p[:, 2]
-    else:
-        q[:, 0], q[:, 1] = c * p[:, 0] - s * p[:, 1], s * p[:, 0] + c * p[:, 1]
-    return q
-
-
-def _twist(node, p):
-    c = np.asarray(node.pivot)
-    return evaluate(node.child, twist_points(p - c, node.k, node.axis) + c)
-
-
-def _shear(node, p):
-    c = np.asarray(node.pivot)
-    return evaluate(node.child, (p - c) @ np.asarray(node.matrix()).T + c)
-
-
-_rnd = F.ir_round   # C round(): halves away from zero (the GPU backends' rounding)
-
-
-def bend_points(q, k):
-    """GeometryObject.bend and bend_lipschitz for a batch of points relative
-    to the pivot: (straight-space points, distance rescale)."""
-    q = np.asarray(q, dtype=float)
-    if abs(k) <= 1e-6:
-        return q, np.ones(len(q))
-    s = 1.0 if k > 0 else -1.0
-    vy = q[:, 1] - 1.0 / k
-    r = np.sqrt(q[:, 0] ** 2 + vy ** 2)
-    out = np.stack([np.arctan2(q[:, 0], -s * vy) / abs(k), 1.0 / k - s * r, q[:, 2]], axis=1)
-    return out, np.clip(r * abs(k), 0.25, 1.0)
-
-
-def _hash13(i):
-    """GeometryObject.hash13 (Hoskins' sine-free hash) for a batch of lattice points."""
-    p3 = i * 0.1031
-    p3 = p3 - np.floor(p3)
-    p3 = p3 + (p3 * (p3[:, [1, 2, 0]] + 33.33)).sum(axis=1, keepdims=True)
-    t = (p3[:, 0] + p3[:, 1]) * p3[:, 2]
-    return t - np.floor(t)
-
-
-def noise_points(p):
-    """GeometryObject.noise: smoothstep-blended value noise in [0, 1]."""
-    i = np.floor(p)
-    f = p - i
-    f = f * f * (3.0 - 2.0 * f)
-    c = {(a, b, d): _hash13(i + np.array([a, b, d], dtype=float)) for a in (0, 1) for b in (0, 1) for d in (0, 1)}
-
-    def mix(x, y, t):
-        return x * (1.0 - t) + y * t
-
-    x00 = mix(c[0, 0, 0], c[1, 0, 0], f[:, 0])
-    x10 = mix(c[0, 1, 0], c[1, 1, 0], f[:, 0])
-    x01 = mix(c[0, 0, 1], c[1, 0, 1], f[:, 0])
-    x11 = mix(c[0, 1, 1], c[1, 1, 1], f[:, 0])
-    return mix(mix(x00, x10, f[:, 1]), mix(x01, x11, f[:, 1]), f[:, 2])
-
-
 def _roughen(node, p):
     d = evaluate(node.child, p)
     val, amp, freq = np.zeros(len(p)), 1.0, 1.0
     for _ in range(max(int(round(node.octaves)), 0)):
-        val = val + amp * noise_points(p * node.scale * freq)
+        val = val + amp * formulas.noise(F.as_vec(p * node.scale * freq))
         freq *= 2.0
         amp *= 0.5
     return d + val * node.magnitude
@@ -469,7 +272,7 @@ def _finish(node, p):
             q = p[near]
             val, amp, freq = np.zeros(len(q)), 1.0, 1.0
             for _ in range(3):
-                val = val + amp * noise_points(q * (node.rough_scale * freq))
+                val = val + amp * formulas.noise(F.as_vec(q * (node.rough_scale * freq)))
                 freq *= 2.0
                 amp *= 0.5
             down = np.maximum(-(_finish_normal(child, q, finish_tap(node)) * a).sum(axis=1), 0.0)
@@ -483,53 +286,6 @@ def _displace(node, p):
     return displace.evaluate(node, p, lambda q: evaluate(node.child, q))
 
 
-def _bend(node, p):
-    c = np.asarray(node.pivot)
-    q, f = bend_points(p - c, node.k)
-    return evaluate(node.child, q + c) * f
-
-
-def _tile(node, p):
-    q = np.array(p, dtype=float)
-    for i in range(3):
-        per, half = node.period[i], node.half[i]
-        if per > 0.0:
-            if half >= 0.0:
-                r = p[:, i] / per
-                r = r - np.clip(_rnd(r), np.floor(-half), np.floor(half))
-            else:
-                r = p[:, i] / per + 0.5
-                r = (r - np.floor(r)) - 0.5
-            q[:, i] = r * per
-    return evaluate(node.child, q)
-
-
-def _pattern_linear(node, p):
-    d = np.asarray(node.direction)
-    d = d / np.linalg.norm(d)
-    c = node.count
-    idx = np.clip(_rnd((p @ d) / node.spacing), np.floor(-(c - 1.0) / 2.0), np.floor((c - 1.0) / 2.0))
-    return evaluate(node.child, p - d * (idx * node.spacing)[:, None])
-
-
-def _pattern_grid(node, p):
-    sp, lim = np.asarray(node.spacing), (np.asarray(node.count) - 1.0) / 2.0
-    idx = np.clip(_rnd(p / sp), np.floor(-lim), np.floor(lim))     # whole copies for an even count too
-    return evaluate(node.child, p - sp * idx)
-
-
-def _pattern_circular(node, p):
-    r = np.hypot(p[:, 0], p[:, 2])
-    sector = 2.0 * math.pi / node.count
-    a = np.arctan2(p[:, 2], p[:, 0])
-    a = a - np.floor(a / sector + 0.5) * sector
-    return evaluate(node.child, np.stack([r * np.cos(a), p[:, 1], r * np.sin(a)], axis=1))
-
-
-def _shell(node, p):
-    return np.abs(evaluate(node.child, p)) - node.half
-
-
 def _custom(node, p):
     ins = tuple((lambda q, c=c: evaluate(c, np.asarray(q, dtype=np.float64).reshape(-1, 3))) for c in node.inputs)
     d = np.asarray(node.fn(p, node.params, *ins), dtype=np.float64)
@@ -538,17 +294,9 @@ def _custom(node, p):
     return d
 
 
-
-
-
-
 _EVAL = {
-    n.GridLattice: _grid_lattice,
-    n.Twist: _twist, n.Shear: _shear,
     n.FieldThickness: _field_thickness, n.FieldBlend: _field_blend,
-    n.Bend: _bend, n.Finish: _finish, n.Roughen: _roughen, n.Displace: _displace, n.Tile: _tile, n.PatternLinear: _pattern_linear,
-    n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
-    n.Shell: _shell, n.Custom: _custom,
+    n.Finish: _finish, n.Roughen: _roughen, n.Displace: _displace, n.Custom: _custom,
 }
 # The traced formulas (fluidform.ir.formulas): the same functions emit the WGSL.
 _EVAL.update({t: f.numpy_leaf for t, f in F.LEAVES.items()})
@@ -558,8 +306,6 @@ _EVAL.update({t: (lambda node, p, f=f: evaluate(node.child, f.numpy_map(node, p)
               for t, f in F.MAPS.items()})
 _EVAL.update({t: (lambda node, p, f=f: f.numpy_node(node, p, evaluate))
               for reg in (F.SCALE_MAPS, F.UNARIES, F.STATIC_NODES) for t, f in reg.items()})
-_EVAL.update({t: _tpms for t in LEVEL_SETS})
-_EVAL[n.CurvilinearGyroid] = _curvilinear
 _EVAL[n.GridSDF] = _grid_sdf
 
 
@@ -569,51 +315,6 @@ def _section_solid(node, p):
 
 
 _EVAL[n.SectionSolid] = _section_solid
-
-
-def _fractal_segment(p, b, r):
-    b = np.asarray(b, dtype=np.float64)
-    # Written out, not `p @ b`: numpy 2's Accelerate matmul raises spurious
-    # overflow flags on this (the #184 family).
-    h = np.clip((p[:, 0] * b[0] + p[:, 1] * b[1] + p[:, 2] * b[2]) / (b @ b), 0.0, 1.0)
-    return np.linalg.norm(p - h[:, None] * b, axis=1) - r
-
-
-def _fractal_smin(a, b, k):
-    h = np.maximum(k - np.abs(a - b), 0.0) / k
-    return np.minimum(a, b) - h * h * h * k / 6.0
-
-
-def _fractal_soft_abs(x, e):
-    a = np.abs(x)
-    return np.where(a < e, 0.5 * (x * x / e + e), a)
-
-
-def _fractal_tree(node, q):
-    u = q.copy()
-    if node.mirror:
-        u[:, 1] = np.abs(u[:, 1])
-    y_abs = u[:, 1].copy()
-    u[:, 1] -= node.root_y
-    d = _fractal_segment(u, (0.0, node.stem_len, 0.0), node.stem_r)
-    for k in range(node.levels):
-        r = node.radii[k]
-        e = node.blend * r
-        axis = 0 if k % 2 == 0 else 2
-        u[:, axis] = _fractal_soft_abs(u[:, axis], e) if e > 0.0 else np.abs(u[:, axis])
-        step = np.asarray(node.steps[k], dtype=np.float64)
-        branch = _fractal_segment(u, step, r)
-        d = _fractal_smin(d, branch, e) if e > 0.0 else np.minimum(d, branch)
-        u = u - step
-    tube = _fractal_segment(u, (0.0, -(node.leaf_y + node.tube_r), 0.0), node.tube_r)
-    d = _fractal_smin(d, tube, node.blend * node.tube_r) if node.blend > 0.0 else np.minimum(d, tube)
-    d = np.maximum(d, y_abs - node.end_y)
-    if not node.mirror:
-        d = np.maximum(d, -q[:, 1])
-    return d
-
-
-_EVAL[n.FractalTree] = _fractal_tree
 
 
 def _point_set(node, p):
@@ -661,31 +362,3 @@ def _fluid_set(node, p):
 
 
 _EVAL[n.FluidSet] = _fluid_set
-
-
-def _gizmo_arrow(p, axis, base, h, r):
-    """``Gizmo.sd_arrow``: distance to the cone's side and base in (radial, axial)."""
-    a = axis
-    radial = np.hypot(p[:, (a + 1) % 3], p[:, (a + 2) % 3])
-    qy = p[:, a] - base
-    k = np.array([-r, h])
-    wx = radial - r
-    t = np.clip((wx * k[0] + qy * k[1]) / (k @ k), 0.0, 1.0)
-    d = np.hypot(radial - (r + k[0] * t), qy - k[1] * t)
-    cap = np.where(radial < r, -qy, np.hypot(radial - r, qy))
-    return np.where(qy < 0.0, cap, d)
-
-
-def _gizmo(node, p):
-    t, size = node.thickness, node.size
-    d = np.linalg.norm(p, axis=1) - 2.0 * t
-    for a in range(3):
-        along = np.zeros_like(p)
-        along[:, a] = np.clip(p[:, a], 0.0, size)
-        line = np.linalg.norm(p - along, axis=1) - t
-        arrow = _gizmo_arrow(p, a, size, 10.0 * t, 2.5 * t)
-        d = np.minimum(d, np.minimum(line, arrow))
-    return d
-
-
-_EVAL[n.GizmoAxes] = _gizmo

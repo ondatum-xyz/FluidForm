@@ -158,13 +158,42 @@ CASES = {
     n.Intersect: [n.Intersect(n.Sphere(1.0), n.Box((0.5, 1.2, 0.4)), k) for k in (0.0, 0.3)],
     n.Transform: [n.Transform(n.Box((0.9, 0.3, 0.5)), (0.3, -0.2, 0.4), Q)],
     n.Thread: [n.Thread(1.0, 1.5, 0.3, 0.02, 0.15, ext) for ext in (True, False)],
+    # E2.4: the domain operators (a zero-curvature Bend and a Tile with a free axis included)
+    n.Twist: [n.Twist(n.Box((0.9, 0.3, 0.5)), 0.6, (0.1, -0.2, 0.3), axis) for axis in (0, 1, 2)],
+    n.Shear: [n.Shear(n.Box((0.9, 0.3, 0.5)), (0.1, -0.2, 0.3, 0.15, -0.25, 0.2), (0.2, 0.1, -0.1))],
+    n.Bend: [n.Bend(n.Box((1.5, 0.2, 0.4)), k, (0.1, 0.0, 0.2)) for k in (0.5, -0.4, 0.0)],
+    n.Tile: [n.Tile(n.Sphere(0.3), (1.2, 0.0, 0.9), (1.0, -1.0, -1.0)),
+             n.Tile(n.Sphere(0.3), (1.0, 1.1, 1.3), (1.5, 0.0, 2.0))],
+    n.PatternLinear: [n.PatternLinear(n.Sphere(0.3), (1.0, 2.0, -0.5), 0.9, count) for count in (4.0, 5.0)],
+    n.PatternGrid: [n.PatternGrid(n.Sphere(0.3), (0.9, 1.1, 1.3), (3.0, 2.0, 1.0))],
+    n.PatternCircular: [n.PatternCircular(n.Transform(n.Sphere(0.3), (1.2, 0.0, 0.0)), count) for count in (1.0, 5.0)],
+    n.Shell: [n.Shell(n.Box((0.8, 0.5, 1.1)), 0.05)],
+    # E2.5
+    n.GizmoAxes: [n.GizmoAxes(1.5, 0.08)],
+    # a FractalTree has no parameters, and a tree with none has no buffer to bind: placed, as in use
+    n.FractalTree: [n.Transform(n.FractalTree(2, mirror, 0.2, 2.2, 1.9, 0.25, 0.1, 0.5, blend,
+                                              ((0.6, 0.4, 0.0), (0.0, 0.4, 0.5)), (0.2, 0.14),
+                                              ((-2.0, -2.5, -2.0), (2.0, 2.5, 2.0))), (0.0, 0.0, 0.0))
+                    for mirror, blend in ((True, 0.5), (False, 0.0))],
+    n.GridLattice: [n.GridLattice(1.4, 0.12, kind, coords) for kind, coords in ((0, 0), (1, 1), (2, 2))],
+    n.CurvilinearGyroid: [n.CurvilinearGyroid(1.6, 0.3, 6.0, 5.0, 0.3, 0.3, 0.45, 0.25, mask, sheet, invert)
+                          for mask, sheet, invert in ((1, False, False), (2, True, False), (4, False, True),
+                                                      (7, False, False))],
 }
+# The TPMS family: skeletal, sheet and inverted, in each coordinate system.
+CASES.update({cls: [cls(1.6, 0.3, sheet, invert, coords)
+                    for sheet, invert, coords in ((False, False, 0), (True, False, 1), (False, True, 2))]
+              for cls in formulas.TPMS})
 
 
 def _label(node):
-    for field in ("k", "half_angle", "external"):
+    if isinstance(node, n.Transform) and isinstance(node.child, n.FractalTree):
+        return f"mirror {node.child.mirror}, blend {node.child.blend}"
+    for field in ("half_angle", "external", "count", "half", "axis", "k"):
         if hasattr(node, field):
             return repr(getattr(node, field))
+    if type(node).STATIC:
+        return ", ".join(f"{f} {getattr(node, f)!r}" for f in type(node).STATIC)
     return repr(node)
 
 
@@ -214,7 +243,7 @@ def test_snapshot():
 
 @dataclass(frozen=True, repr=False)
 class _Bent(n.Bend):
-    """Bend's fields, for a map_scale formula in library mode (the emitter's Bend rule is ``t is n.Bend``)."""
+    """Bend's fields, for a map_scale formula of the test's own in library mode."""
 
 
 @dataclass(frozen=True, repr=False)
@@ -245,7 +274,7 @@ class _Vocab(n.Node):
 
 
 def _bend_map(p, k, pivot):
-    """numpy_eval.bend_points as a formula: a lambda per side, so NumPy never divides by k = 0."""
+    """The bend as a formula of the test's own: a lambda per side, so NumPy never divides by k = 0."""
     q = p - pivot
     on = abs(k) > 1e-6
 
@@ -313,9 +342,9 @@ def test_static_and_kinds():
     # -- the vocabulary in NumPy
     x = RNG.uniform(-5.0, 5.0, 10_000)
     x[:6] = [0.5, 1.5, 2.5, -0.5, -2.5, 0.0]
-    want = np.sign(x) * np.floor(np.abs(x) + 0.5)        # numpy_eval's _rnd before this change
+    want = np.sign(x) * np.floor(np.abs(x) + 0.5)        # the hand-written evaluators' rounding
     check("ir_round in NumPy is sign(x) * floor(|x| + 0.5), bit for bit",
-          np.array_equal(F.ir_round(x).view(np.uint64), want.view(np.uint64)) and numpy_eval._rnd is F.ir_round)
+          np.array_equal(F.ir_round(x).view(np.uint64), want.view(np.uint64)))
     check("ir_round takes halves away from zero (np.round and WGSL round go to even)",
           list(F.ir_round(x[:6])) == [1.0, 2.0, 3.0, -1.0, -3.0, 0.0] and list(np.round(x[:3])) == [0.0, 2.0, 2.0])
     v = F.as_vec(RNG.uniform(-3, 3, (100, 3)))

@@ -374,9 +374,9 @@ scene.show()                         # 6. the wgpu window presents the frame and
 
 ### Add a new primitive
 
-Outside the package, write it as a `CustomSDF` (WGSL plus a NumPy twin). Inside it, add an IR node:
-see the checklist in [DIRECT_SDF_TO_IR.md](DIRECT_SDF_TO_IR.md) §4 (`ir/nodes.py`, `ir/numpy_eval.py`,
-`ir/wgsl_emit.py`, `ir/analysis.py`, `ir/from_objects.py`, tests).
+Outside the package, write it as a `CustomSDF` (one Python function, `sdf_formula`; or WGSL plus a NumPy twin). Inside it, add an IR node:
+see the checklist in [DIRECT_SDF_TO_IR.md](DIRECT_SDF_TO_IR.md) §4 (`ir/nodes.py`, the formula in
+`ir/formulas.py`, `ir/analysis.py`, `ir/from_objects.py`, tests).
 
 ### Add a new rendering feature
 
