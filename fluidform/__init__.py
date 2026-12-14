@@ -59,7 +59,7 @@ _EXPORTS = {
     **{n: "production" for n in (
         "ProductionReport", "ProductionOptimisation", "check_production", "optimise_for_production")},
     # Export and analysis
-    "MarchingCubes": "marching_cubes", "SceneVoxelizer": "voxelizer",
+    "MarchingCubes": "marching_cubes", "SceneVoxelizer": "voxelizer", "SampledDomain": "sampled_domain",
     "PrintabilityAnalyser": "printability", "PrintabilityReport": "printability",
     "FeatureSizeChecker": "printability", "FeatureSizeReport": "printability",
     "analyse_lattice": "lattice_metrics", "LatticeReport": "lattice_metrics",

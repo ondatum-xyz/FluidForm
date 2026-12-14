@@ -6,6 +6,21 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`SampledDomain`: several exports from one sampling.** STL, 3MF and tessellated STEP of one scene each
+  sampled the same grid. `SampledDomain(scene, resolution=..., voxel=..., printed_only=...)` holds the
+  export grid (`origin`, `step`, `shape`; samples at the vertices of cubic cells) and keeps each set of
+  samples a reader asks for; pass it as `domain=` to `MarchingCubes.mesh_scene`, `export_sdf_to_stl`,
+  `export_multi_material_stl`, `export_3mf` or `Scene.export_step` and the second and third export sample
+  nothing. The files are byte for byte the ones written without a domain. `domain.sdf` is the field as a
+  read-only array and `domain.value(points)` interpolates it. A domain is a snapshot: reading it after the
+  scene changed (an object moved or switched off, a grid edit) raises `ValueError`. Material groups and the
+  blocks of a large grid are kept the same way. `Tests/test_sampled_domain.py`. The analyses
+  (`SceneVoxelizer`, the feature-size check, `analyse_lattice`, `physics.voxelise`) do not take a domain
+  yet: they sample at cell centres over other boxes.
+- **CPU grid sampling no longer builds every point at once.** `scene_sampling.sample_grid` on NumPy made the
+  whole point array (48 bytes a sample, 6 GB at 512³) before evaluating it in chunks. Each chunk now makes
+  its own points. The values are the same to the last bit; peak memory for a 240³ sample fell from 1,055
+  to 198 MiB.
 - **Threaded NumPy sampling without a GPU.** Large CPU evaluations (`sample_grid` and `sample_points` on
   NumPy, so the grid bake, meshing, printability and the voxeliser without an adapter; the detail bake;
   `GeometryObject.evaluate`; the production check's fallback) run in 256k-point chunks on a pool of
