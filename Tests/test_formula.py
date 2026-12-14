@@ -158,13 +158,23 @@ CASES = {
     n.Intersect: [n.Intersect(n.Sphere(1.0), n.Box((0.5, 1.2, 0.4)), k) for k in (0.0, 0.3)],
     n.Transform: [n.Transform(n.Box((0.9, 0.3, 0.5)), (0.3, -0.2, 0.4), Q)],
     n.Thread: [n.Thread(1.0, 1.5, 0.3, 0.02, 0.15, ext) for ext in (True, False)],
+    n.GridLattice: [n.GridLattice(1.4, 0.12, kind, coords) for kind, coords in ((0, 0), (1, 1), (2, 2))],
+    n.CurvilinearGyroid: [n.CurvilinearGyroid(1.6, 0.3, 6.0, 5.0, 0.3, 0.3, 0.45, 0.25, mask, sheet, invert)
+                          for mask, sheet, invert in ((1, False, False), (2, True, False), (4, False, True),
+                                                      (7, False, False))],
 }
+# The TPMS family: skeletal, sheet and inverted, in each coordinate system.
+CASES.update({cls: [cls(1.6, 0.3, sheet, invert, coords)
+                    for sheet, invert, coords in ((False, False, 0), (True, False, 1), (False, True, 2))]
+              for cls in formulas.TPMS})
 
 
 def _label(node):
     for field in ("k", "half_angle", "external"):
         if hasattr(node, field):
             return repr(getattr(node, field))
+    if type(node).STATIC:
+        return ", ".join(f"{f} {getattr(node, f)!r}" for f in type(node).STATIC)
     return repr(node)
 
 

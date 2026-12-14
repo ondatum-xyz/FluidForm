@@ -45,126 +45,6 @@ def _rotate(v, q):
     return F.as_array(formulas.rotate(F.as_vec(v), F.as_vec(q)), len(v))
 
 
-def _ls_gyroid(x, y, z):
-    return np.sin(x) * np.cos(y) + np.sin(y) * np.cos(z) + np.sin(z) * np.cos(x)
-
-
-def _ls_schwarz_p(x, y, z):
-    return np.cos(x) + np.cos(y) + np.cos(z)
-
-
-def _ls_schwarz_d(x, y, z):
-    sx, sy, sz, cx, cy, cz = np.sin(x), np.sin(y), np.sin(z), np.cos(x), np.cos(y), np.cos(z)
-    return sx * sy * sz + sx * cy * cz + cx * sy * cz + cx * cy * sz
-
-
-def _ls_lidinoid(x, y, z):
-    sx, sy, sz, cx, cy, cz = np.sin(x), np.sin(y), np.sin(z), np.cos(x), np.cos(y), np.cos(z)
-    c2x, c2y, c2z = np.cos(2.0 * x), np.cos(2.0 * y), np.cos(2.0 * z)
-    return (0.5 * (sx * cy * cz + cx * sy * cz + cx * cy * sz)
-            - 0.5 * (c2x * c2y + c2y * c2z + c2z * c2x))
-
-
-def _ls_neovius(x, y, z):
-    cx, cy, cz = np.cos(x), np.cos(y), np.cos(z)
-    return 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
-
-
-def _ls_fischer_koch(x, y, z):
-    sx, sy, sz, cx, cy, cz = np.sin(x), np.sin(y), np.sin(z), np.cos(x), np.cos(y), np.cos(z)
-    c2x, c2y, c2z = np.cos(2.0 * x), np.cos(2.0 * y), np.cos(2.0 * z)
-    return c2x * sy * cz + cx * c2y * sz + sx * cy * c2z
-
-
-def _ls_split_p(x, y, z):
-    sx, sy, sz, cx, cy, cz = np.sin(x), np.sin(y), np.sin(z), np.cos(x), np.cos(y), np.cos(z)
-    c2x, c2y, c2z = np.cos(2.0 * x), np.cos(2.0 * y), np.cos(2.0 * z)
-    return (1.1 * (np.sin(2.0 * x) * sz * cy + np.sin(2.0 * y) * sx * cz + np.sin(2.0 * z) * sy * cx)
-            - 0.2 * (c2x * c2y + c2y * c2z + c2z * c2x)
-            - 0.4 * (c2x + c2y + c2z))
-
-
-#: node type -> level set of the TPMS lattices (one rule, :func:`_tpms`)
-LEVEL_SETS = {
-    n.Gyroid: _ls_gyroid, n.GyroidShell: _ls_gyroid, n.SchwarzP: _ls_schwarz_p, n.SchwarzD: _ls_schwarz_d,
-    n.Lidinoid: _ls_lidinoid, n.Neovius: _ls_neovius,
-    n.FischerKoch: _ls_fischer_koch, n.SplitP: _ls_split_p,
-}
-
-
-def _map_coords(p, coords):
-    """Lattice.apply_coords (and, for the TPMS family, _coord_safety_factor)."""
-    if coords == 0:
-        return p, 1.0
-    x, y, z = p.T
-    if coords == 1:
-        pm = np.stack([np.hypot(x, z), np.arctan2(z, x), y], axis=1)
-    else:
-        r = np.sqrt(x * x + y * y + z * z)
-        pm = np.stack([r, np.arctan2(z, x), np.arccos(np.clip(y / (r + 1e-6), -1.0, 1.0))], axis=1)
-    return pm, np.maximum(1.0, 1.0 / np.maximum(pm[:, 0], 1e-3))
-
-
-def _tpms(node, p):
-    freq = 2.0 * np.pi / node.period
-    pm, safety = _map_coords(p, node.coords)
-    x, y, z = (pm * freq).T
-    val = LEVEL_SETS[type(node)](x, y, z)
-    if type(node) is n.GyroidShell:
-        d = np.abs(val) - node.thickness * 0.5
-    else:
-        if node.invert:
-            val = -val
-        d = val - node.thickness if node.sheet else np.abs(val) - node.thickness
-    return node.NORM * d / (freq * safety)
-
-
-def _gyroid_abc(a, b, c):
-    sa, ca, sb, cb, sc, cc = np.sin(a), np.cos(a), np.sin(b), np.cos(b), np.sin(c), np.cos(c)
-    return (sa * cb + sb * cc + sc * ca, ca * cb - sc * sa, cb * cc - sa * sb, cc * ca - sb * sc)
-
-
-def _curvilinear(node, p):
-    f = 2.0 * np.pi / node.period
-    x, y, z = p.T
-    fg = np.zeros((2, len(p)))
-    if node.mask & 1:
-        q = _gyroid_abc(x * f, y * f, z * f)
-        fg += node.w_planar * np.stack([q[0], f * np.sqrt(q[1] ** 2 + q[2] ** 2 + q[3] ** 2)])
-    if node.mask & 2:
-        r, theta = np.hypot(x, z), np.arctan2(z, x)
-        q = _gyroid_abc(r * f, node.n_theta * theta, y * f)
-        gt = node.n_theta / np.maximum(r, node.axis_floor)
-        fg += node.w_cyl * np.stack([q[0], np.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * f) ** 2)])
-    if node.mask & 4:
-        rho = np.sqrt(x * x + y * y + z * z) + 1e-6
-        d_axis, theta = np.hypot(x, z), np.arctan2(z, x)
-        phi = np.arctan2(d_axis, y)
-        q = _gyroid_abc(rho * f, node.n_theta * theta, node.m_phi * phi)
-        gt, gp = node.n_theta / np.maximum(d_axis, node.axis_floor), node.m_phi / rho
-        fg += node.w_sph * np.stack([q[0], np.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * gp) ** 2)])
-    val = -fg[0] if node.invert else fg[0]
-    d = val - node.thickness if node.sheet else np.abs(val) - node.thickness
-    return node.TRUST * d / np.maximum(fg[1], 0.5 * f)
-
-
-def _grid_lattice(node, p):
-    per = node.period
-    p, _ = _map_coords(p, node.coords)
-    q = (p / per + 0.5)
-    qa = np.abs((q - np.floor(q) - 0.5) * per)
-    dist = np.full(len(p), 1e10)
-    if node.kind in (0, 2):
-        dist = np.minimum(dist, np.minimum(np.hypot(qa[:, 1], qa[:, 2]),
-                                           np.minimum(np.hypot(qa[:, 0], qa[:, 2]),
-                                                      np.hypot(qa[:, 0], qa[:, 1]))))
-    if node.kind in (1, 2):
-        corner = np.full(3, 0.5 * per)
-        h = np.clip((qa * corner).sum(axis=1) / (corner @ corner), 0.0, 1.0)
-        dist = np.minimum(dist, np.linalg.norm(qa - h[:, None] * corner, axis=1))
-    return dist - node.thickness
-
-
 # --- Closed-form primitives: the formulas of ``fluidform.primitives``, with
 # ``np.where`` for their branches (both sides are evaluated, so negative
 # square roots in the unused side are silenced) ---
@@ -240,7 +120,7 @@ def _field_thickness(node, p):
     if isinstance(c, n.GridLattice):
         return d - (m - 1.0) * c.thickness
     freq = 2.0 * np.pi / c.period
-    _, safety = _map_coords(q, c.coords)
+    _, safety = formulas.map_coords(F.as_vec(q), c.coords)
     return d - (m - 1.0) * n.field_scale(c) * c.thickness / (freq * safety)
 
 
@@ -543,7 +423,6 @@ def _custom(node, p):
 
 
 _EVAL = {
-    n.GridLattice: _grid_lattice,
     n.Twist: _twist, n.Shear: _shear,
     n.FieldThickness: _field_thickness, n.FieldBlend: _field_blend,
     n.Bend: _bend, n.Finish: _finish, n.Roughen: _roughen, n.Displace: _displace, n.Tile: _tile, n.PatternLinear: _pattern_linear,
@@ -558,8 +437,6 @@ _EVAL.update({t: (lambda node, p, f=f: evaluate(node.child, f.numpy_map(node, p)
               for t, f in F.MAPS.items()})
 _EVAL.update({t: (lambda node, p, f=f: f.numpy_node(node, p, evaluate))
               for reg in (F.SCALE_MAPS, F.UNARIES, F.STATIC_NODES) for t, f in reg.items()})
-_EVAL.update({t: _tpms for t in LEVEL_SETS})
-_EVAL[n.CurvilinearGyroid] = _curvilinear
 _EVAL[n.GridSDF] = _grid_sdf
 
 

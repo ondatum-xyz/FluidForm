@@ -85,87 +85,6 @@ fn ir_height(base: u32, nu: i32, nv: i32, rep: bool, u: f32, v: f32) -> f32 {
     let c = mix(ir_height_at(base, nu, nv, rep, i, j + 1), ir_height_at(base, nu, nv, rep, i + 1, j + 1), fx);
     return mix(a, c, fy);
 }
-
-fn ir_map_cyl(p: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(length(p.xz), atan2(p.z, p.x), p.y);
-}
-
-fn ir_map_polar(p: vec3<f32>) -> vec3<f32> {
-    let r = length(p);
-    return vec3<f32>(r, atan2(p.z, p.x), acos(p.y / (r + 1e-6)));
-}
-
-fn ir_gyroid_abc(a: f32, b: f32, c: f32) -> vec4<f32> {
-    let sa = sin(a); let ca = cos(a);
-    let sb = sin(b); let cb = cos(b);
-    let sc = sin(c); let cc = cos(c);
-    return vec4<f32>(sa * cb + sb * cc + sc * ca, ca * cb - sc * sa, cb * cc - sa * sb, cc * ca - sb * sc);
-}
-
-fn ir_gyroid_planar(p: vec3<f32>, f: f32) -> vec2<f32> {
-    let q = ir_gyroid_abc(p.x * f, p.y * f, p.z * f);
-    return vec2<f32>(q.x, f * sqrt(q.y * q.y + q.z * q.z + q.w * q.w));
-}
-
-fn ir_gyroid_cylindrical(p: vec3<f32>, f: f32, n_theta: f32, axis_floor: f32) -> vec2<f32> {
-    let r = length(p.xz);
-    let q = ir_gyroid_abc(r * f, n_theta * atan2(p.z, p.x), p.y * f);
-    let gt = n_theta / max(r, axis_floor);
-    let g = vec3<f32>(q.y * f, q.z * gt, q.w * f);
-    return vec2<f32>(q.x, length(g));
-}
-
-fn ir_gyroid_spherical(p: vec3<f32>, f: f32, n_theta: f32, m_phi: f32, axis_floor: f32) -> vec2<f32> {
-    let rho = length(p) + 1e-6;
-    let d_axis = length(p.xz);
-    let q = ir_gyroid_abc(rho * f, n_theta * atan2(p.z, p.x), m_phi * atan2(d_axis, p.y));
-    let gt = n_theta / max(d_axis, axis_floor);
-    let gp = m_phi / rho;
-    let g = vec3<f32>(q.y * f, q.z * gt, q.w * gp);
-    return vec2<f32>(q.x, length(g));
-}
-
-fn ir_ls_gyroid(sp: vec3<f32>) -> f32 {
-    return sin(sp.x) * cos(sp.y) + sin(sp.y) * cos(sp.z) + sin(sp.z) * cos(sp.x);
-}
-
-fn ir_ls_schwarz_p(sp: vec3<f32>) -> f32 {
-    return cos(sp.x) + cos(sp.y) + cos(sp.z);
-}
-
-fn ir_ls_schwarz_d(sp: vec3<f32>) -> f32 {
-    return sin(sp.x) * sin(sp.y) * sin(sp.z) + sin(sp.x) * cos(sp.y) * cos(sp.z)
-         + cos(sp.x) * sin(sp.y) * cos(sp.z) + cos(sp.x) * cos(sp.y) * sin(sp.z);
-}
-
-fn ir_ls_lidinoid(sp: vec3<f32>) -> f32 {
-    let s = sin(sp);
-    let c = cos(sp);
-    let c2 = cos(2.0 * sp);
-    return 0.5 * (s.x * c.y * c.z + c.x * s.y * c.z + c.x * c.y * s.z)
-         - 0.5 * (c2.x * c2.y + c2.y * c2.z + c2.z * c2.x);
-}
-
-fn ir_ls_neovius(sp: vec3<f32>) -> f32 {
-    let c = cos(sp);
-    return 3.0 * (c.x + c.y + c.z) + 4.0 * c.x * c.y * c.z;
-}
-
-fn ir_ls_fischer_koch(sp: vec3<f32>) -> f32 {
-    let s = sin(sp);
-    let c = cos(sp);
-    let c2 = cos(2.0 * sp);
-    return c2.x * s.y * c.z + c.x * c2.y * s.z + s.x * c.y * c2.z;
-}
-
-fn ir_ls_split_p(sp: vec3<f32>) -> f32 {
-    let s = sin(sp);
-    let c = cos(sp);
-    let c2 = cos(2.0 * sp);
-    return 1.1 * (sin(2.0 * sp.x) * s.z * c.y + sin(2.0 * sp.y) * s.x * c.z + sin(2.0 * sp.z) * s.y * c.x)
-         - 0.2 * (c2.x * c2.y + c2.y * c2.z + c2.z * c2.x)
-         - 0.4 * (c2.x + c2.y + c2.z);
-}
 """
 
 PRELUDE = """\
@@ -403,20 +322,6 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                 head += f"    var k = array<f32, {len(node.params)}>({slots});\n"
         out.append(f"{sig} {{\n{head}{body}\n}}\n")
         return name, end
-    if t in _LEVEL_SET:
-        val = "-val" if node.invert else "val"
-        d = f"{val} - {_p(o + 1)}" if node.sheet else f"abs({val}) - {_p(o + 1)}"
-        if t is n.GyroidShell:
-            d = f"abs(val) - {_p(o + 1)} * 0.5"
-        pm = {0: "p", 1: "ir_map_cyl(p)", 2: "ir_map_polar(p)"}[node.coords]
-        safety = "1.0" if node.coords == 0 else "max(1.0, 1.0 / max(pm.x, 1e-3))"
-        out.append(f"{sig} {{\n"
-                   f"    let pm = {pm};\n"
-                   f"    let freq = 2.0 * IR_PI / {_p(o)};\n"
-                   f"    let val = {_LEVEL_SET[t]}(pm * freq);\n"
-                   f"    return {node.NORM!r} * ({d}) / (freq * ({safety}));\n"
-                   f"}}\n")
-        return name, o + 2
     if t is n.GizmoAxes:
         body = ["    let size = " + _p(o) + ";", "    let t = " + _p(o + 1) + ";",
                 "    let h = t * 10.0;", "    let r = t * 2.5;", "    var d = length(p) - t * 2.0;"]
@@ -570,32 +475,6 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                     "    }\n" + fallback)
         out.append(f"{sig} {{\n{body}}}\n")
         return name, o + 10
-    if t is n.CurvilinearGyroid:
-        body = [f"    let freq = 2.0 * IR_PI / {_p(o)};", "    var fg = vec2<f32>(0.0);"]
-        if node.mask & 1:
-            body.append(f"    fg = fg + {_p(o + 5)} * ir_gyroid_planar(p, freq);")
-        if node.mask & 2:
-            body.append(f"    fg = fg + {_p(o + 6)} * ir_gyroid_cylindrical(p, freq, {_p(o + 2)}, {_p(o + 4)});")
-        if node.mask & 4:
-            body.append(f"    fg = fg + {_p(o + 7)} * ir_gyroid_spherical(p, freq, {_p(o + 2)}, {_p(o + 3)}, {_p(o + 4)});")
-        v = "-fg.x" if node.invert else "fg.x"
-        d = f"{v} - {_p(o + 1)}" if node.sheet else f"abs({v}) - {_p(o + 1)}"
-        body.append(f"    return {node.TRUST!r} * ({d}) / max(fg.y, 0.5 * freq);")
-        out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
-        return name, o + 8
-    if t is n.GridLattice:
-        pm = {0: "p", 1: "ir_map_cyl(p)", 2: "ir_map_polar(p)"}[node.coords]
-        body = ["    let per = " + _p(o) + ";",
-                f"    let qa = abs((fract({pm} / per + 0.5) - 0.5) * per);",
-                "    var dist = 1e10;"]
-        if node.kind in (0, 2):
-            body.append("    dist = min(dist, min(length(qa.yz), min(length(qa.xz), length(qa.xy))));")
-        if node.kind in (1, 2):
-            body += ["    let corner = vec3<f32>(0.5 * per);",
-                     "    let h = clamp(dot(qa, corner) / dot(corner, corner), 0.0, 1.0);",
-                     "    dist = min(dist, length(qa - corner * h));"]
-        out.append(f"{sig} {{\n" + "\n".join(body) + f"\n    return dist - {_p(o + 1)};\n}}\n")
-        return name, o + 2
     if t in _PRIMITIVE:
         args, k = [], o
         for _, size in node.PARAMS:
@@ -917,13 +796,6 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
         return name, end
     raise TypeError(f"no WGSL rule for {t.__name__}")
 
-
-_LEVEL_SET = {
-    n.Gyroid: "ir_ls_gyroid", n.SchwarzP: "ir_ls_schwarz_p", n.SchwarzD: "ir_ls_schwarz_d",
-    n.Lidinoid: "ir_ls_lidinoid", n.Neovius: "ir_ls_neovius",
-    n.FischerKoch: "ir_ls_fischer_koch", n.SplitP: "ir_ls_split_p",
-    n.GyroidShell: "ir_ls_gyroid",
-}
 
 _PRIMITIVE = {t: f.name for t, f in F.LEAVES.items()}   # traced (fluidform.ir.formulas)
 

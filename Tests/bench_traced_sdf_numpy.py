@@ -33,7 +33,16 @@ def cases(n):
             "Sphere": n.Sphere(1.0), "Box": n.Box((0.8, 0.5, 1.1)), "Slab": n.Slab(0.4),
             "RoundCone": n.RoundCone(0.9, 0.3, 1.6), "Cone": n.Cone(1.0, 0.4, 1.8),
             "Pyramid": n.Pyramid(1.6, 1.4), "HexPrism": n.HexPrism(0.9, 1.4),
-            "Octahedron": n.Octahedron(1.3), "CutSphere": n.CutSphere(1.2, 0.4)}
+            "Octahedron": n.Octahedron(1.3), "CutSphere": n.CutSphere(1.2, 0.4),
+            # E2.3
+            "Gyroid": n.Gyroid(1.6, 0.3), "Gyroid (sheet, cylindrical)": n.Gyroid(1.6, 0.3, True, False, 1),
+            "Gyroid (polar)": n.Gyroid(1.6, 0.3, False, False, 2), "GyroidShell": n.GyroidShell(1.6, 0.3),
+            "SchwarzP": n.SchwarzP(1.6, 0.3), "SchwarzD": n.SchwarzD(1.6, 0.3), "Lidinoid": n.Lidinoid(1.6, 0.3),
+            "Neovius": n.Neovius(1.6, 0.3), "FischerKoch": n.FischerKoch(1.6, 0.3), "SplitP": n.SplitP(1.6, 0.3),
+            "GridLattice (axes)": n.GridLattice(1.4, 0.12, 0, 0),
+            "GridLattice (both, polar)": n.GridLattice(1.4, 0.12, 2, 2),
+            "CurvilinearGyroid (cylindrical)": n.CurvilinearGyroid(1.6, 0.3, 6.0, 5.0, 0.3, 0.3, 0.45, 0.25, 2),
+            "CurvilinearGyroid (blended)": n.CurvilinearGyroid(1.6, 0.3, 6.0, 5.0, 0.3, 0.3, 0.45, 0.25, 7)}
 
 
 A, B = cases(nb), cases(nn)

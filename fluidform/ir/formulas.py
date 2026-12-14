@@ -10,9 +10,8 @@ so the reference values are unchanged.
 from __future__ import annotations
 
 from . import nodes as n
-from .formula import (abs, atan2, blend, clamp, cos, cross, floor, helper, leaf, length, max, min, mix,
-                      point_map, select, sin, sqrt, vec2, vec4)
-from .formula import vec3
+from .formula import (abs, acos, atan2, blend, clamp, cos, cross, dot, floor, fract, helper, leaf, length, max,
+                      min, mix, point_map, select, sin, sqrt, vec2, vec3, vec4)
 
 TWO_PI = 6.283185307179586
 PI = 3.141592653589793
@@ -288,3 +287,177 @@ def thread(p, major_r, half_len, pitch, taper, depth, external):
     r_surf = major_r + taper * p.y - depth * (abs(phi) / PI)
     d_radial = r - r_surf if external else r_surf - r
     return max(d_radial, abs(p.y) - half_len)
+
+
+# --- lattices (static mode: sheet / invert / coords / kind / mask are Python values) ---
+
+@helper("ir_map_cyl", "vec3")
+def map_cyl(p):
+    """Cylindrical lattice coordinates (r, theta, y): Lattice.apply_coords."""
+    return vec3(length(p.xz), atan2(p.z, p.x), p.y)
+
+
+@helper("ir_map_polar", "vec3")
+def map_polar(p):
+    """Spherical lattice coordinates (r, theta, phi)."""
+    r = length(p)
+    return vec3(r, atan2(p.z, p.x), acos(clamp(p.y / (r + 1e-6), -1.0, 1.0)))
+
+
+def map_coords(p, coords):
+    """``(point in the lattice's coordinates, safety)``: Lattice.apply_coords and,
+    for the TPMS family, _coord_safety_factor (the distance is divided by it,
+    since angles stretch near the axis). ``coords`` is static."""
+    if coords == 0:
+        return p, 1.0
+    pm = map_cyl(p) if coords == 1 else map_polar(p)
+    return pm, max(1.0, 1.0 / max(pm.x, 1e-3))
+
+
+@helper("ir_ls_gyroid", "vec3")
+def ls_gyroid(sp):
+    return sin(sp.x) * cos(sp.y) + sin(sp.y) * cos(sp.z) + sin(sp.z) * cos(sp.x)
+
+
+@helper("ir_ls_schwarz_p", "vec3")
+def ls_schwarz_p(sp):
+    return cos(sp.x) + cos(sp.y) + cos(sp.z)
+
+
+@helper("ir_ls_schwarz_d", "vec3")
+def ls_schwarz_d(sp):
+    sx, sy, sz, cx, cy, cz = sin(sp.x), sin(sp.y), sin(sp.z), cos(sp.x), cos(sp.y), cos(sp.z)
+    return sx * sy * sz + sx * cy * cz + cx * sy * cz + cx * cy * sz
+
+
+@helper("ir_ls_lidinoid", "vec3")
+def ls_lidinoid(sp):
+    sx, sy, sz, cx, cy, cz = sin(sp.x), sin(sp.y), sin(sp.z), cos(sp.x), cos(sp.y), cos(sp.z)
+    c2x, c2y, c2z = cos(2.0 * sp.x), cos(2.0 * sp.y), cos(2.0 * sp.z)
+    return (0.5 * (sx * cy * cz + cx * sy * cz + cx * cy * sz)
+            - 0.5 * (c2x * c2y + c2y * c2z + c2z * c2x))
+
+
+@helper("ir_ls_neovius", "vec3")
+def ls_neovius(sp):
+    cx, cy, cz = cos(sp.x), cos(sp.y), cos(sp.z)
+    return 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
+
+
+@helper("ir_ls_fischer_koch", "vec3")
+def ls_fischer_koch(sp):
+    sx, sy, sz, cx, cy, cz = sin(sp.x), sin(sp.y), sin(sp.z), cos(sp.x), cos(sp.y), cos(sp.z)
+    c2x, c2y, c2z = cos(2.0 * sp.x), cos(2.0 * sp.y), cos(2.0 * sp.z)
+    return c2x * sy * cz + cx * c2y * sz + sx * cy * c2z
+
+
+@helper("ir_ls_split_p", "vec3")
+def ls_split_p(sp):
+    sx, sy, sz, cx, cy, cz = sin(sp.x), sin(sp.y), sin(sp.z), cos(sp.x), cos(sp.y), cos(sp.z)
+    c2x, c2y, c2z = cos(2.0 * sp.x), cos(2.0 * sp.y), cos(2.0 * sp.z)
+    return (1.1 * (sin(2.0 * sp.x) * sz * cy + sin(2.0 * sp.y) * sx * cz + sin(2.0 * sp.z) * sy * cx)
+            - 0.2 * (c2x * c2y + c2y * c2z + c2z * c2x)
+            - 0.4 * (c2x + c2y + c2z))
+
+
+#: node type -> the unit-frequency level set of each TPMS lattice
+LEVEL_SETS = {
+    n.Gyroid: ls_gyroid, n.GyroidShell: ls_gyroid, n.SchwarzP: ls_schwarz_p, n.SchwarzD: ls_schwarz_d,
+    n.Lidinoid: ls_lidinoid, n.Neovius: ls_neovius, n.FischerKoch: ls_fischer_koch, n.SplitP: ls_split_p,
+}
+
+
+def _tpms(node_cls, wgsl_name):
+    """One rule for the family (see ``nodes._Tpms``): the class's level set at
+    ``p * freq`` in the lattice's coordinates, as a wall of ``thickness``."""
+    level_set, norm, shell = LEVEL_SETS[node_cls], node_cls.NORM, node_cls is n.GyroidShell
+
+    @leaf(node_cls, wgsl_name)
+    def tpms(p, period, thickness, sheet, invert, coords):
+        freq = TWO_PI / period
+        pm, safety = map_coords(p, coords)
+        val = level_set(pm * freq)
+        if shell:
+            d = abs(val) - thickness * 0.5
+        else:
+            if invert:
+                val = -val
+            d = val - thickness if sheet else abs(val) - thickness
+        return norm * d / (freq * safety)
+    return tpms
+
+
+TPMS = {cls: _tpms(cls, name) for cls, name in (
+    (n.Gyroid, "ir_sd_gyroid"), (n.GyroidShell, "ir_sd_gyroid_shell"), (n.SchwarzP, "ir_sd_schwarz_p"),
+    (n.SchwarzD, "ir_sd_schwarz_d"), (n.Lidinoid, "ir_sd_lidinoid"), (n.Neovius, "ir_sd_neovius"),
+    (n.FischerKoch, "ir_sd_fischer_koch"), (n.SplitP, "ir_sd_split_p"))}
+
+
+@leaf(n.GridLattice, "ir_sd_grid_lattice")
+def grid_lattice(p, period, thickness, kind, coords):
+    """Struts along the cell axes (``kind`` 0), the cell diagonals (1) or both (2)."""
+    pm, _ = map_coords(p, coords)
+    qa = abs((fract(pm / period + 0.5) - 0.5) * period)
+    dist = 1e10
+    if kind in (0, 2):
+        dist = min(dist, min(length(qa.yz), min(length(qa.xz), length(qa.xy))))
+    if kind in (1, 2):
+        c = 0.5 * period
+        corner = vec3(c, c, c)
+        h = clamp(dot(qa, corner) / dot(corner, corner), 0.0, 1.0)
+        dist = min(dist, length(qa - corner * h))
+    return dist - thickness
+
+
+@helper("ir_gyroid_abc", "f32", "f32", "f32")
+def gyroid_abc(a, b, c):
+    """The gyroid of three phases and its partial derivatives: (value, d/da, d/db, d/dc)."""
+    sa, ca, sb, cb, sc, cc = sin(a), cos(a), sin(b), cos(b), sin(c), cos(c)
+    return vec4(sa * cb + sb * cc + sc * ca, ca * cb - sc * sa, cb * cc - sa * sb, cc * ca - sb * sc)
+
+
+@helper("ir_gyroid_planar", "vec3", "f32")
+def gyroid_planar(p, f):
+    """(field, |gradient|) of the Cartesian gyroid of frequency ``f``."""
+    q = gyroid_abc(p.x * f, p.y * f, p.z * f)
+    return vec2(q.x, f * sqrt(q.y * q.y + q.z * q.z + q.w * q.w))
+
+
+@helper("ir_gyroid_cylindrical", "vec3", "f32", "f32", "f32")
+def gyroid_cylindrical(p, f, n_theta, axis_floor):
+    r = length(p.xz)
+    q = gyroid_abc(r * f, n_theta * atan2(p.z, p.x), p.y * f)
+    gt = n_theta / max(r, axis_floor)
+    return vec2(q.x, length(vec3(q.y * f, q.z * gt, q.w * f)))
+
+
+@helper("ir_gyroid_spherical", "vec3", "f32", "f32", "f32", "f32")
+def gyroid_spherical(p, f, n_theta, m_phi, axis_floor):
+    rho = length(p) + 1e-6
+    d_axis = length(p.xz)
+    q = gyroid_abc(rho * f, n_theta * atan2(p.z, p.x), m_phi * atan2(d_axis, p.y))
+    gt = n_theta / max(d_axis, axis_floor)
+    gp = m_phi / rho
+    return vec2(q.x, length(vec3(q.y * f, q.z * gt, q.w * gp)))
+
+
+@leaf(n.CurvilinearGyroid, "ir_sd_curvilinear_gyroid")
+def curvilinear_gyroid(p, period, thickness, n_theta, m_phi, axis_floor, w_planar, w_cyl, w_sph,
+                       mask, sheet, invert):
+    """A weighted sum of the planar, cylindrical and spherical gyroid fields
+    (``mask`` says which are evaluated), as a first-order distance:
+    ``TRUST * d / max(|grad|, freq / 2)``."""
+    f = TWO_PI / period
+    fields = []
+    if mask & 1:
+        fields.append(w_planar * gyroid_planar(p, f))
+    if mask & 2:
+        fields.append(w_cyl * gyroid_cylindrical(p, f, n_theta, axis_floor))
+    if mask & 4:
+        fields.append(w_sph * gyroid_spherical(p, f, n_theta, m_phi, axis_floor))
+    field, grad = 0.0, 0.0
+    for fg in fields:
+        field, grad = field + fg.x, grad + fg.y
+    val = -field if invert else field
+    d = val - thickness if sheet else abs(val) - thickness
+    return n.CurvilinearGyroid.TRUST * d / max(grad, 0.5 * f)
