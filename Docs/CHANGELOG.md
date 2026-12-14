@@ -6,11 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
-- **`analyse_lattice` is faster and uses less memory.** The strut and pore sizes come from one distance
-  transform per band of radius; each now runs block by block with a halo of the band's reach, on four
-  threads, so memory follows the block and not the grid. A gyroid at `resolution=256`: 168 s to 69 s and a
-  peak of 7.8 GiB to 3.0 GiB (128: 9.3 s to 4.0 s; its peak rises from 1.2 to 1.5 GiB). Every voxel's
-  thickness is what it was.
+- **Threaded NumPy sampling without a GPU.** Large CPU evaluations (`sample_grid` and `sample_points` on
+  NumPy, so the grid bake, meshing, printability and the voxeliser without an adapter; the detail bake;
+  `GeometryObject.evaluate`; the production check's fallback) run in 256k-point chunks on a pool of
+  `min(4, cpu_count)` threads (`fluidform.cpu_parallel`; `FLUIDFORM_CPU_THREADS` or
+  `cpu_parallel.set_workers` changes it, 1 turns it off). NumPy's ufuncs release the GIL: 1.4-1.6x faster
+  on 2M points and on 256^3 grids of complex scenes, with lower peak memory, and bitwise the same result.
+  Inputs under 512k points run as before. A scene holding a `CustomSDF` stays on one thread unless the class
+  sets `THREAD_SAFE = True` (its `sdf_numpy` is user code that may keep state).
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
@@ -25,6 +28,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
   4% more triangles. The tolerance guarantee is unchanged (stopping sooner only collapses fewer edges).
   `min_fraction=0.002`, or `with mesh_simplify.stopping(0.002):` round an export, gives the old meshes;
   build records keep the value (`simplify_min_fraction`), and records from before rebuild with 0.002.
+- **`analyse_lattice` is faster and uses less memory.** The strut and pore sizes come from one distance
+  transform per band of radius; each now runs block by block with a halo of the band's reach, on four
+  threads, so memory follows the block and not the grid. A gyroid at `resolution=256`: 168 s to 69 s and a
+  peak of 7.8 GiB to 3.0 GiB (128: 9.3 s to 4.0 s; its peak rises from 1.2 to 1.5 GiB). Every voxel's
+  thickness is what it was.
 - **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
   bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
   `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
