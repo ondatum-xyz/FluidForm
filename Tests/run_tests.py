@@ -412,6 +412,12 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "mesh_writers",
+        "file":    "test_mesh_writers.py",
+        "desc":    "Fast mesh writers: 3MF row template gives the same text; parallel deflate gives the zipfile bytes in one block and a valid zip with the same model text in many; ZIP64 records match zipfile's; STL byte-identical to trimesh's export",
+        "timeout": 180,
+    },
+    {
         "name":    "issue92_export_bounds",
         "file":    "test_issue92_export_bounds.py",
         "desc":    "Issue #92 regression: export_sdf_to_stl/export_multi_material_stl use tight BVH bounds (not the ±50 fallback) when no build_volume is set",
@@ -693,7 +699,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue309_lattice_export",
         "file":    "test_issue309_lattice_export.py",
-        "desc":    "Issue #309: error-bounded simplification (sphere within tolerance, box and gyroid, genus kept); block meshing welds watertight to the one-piece mesh; voxel=; 3MF (mm, named coloured objects, Z-up, deterministic, rebuilds); analytic STEP for cone, torus, pipe and capsule with every edge used once each way and outward sphere faces; mixed STEP (exact envelope, tessellated lattice); records keep tolerance and voxel",
+        "desc":    "Issue #309: error-bounded simplification (sphere within tolerance, box and gyroid, genus kept); block meshing welds watertight to the one-piece mesh; voxel=; 3MF (mm, named coloured objects, Z-up, deterministic, rebuilds); analytic STEP for cone, torus, pipe and capsule with every edge used once each way and outward sphere faces; mixed STEP (exact envelope, tessellated lattice); records keep tolerance and voxel; simplification stops after a round under 1% (stopping(), records keep it, older records rebuild with 0.002)",
         "timeout": 600,
     },
     {

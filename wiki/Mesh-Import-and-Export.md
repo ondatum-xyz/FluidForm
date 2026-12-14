@@ -132,7 +132,7 @@ light = MarchingCubes.mesh_scene(scene, voxel=0.1, tolerance=0.01)
 print(len(fine.faces), "->", len(light.faces), "triangles; watertight:", light.is_watertight)
 ```
 
-The tolerance is measured against the sampled grid, so it adds to the grid's own error: marching cubes rounds a sharp edge by up to about a fifth of a cell. Simplification is NumPy and takes about 25 µs per input triangle.
+The tolerance is measured against the sampled grid, so it adds to the grid's own error: marching cubes rounds a sharp edge by up to about a fifth of a cell. Simplification is NumPy and takes about 25 µs per input triangle. It works in rounds, each sweeping the whole mesh, and stops after a round that removes under 1% of what is left: later rounds cost as much and remove less still. On the parts measured that leaves up to 4% more triangles, and saves most of the time on a lattice that barely simplifies at a fine tolerance. For the meshes from before this stop (at 0.2%), wrap the export in `fluidform.mesh_simplify.stopping(0.002)`; `stopping(0)` runs until no edge can collapse. Build records keep the value, so a record rebuilds the same mesh, and records from before rebuild with 0.002.
 
 ### 3MF
 

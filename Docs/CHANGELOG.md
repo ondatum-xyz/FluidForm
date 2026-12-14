@@ -14,6 +14,32 @@ Most recent work at the top. Dates are approximate (derived from git log).
   on 2M points and on 256^3 grids of complex scenes, with lower peak memory, and bitwise the same result.
   Inputs under 512k points run as before. A scene holding a `CustomSDF` stays on one thread unless the class
   sets `THREAD_SAFE = True` (its `sdf_numpy` is user code that may keep state).
+- **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
+  template (the same text), and models over a million vertices and triangles are deflated on a
+  thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
+  (`zipfile` can't take pre-compressed data). The file holds the same text, is the same size to
+  within a few hundred bytes, and small models give the same bytes as before. STL from
+  `MarchingCubes` is written in chunks on a few threads, byte for byte what trimesh wrote, without
+  trimesh's cache hashing the whole mesh first.
+- **Mesh simplification stops after a round that removes under 1%** (`mesh_simplify.simplify`,
+  `min_fraction`, was 0.2%). Each round sweeps the whole mesh, so a lattice that barely simplifies at a
+  fine tolerance spent most of its time on rounds that removed almost nothing: a 128³ gyroid lattice at
+  `tolerance=0.05` now runs 4 rounds instead of 11, for 2% more triangles. Other parts measured keep up to
+  4% more triangles. The tolerance guarantee is unchanged (stopping sooner only collapses fewer edges).
+  `min_fraction=0.002`, or `with mesh_simplify.stopping(0.002):` round an export, gives the old meshes;
+  build records keep the value (`simplify_min_fraction`), and records from before rebuild with 0.002.
+- **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
+  bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
+  `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
+  once per candidate direction. On a 256-cell gyroid and Schwarz P lattice the feature-size check goes
+  from 60 s to 11 s, and a 50-direction orientation search from 5.4 s to 0.38 s on the CPU (2.6 s to
+  1.1 s with a GPU). Results are bitwise identical.
+- **Optional `edt` extra.** `pip install "fluidform[edt]"` adds the `edt` package (LGPL-3.0-or-later,
+  optional only) for the Euclidean distance transforms of `FeatureSizeChecker` and `analyse_lattice`
+  (`fluidform/_edt.py`); without it scipy's run as before. With it the lattice feature-size check takes
+  2.2 s. `analyse_lattice` gains about 10%: most of its time is the nearest-centre transform, which needs
+  scipy's indices. On unit voxels (`analyse_lattice`) the distances are bitwise scipy's; on anisotropic
+  voxels they are float32, within about 1e-7 relative.
 - **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
   (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
   being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
