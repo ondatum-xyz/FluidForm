@@ -882,12 +882,15 @@ def export_stl(path, step=0.4, **params):
     objs, _ = build_insert(cutaway=False, machined=False, **params)
     body, lattice = objs[0], objs[1]
     lo, hi = map(np.asarray, body.sdf_bounds())
-    lo, hi = lo - 2 * step, hi + 2 * step
+    # Two and a half steps of margin: the half step keeps the faces that sit on round coordinates off
+    # the sample planes at the default step, where marching cubes would make slivers of them.
+    lo, hi = lo - 2.5 * step, hi + 2.5 * step
     shape = np.ceil((hi - lo) / step).astype(int) + 1
     axes = [lo[a] + step * np.arange(shape[a]) for a in range(3)]
     P = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
     d = np.concatenate([np.minimum(body.evaluate(P[i:i + 1_000_000]), lattice.evaluate(P[i:i + 1_000_000]))
                         for i in range(0, len(P), 1_000_000)]).astype(np.float32).reshape(shape)
+    d[np.abs(d) < 1e-6] = 1e-6       # a sample on a face is 0 on NumPy and +-1e-8 on the GPU: call both outside
     verts, faces, _, _ = measure.marching_cubes(d, 0.0, spacing=(step,) * 3)
     mesh = trimesh.Trimesh(verts + lo, faces[:, ::-1])
     mesh.export(path)

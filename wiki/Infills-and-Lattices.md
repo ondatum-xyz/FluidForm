@@ -258,7 +258,7 @@ Things to know:
 
 ## Fine lattices and the baked grid
 
-A lattice with `period` below 4 mm sets its `bakeable` attribute to `False`. Such a lattice is left out of the scene's baked distance grid, because the grid cannot resolve it, and is evaluated directly instead. The practical effect is that grid edits do not act on it. See [Grid Edits](Grid-Edits.md).
+A lattice with `period` below 4 mm sets its `bakeable` attribute to `False`. Such a lattice is left out of the scene's baked distance grid, because the grid cannot resolve it, and is evaluated directly instead. The practical effect is that grid edits do not act on it. The same holds for an object built from such a lattice with `union`, `subtraction` or `intersection`, whichever of the two the method was called on. See [Grid Edits](Grid-Edits.md).
 
 ## See also
 

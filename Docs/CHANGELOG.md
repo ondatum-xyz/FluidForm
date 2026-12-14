@@ -14,6 +14,47 @@ Most recent work at the top. Dates are approximate (derived from git log).
   on 2M points and on 256^3 grids of complex scenes, with lower peak memory, and bitwise the same result.
   Inputs under 512k points run as before. A scene holding a `CustomSDF` stays on one thread unless the class
   sets `THREAD_SAFE = True` (its `sdf_numpy` is user code that may keep state).
+- **Fixed: `PrintabilityAnalyser(resolution=)` was ignored.** Every value gave the same 64-cell grid. It now
+  sets the grid (64 is still the default, so default results are unchanged; a value under 4 or not an integer
+  raises). The analyser also samples the scene as rendered, so a part that was offset or shelled on the grid
+  is analysed as edited, not as it was before.
+- **Fixed: `bakeable` depended on which operand a CSG method was called on.**
+  `Box.intersection(Gyroid(period=2))` counted as bakeable while the reverse did not, so with the SDF cache on
+  the box-first form was drawn from a grid that can't resolve it. `bakeable` is now a property: a composition
+  is bakeable only if every operand is.
+- **Fixed: non-bakeable objects were baked into the SDF grid anyway**, and the renderer took the minimum of
+  the grid and *every* object. The grid kept an aliased copy of a fine lattice or a mesh in the picture, and
+  after a grid edit the unedited objects filled the edit back in: a shelled part rendered and exported solid
+  whenever the scene also held a reference, a mesh or a fine lattice. The grid now holds the bakeable objects
+  only and the others are evaluated beside it (`Scene.grid_objects()`, `Scene.analytic_objects()`), as the wiki
+  already described. The first grid edit on a scene with non-bakeable geometry logs which objects it leaves
+  alone. `Scene.has_analytic_layer` is now a read-only property.
+- **The renderer's grid lookup is plain trilinear** (it was smoothstep-weighted, up to 0.17 of a voxel from
+  the trilinear surface of the same samples). `GridSDF`, the exporter's marching cubes and the simplifier
+  already read a grid that way, so a cached or edited scene is now drawn where it is exported. The detail
+  bake's test for "the grid misses the field here" uses the same lookup; at factor 2 it used to find no error
+  on smooth surfaces because smoothstep and trilinear agree at the midpoints it sampled. A point on a top
+  face of the grid reads the last cell instead of giving a small weight to a sample past the grid. Renders of
+  scenes with `sdf_cache=True` or grid edits change slightly.
+- **Grid re-distancing (`fillet`, `smoothen`) no longer falls back silently.** The GPU path was skipped
+  without a word for a grid over 128 MiB a buffer, or on any error, and the NumPy path then needed 114 bytes
+  a voxel (over 14 GiB at 512³). The size limit is now the device's, a fallback logs a warning with the
+  reason, and the NumPy path works the seeds' offsets out at the seeds only: 28 bytes a voxel, the same
+  result bit for bit.
+- **A detail layer that can't fit is given up before it is baked.** With more candidate cells than
+  `grid_detail_max_bytes` holds, 4,096 of them are sampled first and the bake stops there if they say the
+  layer would pass the limit by a quarter (it used to bake up to the limit and then drop the lot).
+  `GridStore.sample_wgsl` takes any number of points (it failed above 4,194,240, one dispatch).
+- **FEA says when the part is in pieces.** A lattice with walls thinner than a voxel breaks into specks at
+  the analysis resolution; the solve then had no solution and ran to its iteration limit ("is the part held by
+  its supports?"). Solid voxels that no face-to-face path joins to a support are now left out with a warning
+  that counts them and says whether load was on them (`FEAResult.unsupported`, also in `summary()`), and a
+  solve that still runs out of iterations on walls under four voxels thick says so.
+- **Advanced examples: the STL is the same on NumPy and the GPU.** `export_stl` in the micromixer,
+  manifold and conformal-cooling examples sampled exactly on the part's flat faces, where the field is 0 on
+  NumPy and ±1e-8 in the GPU's float32, and marching cubes cut the two differently (8,332 triangles apart on
+  the micromixer at 0.1 mm). Such a sample now counts as outside on both, and the sample planes sit half a
+  step off round coordinates.
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm

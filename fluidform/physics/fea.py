@@ -111,6 +111,8 @@ class FEAResult:
     compliance   : f . u, N mm: twice the strain energy; lower is stiffer.
     yield_strength : (nx, ny, nz) each voxel's yield stress, MPa, when the parts
                    differ (from ``analyse``); None: ``material``'s throughout.
+    unsupported  : how many solid voxels were left out of the solve because no
+                   face-to-face path joins them to a support (see ``solve``).
     """
     grid: VoxelGrid
     material: MechanicalMaterial
@@ -126,6 +128,7 @@ class FEAResult:
     owner: Optional[np.ndarray] = None    # from ``analyse``: which part owns each voxel (-1 none)
     parts: Optional[list] = None          # from ``analyse``: the parts, in owner order
     yield_strength: Optional[np.ndarray] = None
+    unsupported: int = 0
 
     @property
     def max_von_mises(self) -> float:
@@ -172,7 +175,8 @@ class FEAResult:
                 f"(99th percentile {self.percentile_von_mises():.3g}), safety factor {self.safety_factor:.3g}, "
                 f"max displacement {self.max_displacement:.3g} mm, compliance {self.compliance:.4g} N mm; "
                 f"{self.iterations} iterations, {'converged' if self.converged else 'NOT converged'} "
-                f"({self.seconds:.1f} s)")
+                f"({self.seconds:.1f} s)"
+                + (f"; {self.unsupported} voxels not joined to a support were left out" if self.unsupported else ""))
 
     def print_summary(self):
         print(self.summary())
@@ -192,6 +196,39 @@ class FEAResult:
                  * (t[:, 2] if dk else 1 - t[:, 2]))
             out += w[:, None] * self.displacement[i0[:, 0] + di, i0[:, 1] + dj, i0[:, 2] + dk]
         return out
+
+
+def _voxel_nodes(voxels: np.ndarray) -> np.ndarray:
+    """(nx+1, ny+1, nz+1) mask of the nodes of the voxels in the mask ``voxels``."""
+    out = np.zeros(tuple(s + 1 for s in voxels.shape), bool)
+    for i, j, k in _CORNERS:
+        out[i:i + voxels.shape[0], j:j + voxels.shape[1], k:k + voxels.shape[2]] |= voxels
+    return out
+
+
+def _wall_voxels(active: np.ndarray) -> float:
+    """The typical wall thickness of the solid, in voxels: twice the 90th
+    percentile of the solid voxels' depth below the surface (voxel centres,
+    so a wall one voxel thick reads 1)."""
+    from scipy import ndimage
+    depth = ndimage.distance_transform_edt(np.pad(active, 1))[1:-1, 1:-1, 1:-1][active]
+    return float(2.0 * np.percentile(depth, 90) - 1.0) if depth.size else 0.0
+
+
+def _unsupported(active: np.ndarray, fixed: np.ndarray):
+    """(mask of the active voxels that no face-to-face path of active voxels
+    joins to a voxel with a fixed node, how many pieces they form). Voxels
+    that only share an edge or a corner are a hinge, not a joint."""
+    from scipy import ndimage
+    held_node = np.asarray(fixed, bool).reshape(tuple(s + 1 for s in active.shape) + (-1,)).any(-1)
+    touch = np.zeros(active.shape, bool)
+    for i, j, k in _CORNERS:
+        touch |= held_node[i:i + active.shape[0], j:j + active.shape[1], k:k + active.shape[2]]
+    lab, n = ndimage.label(active)
+    held = np.zeros(n + 1, bool)
+    held[np.unique(lab[touch & active])] = True
+    held[0] = True
+    return ~held[lab], int((~held).sum())
 
 
 class _System:
@@ -461,6 +498,11 @@ def solve(grid: VoxelGrid, loads: RasterisedLoads, material: MechanicalMaterial,
 
     A part that the supports don't hold (free to move or spin) has no
     solution: the solve then stops at ``max_iter`` with ``converged`` False.
+    Pieces of the solid that no face-to-face path of voxels joins to a
+    support are such parts, and are left out with a warning that counts them
+    (``FEAResult.unsupported``). They appear when walls are thinner than a
+    voxel (a fine lattice at a coarse resolution breaks into specks): raise
+    the resolution until the count is zero before trusting the result.
     """
     with np.errstate(**_QUIET):
         result = _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, progress)
@@ -476,8 +518,22 @@ def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, pr
     stiffness = np.asarray(stiffness, dtype=np.float64)
     if stiffness.shape != grid.shape:
         raise ValueError(f"stiffness must have the grid's shape {grid.shape}, got {stiffness.shape}")
+    unsupported = 0
     if not loads.fixed.any():
         log.warning("[FluidForm] no supports: the part is free to move and the solve can't converge")
+    else:
+        loose, pieces = _unsupported(grid.solid & (stiffness > 0), loads.fixed)
+        unsupported = int(loose.sum())
+        if unsupported:
+            active = grid.solid & (stiffness > 0)
+            total = int(active.sum())
+            only_loose = _voxel_nodes(loose) & ~_voxel_nodes(active & ~loose)
+            lost = float(np.abs(loads.force.reshape(grid.node_shape + (3,))[only_loose]).sum()) > 0.0
+            log.warning(f"[FluidForm] FEA: {unsupported} of {total} solid voxels ({100.0 * unsupported / total:.0f}%), "
+                        f"in {pieces} piece(s), are not joined face to face to a support and are left out"
+                        f"{', with the load on them' if lost else ''}. Walls thinner than a voxel "
+                        f"({float(np.max(grid.cell)):.3g} mm here) break up like this: raise the resolution.")
+            stiffness = np.where(loose, 0.0, stiffness)
     sysm = _System(grid, loads, float(material.poisson_ratio), stiffness)
     E = float(material.youngs_modulus)
     f = sysm.f / E                                    # solve with E = 1, scale u after
@@ -516,8 +572,12 @@ def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, pr
             p = z + (rz_new / rz) * p
             rz = rz_new
     if not converged and nf > 0.0:
-        log.warning(f"[FluidForm] FEA did not converge: residual {res:.2e} after {it} iterations "
-                    "(is the part held by its supports?)")
+        thick = _wall_voxels(sysm.active)
+        why = (f"walls are about {thick:.0f} voxel(s) thick at this resolution and the solver needs 4 or more: "
+               f"raise the resolution" if thick < 4.0 else "is the part held by its supports?")
+        log.warning(f"[FluidForm] FEA did not converge: residual {res:.2e} after {it} iterations ({why})")
+    elif nf == 0.0 and unsupported:
+        log.warning("[FluidForm] FEA: no load reaches the supported part, so nothing moves: the result is all zeros")
     disp = u.reshape(grid.node_shape + (3,))
     # stresses at element centres
     B0 = _strain_matrix(grid.cell, 0.0, 0.0, 0.0)
@@ -533,7 +593,7 @@ def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, pr
     energy[sysm.active] = 0.5 * np.einsum("ei,ij,ej->e", ue, sysm.Ke, ue) * sysm.scale * E
     compliance = float(sysm.f @ u)
     return FEAResult(grid, material, disp, stress, vm, energy, compliance, it, res, bool(converged),
-                     time.perf_counter() - t0)
+                     time.perf_counter() - t0, unsupported=unsupported)
 
 
 # -- from parts ---------------------------------------------------------------------------
