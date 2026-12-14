@@ -822,7 +822,7 @@ SUITES: list[dict] = [
     {
         "name":    "midsole",
         "file":    "test_midsole.py",
-        "desc":    "Graded lattice midsole example (CustomSDF): WGSL/NumPy parity, solid fraction drawn = asked, grading from the pressure map, printable struts, 1-Lipschitz, bounds, skins and open sides, footprint, cut, the comparison with uniform lattices and EVA, a measured pressure CSV, the --render setup",
+        "desc":    "Graded lattice midsole example (CustomSDF): WGSL/NumPy parity, solid fraction drawn = asked, grading from the pressure map, printable struts, 1-Lipschitz, bounds, skins and open sides, right-foot footprint, heel cup and arch, rocker, the cut along the pressure peaks, the comparison with uniform lattices and EVA, the docstring's numbers, a measured pressure CSV, the --render setup",
         "timeout": 120,  # ~4 s
     },
     {
@@ -841,7 +841,7 @@ SUITES: list[dict] = [
     {
         "name":    "conformal_cooling",
         "file":    "test_conformal_cooling.py",
-        "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL): parts NumPy = WGSL and empty outside bounds; one water volume port to port, spiral at depth, MIN_WEB steel to other voids; parts apart, fittings and dowels seated; machined holes printed undersize; no face over 45 deg, no islands, no sealed pockets; >=2x less surface spread than a baffled H13 insert; Lipschitz within declared",
+        "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL): parts NumPy = WGSL and empty outside bounds; one water volume port to port, spiral at depth, MIN_WEB steel to other voids; parts apart, fittings and dowels seated; machined holes printed undersize; no face over 45 deg, no islands, no sealed pockets; >=2x less surface spread than a baffled H13 insert, docstring table = compare(), hollow interior buys no cooling; temperature map spans both surfaces; viewer and render cuts; Lipschitz within declared",
         "timeout": 900,
     },
     {
