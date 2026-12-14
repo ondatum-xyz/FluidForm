@@ -364,18 +364,14 @@ class GeometryObject:
         self._ir_calls = ()
         vars(self).pop("SDF", None)
 
-    # Never sampled into the scene's SDF grid, even for a grid edit: state that
-    # changes every frame, or a guide that isn't geometry (fluids, point
-    # clouds, references).
-    _never_baked = False
-
     @property
     def bakeable(self) -> bool:
         """Whether the scene's SDF grid may stand in for this object while the
         renderer's cache is on. False for an object the grid can't hold
         faithfully (a lattice finer than the grid resolves, a mesh or scan
         that is a grid already) or that changes every frame: the renderer
-        then evaluates it beside the grid. A composition is bakeable only if
+        then evaluates it beside the grid, and grid edits don't act on it.
+        A composition is bakeable only if
         every operand is, whichever side of the operator each was on."""
         return self._bakeable_with(set())
 

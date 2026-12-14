@@ -8,10 +8,11 @@ kernels it was first checked against went in plan step 5.
   S1  the objects' union: equals the min of the enabled, non-reference
       objects' own fields, for unions, subtraction, a disabled object and references
   S2  WGSL and NumPy backends agree on the sign
-  S3  the grid beside a non-bakeable object: the cache's grid holds the
-      bakeable objects only; a grid edit bakes the others too (never a
-      reference), so rendered sampling is the edited grid; a composition is
-      non-bakeable if any operand is, on either side
+  S3  the grid beside a non-bakeable object: the grid holds the bakeable
+      objects only; a grid edit says which objects it leaves alone, and
+      rendered sampling is min(edited grid, those objects), so the baked
+      objects as they were no longer fill an edit back in; a composition
+      is non-bakeable if any operand is, on either side
   S4  mesh_scene meshes the sampled field (same vertex count as meshing the reference)
   S5  PrintabilityAnalyser classifies the surface and finds the torus's overhang
   S6  SceneVoxelizer: solid, owner ids and colours equal the per-object reference
@@ -125,22 +126,41 @@ def test_grid_beside_analytic():
           f"{sc.grid_objects()} / {sc.analytic_objects()}")
     at_ball = np.array([[1.6, 0.0, 0.0]])
     check("the baked grid has no copy of the ball", float(scene_sampling._grid_values(sc, at_ball)[0]) > 0.0)
-    sc.shell(0.2)
-    check("a grid edit bakes the ball too (an edit is the whole part), never the reference",
-          sc.has_grid_edits and sc.grid_objects() == (0, 1) and sc.analytic_objects() == (2,),
-          f"{sc.grid_objects()} / {sc.analytic_objects()}")
+    import logging
+
+    class Capture(logging.Handler):
+        lines = []
+
+        def emit(self, record):
+            self.lines.append(record.getMessage())
+
+    cap = Capture()
+    logging.getLogger("fluidform").addHandler(cap)
+    try:
+        sc.shell(0.2)
+        sc.offset(0.01)
+    finally:
+        logging.getLogger("fluidform").removeHandler(cap)
+    said = [m for m in cap.lines if "act on the baked objects only" in m]
+    check("the first grid edit says which objects it leaves alone (once, not the reference)",
+          len(said) == 1 and "Sphere" in said[0] and "RefLine" not in said[0] and "1 object(s)" in said[0], cap.lines)
+    check("the scene holds grid edits; the ball is still beside the grid",
+          sc.has_grid_edits and sc.grid_objects() == (0,) and sc.analytic_objects() == (1, 2))
     origin, step, shape = mc._sampling_grid(sc, 32)
     got = scene_sampling.sample_grid(sc, origin, step, shape, rendered=True)
     pts = grid_points(origin, step, shape)
-    want = scene_sampling._grid_values(sc, pts).reshape(shape)
-    err = float(np.abs(got - want).max())
-    check("rendered sampling is the edited grid (the ball as it was doesn't fill the shell back in)",
+    grid = scene_sampling._grid_values(sc, pts).reshape(shape)
+    ball_d = (np.linalg.norm(pts - np.array([1.6, 0.0, 0.0]), axis=1) - 0.5).reshape(shape)
+    err = float(np.abs(got - np.minimum(grid, ball_d)).max())
+    check("rendered sampling is min(edited grid, the ball): the box as it was doesn't fill its shell back in",
           err < 1e-5, f"max err {err:.1e}")
+    centre = float(scene_sampling.sample_grid(sc, (0.0, 0.0, 0.0), (1, 1, 1), (1, 1, 1), rendered=True)[0, 0, 0])
     inside = float(scene_sampling.sample_grid(sc, at_ball[0], (1, 1, 1), (1, 1, 1), rendered=True)[0, 0, 0])
-    check("the ball is hollow: its centre is outside the wall", inside > 0.0, f"{inside:.3f}")
+    check("the box is hollow (it was solid again before), the ball is not: edits don't act on it",
+          centre > 0.0 and inside < 0.0, f"{centre:.3f}, {inside:.3f}")
     d, ids = scene_sampling.sample_grid(sc, origin, step, shape, rendered=True, with_ids=True)
     check("with_ids: the same distances, owners from the objects",
-          float(np.abs(d - want).max()) < 1e-5 and set(np.unique(ids)) <= {-1, 0, 1})
+          float(np.abs(d - got).max()) < 1e-5 and set(np.unique(ids)) <= {-1, 0, 1})
     mesh = mc.MarchingCubes.mesh_scene(sc, resolution=32)
     check("and mesh_scene meshes it", mesh is not None and len(mesh.vertices) > 0)
 

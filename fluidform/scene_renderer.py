@@ -1003,8 +1003,6 @@ class Scene:
         # grows the surface (offset, shell), so it isn't clipped at the
         # grid's edge. 0 for a plain bake.
         self._grid_pad = 0.0
-        # Indices of the objects the grid holds, as last baked (None: never).
-        self._grid_objects = None
 
         # SDF voxel grid — dense 256³ (RISC Phase 2/3 operators), held on the
         # CPU (bakes, edits, exports; the WGSL renderer uploads it). See grid_store.py.
@@ -1048,36 +1046,24 @@ class Scene:
 
     # ── SDF grid baking ───────────────────────────────────────────────────────
 
-    def _bake_set(self, for_edit=False):
-        """Indices in ``self.objects`` of what a bake puts in the SDF grid:
-        the enabled objects that are ``bakeable``; for a grid edit
-        (``for_edit``) every enabled object except the never-baked kinds
-        (references, fluids, point clouds), since an edit applies to the
-        part as a whole, a mesh or a fine lattice included."""
-        return tuple(i for i, o in enumerate(self.objects)
-                     if getattr(o, "enabled", True) and not getattr(o, "_never_baked", False)
-                     and (for_edit or getattr(o, "bakeable", True)))
-
     def grid_objects(self):
-        """Indices in ``self.objects`` of the objects the SDF grid holds (as
-        last baked, or as the next bake will have it while the grid is
-        stale). The renderer and ``sample_grid(rendered=True)`` evaluate
-        the other objects beside the grid."""
-        if self._grid_dirty or self._grid_objects is None:
-            return self._bake_set(bool(self._grid_edits))
-        return self._grid_objects
+        """Indices in ``self.objects`` of the objects a bake puts in the SDF
+        grid: the enabled ones that are ``bakeable``. The renderer and
+        ``sample_grid(rendered=True)`` evaluate the others beside the grid
+        (``analytic_objects``), and grid edits don't act on those."""
+        return tuple(i for i, o in enumerate(self.objects)
+                     if getattr(o, "enabled", True) and getattr(o, "bakeable", True))
 
-    def bake_sdf_grid(self, for_edit=False):
+    def bake_sdf_grid(self):
         """(Re)bake the SDF grid from scratch over the current grid bounds:
-        the IR of the objects in ``_bake_set(for_edit)`` on NumPy, exact
+        the IR of the bakeable objects (``grid_objects``) on NumPy, exact
         (unguarded) distances. Grid edits (offset, shell, smoothen) read
         the grid as distances."""
         gmin = np.asarray(self.grid_bounds_min, np.float64)
         gsize = np.asarray(self.grid_size, np.float64)
         res = tuple(self.grid_res)
-        idx = self._bake_set(for_edit)
-        self.grid_store.set(scene_sampling.sample_grid(self, gmin, gsize / (np.array(res) - 1.0), res, only=idx))
-        self._grid_objects = idx
+        self.grid_store.set(scene_sampling.sample_grid(self, gmin, gsize / (np.array(res) - 1.0), res,
+                                                       only=self.grid_objects()))
         if self._grid_detail > 1:
             self.bake_grid_detail()
 
@@ -1085,7 +1071,7 @@ class Scene:
         """Bake the grid's detail layer (``grid_detail``) from the objects, over the grid as just baked."""
         from . import grid_store
         gmin, gmax = self.grid_bounds()
-        trees, idx = scene_sampling._trees(self, self._grid_objects)
+        trees, idx = scene_sampling._trees(self, self.grid_objects())
         # A sampled cell has a corner within a cell diagonal of the surface, so the union is under two
         # diagonals anywhere in it: an object whose box is further than that is not the nearest there.
         reach = 2.0 * float(np.linalg.norm((gmax - gmin) / (np.array(self.grid_res) - 1.0)))
@@ -1168,19 +1154,18 @@ class Scene:
         hi_bv = self._grid_bv_max + room
         self._set_grid_box(np.maximum(b_min, lo_bv), np.minimum(b_max, hi_bv))
 
-    def _ensure_grid_clean(self, pad=0.0, for_edit=False):
+    def _ensure_grid_clean(self, pad=0.0):
         """Rebake the SDF grid if stale. Called at the start of render().
 
         Phase 6: use_sdf_cache is set to 1 whenever the scene contains bakeable
         objects (see sync_objects_to_gpu), so this guard is equivalent to
         "scene has bakeable objects".  Pure analytic scenes skip the bake.
         Grid is rebaked whenever _grid_dirty is set and use_sdf_cache is enabled.
-        `pad`: room past the objects' box for a grid edit (see _require_grid),
-        `for_edit`: bake every object an edit applies to (see _bake_set).
+        `pad`: room past the objects' box for a grid edit (see _require_grid).
         """
         if self._grid_dirty and self.use_sdf_cache:
             self._update_grid_bounds(pad)  # tighten grid to the scene box before bake
-            self.bake_sdf_grid(for_edit)
+            self.bake_sdf_grid()
             self._grid_dirty = False
             self._grid_edits = []
             self._grid_pad = float(pad)
@@ -1258,12 +1243,16 @@ class Scene:
         self._sdf_cache_pref = True
         if not self._grid_edits and grow > self._grid_pad:
             self._grid_dirty = True    # refit with room for the growth
-        # An edit (or a boolean's operand) is the whole part: a grid baked for
-        # rendering leaves out the objects drawn beside it (meshes, fine lattices).
-        if not self._grid_edits and self._grid_objects != self._bake_set(True):
-            self._grid_dirty = True
         if self._grid_dirty:           # (a rebake drops any edits anyway)
-            self._ensure_grid_clean(pad=grow, for_edit=True)
+            self._ensure_grid_clean(pad=grow)
+        if edit is not None and not self._grid_edits:
+            left = [o for i, o in enumerate(self.objects) if i in self.analytic_objects()
+                    and getattr(o, "enabled", True) and not isinstance(o, References)]
+            if left:
+                log.warning(f"[Scene.{edit}] WARNING: grid edits act on the baked objects only. "
+                            f"{len(left)} object(s) are not baked (a mesh or scan, a point cloud or fluid, a "
+                            f"lattice finer than the grid resolves) and stay as they are: "
+                            f"{', '.join(dict.fromkeys(type(o).__name__ for o in left))}.")
         if edit is not None:
             self._grid_edits.append(edit)
             self._edge_inside_before = self._grid_edge_inside_count()
@@ -1581,9 +1570,9 @@ class Scene:
 
     @property
     def has_analytic_objects(self) -> bool:
-        """True when some object is not in the SDF grid (fluids, references,
-        and unless a grid edit baked them, fine-period TPMS and meshes): the
-        renderer then evaluates those objects beside the grid sample."""
+        """True when some object is not bakeable (fluids, references,
+        fine-period TPMS, meshes): the renderer then evaluates those objects
+        beside the grid sample."""
         return bool(self.analytic_objects())
 
     @property
@@ -1593,12 +1582,9 @@ class Scene:
         return 1 if self.has_analytic_objects else 0
 
     def analytic_objects(self):
-        """Indices in ``self.objects`` of the objects the SDF grid doesn't
-        hold (see ``grid_objects``), disabled ones included."""
-        held = set(self.grid_objects())
-        return tuple(i for i, o in enumerate(self.objects)
-                     if i not in held and (getattr(o, "enabled", True) or getattr(o, "_never_baked", False)
-                                           or not getattr(o, "bakeable", True)))
+        """Indices in ``self.objects`` of the objects the SDF grid never
+        holds: the ones that aren't ``bakeable``."""
+        return tuple(i for i, o in enumerate(self.objects) if not getattr(o, "bakeable", True))
 
     def replace_objects(self, new_objects):
         """Swap the scene's object list and resync. Every object must have

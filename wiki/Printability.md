@@ -25,7 +25,7 @@ The overhang check reads its settings from the scene's `BuildVolume`:
 PrintabilityAnalyser(scene, build_volume=None, resolution=64)
 ```
 
-The scene must have a `BuildVolume`, or one must be passed; otherwise the constructor raises `ValueError`. The analyser samples the scene on a 64³ grid over the build volume. The `resolution` argument is accepted but has no effect in this version.
+The scene must have a `BuildVolume`, or one must be passed; otherwise the constructor raises `ValueError`. The analyser samples the scene on a grid of `resolution` cells along each axis of the build volume (64 by default, at least 4). Time and memory grow with the cube of `resolution`. The scene is sampled as it is rendered, so pending [Grid Edits](Grid-Edits.md) are analysed too.
 
 Because the grid spans the whole build volume, make the build volume fit the part. A small part in a large build volume is covered by few cells.
 
