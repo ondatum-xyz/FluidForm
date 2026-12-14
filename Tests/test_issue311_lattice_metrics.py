@@ -25,6 +25,7 @@ L6  Grid lattice: round struts of radius 0.5 measure 1 mm thick, and the
 L7  A Scene works as the target (region defaults to the scene's bounds) and
     gives the object's answer for the same region
 L8  The report: to_dict, print_summary, keep_fields, resolution_ok, errors
+L9  Local thickness computed in blocks on threads is the whole-grid result
 
 Run:
     python Tests/run_tests.py issue311
@@ -176,9 +177,38 @@ def test_report():
             _assert(True, f"{label} raises ValueError")
 
 
+def test_blocks():
+    print("\nL9  Local thickness in blocks is the whole-grid result")
+    from fluidform import lattice_metrics as lm
+    n = 72
+    x, y, z = np.meshgrid(*(np.arange(n) * (2 * np.pi / 18.0),) * 3, indexing="ij")
+    gyroid = np.abs(np.sin(x) * np.cos(y) + np.sin(y) * np.cos(z) + np.sin(z) * np.cos(x)) < 0.5
+    i = np.indices((n, n, n)) - 30
+    mask = gyroid | ((i ** 2).sum(0) < 14 ** 2)          # thin walls and one ball 14 voxels in radius
+    old = lm._BLOCK
+    try:
+        lm._BLOCK = 10 ** 6
+        whole = lm._local_thickness(mask)
+        _assert(len(lm._band_blocks(mask.shape, 3)) == 1, "one block when the block is larger than the grid")
+        lm._BLOCK = 16
+        _assert(len(lm._band_blocks(mask.shape, 3)) == 4 ** 3 and len(lm._band_blocks(mask.shape, 15)) == 1,
+                "64 blocks for a band of small balls, one for a band of large ones")
+        for workers in (1, 4):
+            blocks = lm._local_thickness(mask, workers=workers)
+            diff = np.abs(blocks - whole)
+            # Only a voxel exactly as far from two centres may take the other's radius (same band).
+            _assert(float(diff.max()) < 0.5 and np.count_nonzero(diff) <= 1e-4 * mask.sum(),
+                    f"{workers} thread(s): the same thickness at every voxel but ties",
+                    f"{np.count_nonzero(diff)} of {int(mask.sum())} differ, by at most {float(diff.max()):.3f} voxel")
+        _assert(abs(float(whole.max()) - 14.0) < 1.0 and not whole[~mask].any(),
+                "the ball reads 14 voxels in radius; nothing outside the mask", f"{float(whole.max()):.2f}")
+    finally:
+        lm._BLOCK = old
+
+
 if __name__ == "__main__":
     for t in (test_slab, test_closed_pore, test_minimal_surface, test_gyroid_fractions,
-              test_scaling, test_grid_lattice, test_scene_target, test_report):
+              test_scaling, test_grid_lattice, test_scene_target, test_report, test_blocks):
         t()
     print()
     if _failures:

@@ -6,6 +6,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`analyse_lattice` is faster and uses less memory.** The strut and pore sizes come from one distance
+  transform per band of radius; each now runs block by block with a halo of the band's reach, on four
+  threads, so memory follows the block and not the grid. A gyroid at `resolution=256`: 168 s to 69 s and a
+  peak of 7.8 GiB to 3.0 GiB (128: 9.3 s to 4.0 s; its peak rises from 1.2 to 1.5 GiB). Every voxel's
+  thickness is what it was.
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
