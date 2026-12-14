@@ -247,6 +247,14 @@ def verify(record_or_path, directory=None) -> CheckResult:
 
 
 def _export(scene, export: dict, directory: Path) -> list:
+    from .mesh_simplify import stopping
+    # Records with a tolerance from before simplify_min_fraction was kept were
+    # made with 0.002, the default then.
+    with stopping(export.get("simplify_min_fraction", 0.002)):
+        return _export_files(scene, export, directory)
+
+
+def _export_files(scene, export: dict, directory: Path) -> list:
     from .marching_cubes import MarchingCubes
     kind = export["kind"]
     mesh = {"tolerance": export.get("tolerance"), "voxel": export.get("voxel")}
