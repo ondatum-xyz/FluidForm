@@ -145,6 +145,8 @@ class PrintabilityAnalyser:
         Higher values improve accuracy at the cost of longer sampling time
         and more memory (both scale as N³).
 
+    Notes
+    -----
     The scene is sampled as the renderer shows it, so pending grid edits
     (``offset``, ``shell``, ``fillet``, booleans) are analysed too.
     """
