@@ -121,7 +121,7 @@ def test_parity_bounds():
         P[np.arange(len(P)), face] = np.where(side == 0, lo[face] - 0.05, hi[face] + 0.05)
         _assert(np.asarray(o.evaluate(P, backend="numpy")).min() > 0.0, f"{o.name}: positive outside its bounds")
     if not WGSL:
-        print("  (no wgpu adapter: parity skipped)")
+        print("  [SKIP] no wgpu adapter: parity skipped")
 
 
 def test_ports():

@@ -187,7 +187,7 @@ def test_render():
     print("\n5  drawn")
     from fluidform.ir import wgsl_run
     if not wgsl_run.available():
-        print("  SKIP  no GPU (wgpu)")
+        print("  [SKIP] no GPU (wgpu)")
         return
     from fluidform import Camera
     from PIL import Image

@@ -98,6 +98,11 @@ def _use_dxc():
 def _get_device():
     global _device
     if _device is None:
+        import os
+        if os.environ.get("FLUIDFORM_NO_GPU", "").strip().lower() not in ("", "0", "false"):
+            # Run as a machine with no adapter does (NumPy everywhere, no renderer):
+            # for testing the CPU path on a machine that has a GPU.
+            raise RuntimeError("no wgpu adapter (FLUIDFORM_NO_GPU is set)")
         import wgpu
         dxc_warning = _use_dxc()
         # WGPU_BACKEND_TYPE (Metal, Vulkan, D3D12) picks the backend. A machine

@@ -294,9 +294,9 @@ if __name__ == "__main__":
     from fluidform.ir import wgsl_run
     from fluidform import denoise as dn
     if not wgsl_run.available():
-        print("wgpu not available: N2-N6 skipped")
+        print("  [SKIP] N2-N6: wgpu not available")
     elif not dn.available():
-        print("pyoidn not available (pip install 'fluidform[denoise]'): N2-N6 skipped")
+        print("  [SKIP] N2-N6: pyoidn not available (pip install 'fluidform[denoise]')")
     else:
         test_guides(wgsl_run)
         test_quality(wgsl_run)

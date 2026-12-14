@@ -44,7 +44,6 @@ from fluidform.ir import nodes as n, numpy_eval
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
-SKIP = "\033[33mSKIP\033[0m"
 
 _failures: list[str] = []
 
@@ -155,7 +154,7 @@ def test_wgsl_matches_numpy():
     print("5  WGSL lowering = NumPy")
     from fluidform.ir import wgsl_run
     if not wgsl_run.available():
-        print(f"  {SKIP}  no wgpu adapter")
+        print(f"  [SKIP] no wgpu adapter")
         return
     pts = RNG.uniform(-1.5, 1.5, (20_000, 3)).astype(np.float32)
     for t in TPMS:

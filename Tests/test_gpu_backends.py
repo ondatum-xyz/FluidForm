@@ -55,7 +55,8 @@ def _device_warnings(backend, env, dxc):
     adapter, ``env`` as WGPU_BACKEND_TYPE (None: unset) and ``dxc`` found."""
     fake = types.SimpleNamespace(gpu=types.SimpleNamespace(
         request_adapter_sync=lambda **kw: _Adapter(backend)))
-    environ = {k: v for k, v in os.environ.items() if k != "WGPU_BACKEND_TYPE"}
+    # FLUIDFORM_NO_GPU out too: the adapter here is a fake, so this runs without a real one.
+    environ = {k: v for k, v in os.environ.items() if k not in ("WGPU_BACKEND_TYPE", "FLUIDFORM_NO_GPU")}
     if env is not None:
         environ["WGPU_BACKEND_TYPE"] = env
     find = mock.Mock(return_value=dxc)

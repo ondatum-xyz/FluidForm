@@ -1028,8 +1028,6 @@ def _seal_closed_cells(d: Design, h=0.2, rounds=3):
     field is capped at the wall level. Re-scans after plugging, in case a plug
     cut a neighbour off. Returns the plugs as (x, y, z, r, sign)."""
     from scipy import ndimage
-    if _backend() == "numpy":
-        h = max(h, 0.3)      # NumPy is ~20x slower; the coarser scan still finds the pockets
     lo = np.array([-(d.half_len + 1.0), -(d.reach + 1.0), -(d.reach + 1.0)])
     n = np.ceil(-2.0 * lo / h).astype(int)
     plugs = []
@@ -1071,8 +1069,6 @@ def _relieve_islands(d: Design, plugs, h=0.25, max_tip=2, rounds=3):
     erasing wall can't join the two circuits. Re-scans, since an erased tip
     may leave a new one higher up. Returns the erasers as (x, y, z, r, +-2)."""
     from scipy import ndimage
-    if _backend() == "numpy":
-        h = max(h, 0.3)
     lo, hi = map(np.asarray, HeatExchangerPart(_HOUSING, d).sdf_bounds())
     lo = lo - h
     n = np.ceil((hi - lo + h) / h).astype(int)

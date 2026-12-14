@@ -5,7 +5,7 @@ on:
     - cron: "0 3 * * 0"
   workflow_dispatch:
 
-# Every suite, slow ones included (needs_gpu ones are gpu-metal.yml's), on the
+# Every suite, slow ones included, on the
 # self-hosted Mac mini (see ci.yml). The shards run one after another there;
 # the run is split into interleaved shards to keep each job well under the
 # 6 h limit.
@@ -29,4 +29,3 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: >
           python Tests/run_tests.py --shard ${{ matrix.shard }}/4
-          --exclude-tag needs_gpu --exclude-tag macos --exclude-tag timing

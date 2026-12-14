@@ -120,7 +120,7 @@ def _field_params():
 def test_parity():
     print("\nS1  WGSL vs NumPy")
     if not WGSL:
-        print("  (no wgpu adapter: skipped)")
+        print("  [SKIP] no wgpu adapter")
         return
     for name, obj in PARTS.items():
         b0, b1 = map(np.asarray, obj.sdf_bounds())
