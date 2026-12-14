@@ -11,7 +11,7 @@
 - **Keep Python as the library.** About 33k of FluidForm's 37k lines have no speed reason to move: the API, the IR, WGSL generation, the renderer's orchestration, the viewer, I/O. Sampling and rendering already run on the GPU wherever there is an adapter, and there the wait is almost entirely the GPU itself. Python interpreter overhead is under 1% of any large job.
 - **Fix the biggest waits in Python first.** Of the eight largest measured waits (listed in section 3), six shrink with no Rust: the feature-size check (45–62 s → 1.5 s), lattice simplification (stop when a round removes little), topology optimisation (21–28 s → 10 s), the orientation search (3.8 s → 0.6 s), GPU call overhead (2×), and 3MF export (38.8 s → about 25 s implemented; about 13 s *projected* with parallel compression, not yet built).
 - **Then add one optional Rust package, `fluidform-core`, for what NumPy does badly:**
-  1. **the CPU evaluator of the traced formulas** (plan E4), the anchor. On the scenes tested it is 0 ULP from NumPy on 5 of the 7 target platforms; about 2–5× faster on one thread and 7–20× on all cores for synthetic scenes, and 1.1–2.8× and 7–13× for the heat exchanger's real formulas. It needs a structure-keyed cache and a small-input threshold, below which it is slower than NumPy. Wheels are 0.16–0.29 MB;
+  1. **the CPU evaluator of the traced formulas** (plan E4), the anchor (since demoted below the simplifier: see the update in section 7). On the scenes tested it is 0 ULP from NumPy on 5 of the 7 target platforms; about 2–5× faster on one thread and 7–20× on all cores for synthetic scenes, and 1.1–2.8× and 7–13× for the heat exchanger's real formulas. It needs a structure-keyed cache and a small-input threshold, below which it is slower than NumPy. Wheels are 0.16–0.29 MB;
   2. **once the package exists**, the kernels already prototyped: threaded marching cubes (an exact port), the 3MF formatter, the FEA operator, and possibly a simplifier that keeps FluidForm's SDF guarantee (no library keeps it, but the early stop may make it unnecessary).
 - **Keep `fluidform` itself pure Python** (a `py3-none-any` wheel, built with setuptools as now), with the Rust code as an optional extra (`fluidform[fast]`), and keep the NumPy path permanently as the reference and the fallback. FluidForm then still installs and runs everywhere it does today, with no Rust needed to build it.
 - **Don't** move the GPU host code, the viewer or the IR to Rust, and don't write formulas in Rust. That is 35–120 person-weeks; the GPU host move was measured (2.7) and would save about 0.3 s per process and 0.3–0.4 ms per call.
@@ -308,6 +308,30 @@ Python interpreter overhead was never the problem: it is under 1% for batches of
 5. **New, before any Rust:** the Python fixes in 2.3, as ordinary PRs.
 
 ## 7. Recommended order
+
+> **Update, 14 December 2026: the simplifier comes before the evaluator.** The next-steps study
+> (`Docs/plans/next_steps.md` on `docs/next-steps`) measured whole workflows after step 1's fixes, and the work
+> that followed it measured the simplifier again.
+>
+> - **The evaluator is no longer the bottleneck of any measured workflow.** With the threaded NumPy sampler
+>   (#351) a CPU sample costs 0.65–1.9 s at 256³ and 6–15 s at 512³. All sampling together is 7% of a CPU
+>   export-and-checks workflow at 256 and 0.2% with a GPU. A 7–13× evaluator saves seconds.
+> - **The simplifier is the largest wait in an export**, 97–99% of its time when a tolerance is set, and the
+>   early stop does not help a mesh that simplifies well. Python has since given what it can: 13 to 8.5 µs
+>   per input triangle with identical meshes (one minimum over each vertex's neighbours in place of a ring
+>   list per candidate). The rest is structural: collapses made in one round must not touch, so a round
+>   removes about 15% of the mesh at most, and a million triangles take 24 sweeps. A priority-queue collapse
+>   in compiled code has no rounds. The estimate of 0.3–1 s in 2.4 stands, unbuilt.
+> - **Lattice metrics** were the second largest wait (104–168 s at 256). Running each band's distance
+>   transform in blocks on threads brought that to 69 s and 3 GiB in Python; a compiled feature transform
+>   would be the next step there, and is a candidate third tenant.
+>
+> So, if `fluidform-core` is built, the order inside it is: **the simplifier first** (old step 6, no longer
+> conditional), **the evaluator second** (old steps 4 and 5), then marching cubes and the 3MF formatter (old
+> step 7). The package's shape, the packaging and the costs in section 5 are unchanged. Steps 2 and 3 (E2,
+> E3) are unchanged and still come before the evaluator; the simplifier does not depend on them, since it
+> reads the sampled grid and not the formulas. Do the evaluator (E4) only once CPU-only interactive use is a
+> goal, or a measured workflow waits on sampling again.
 
 | # | Step | Size | Needs |
 |---|---|---|---|
