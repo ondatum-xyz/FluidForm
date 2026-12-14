@@ -25,6 +25,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   for lattices, 16% for the operators and about twice as fast for `FractalTree` and `Roughen`; a `Tile` on
   one infinite axis is 17% slower (2 ms per two million points). Only the nodes that read buffers or loop
   a run-time number of times keep hand-written rules.
+- **Threaded NumPy sampling without a GPU.** Large CPU evaluations (`sample_grid` and `sample_points` on
+  NumPy, so the grid bake, meshing, printability and the voxeliser without an adapter; the detail bake;
+  `GeometryObject.evaluate`; the production check's fallback) run in 256k-point chunks on a pool of
+  `min(4, cpu_count)` threads (`fluidform.cpu_parallel`; `FLUIDFORM_CPU_THREADS` or
+  `cpu_parallel.set_workers` changes it, 1 turns it off). NumPy's ufuncs release the GIL: 1.4-1.6x faster
+  on 2M points and on 256^3 grids of complex scenes, with lower peak memory, and bitwise the same result.
+  Inputs under 512k points run as before. A scene holding a `CustomSDF` stays on one thread unless the class
+  sets `THREAD_SAFE = True` (its `sdf_numpy` is user code that may keep state).
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm

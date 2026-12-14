@@ -94,6 +94,14 @@ inside an imported mesh, say:
             d = mesh(p)
             ...   # the same formula
 
+Large CPU evaluations (grid bakes and meshing without a GPU, ``evaluate`` on
+many points) run library shapes in chunks on a few threads
+(``fluidform.cpu_parallel``). ``sdf_numpy`` is your code and may keep state
+between calls, so a scene holding a ``CustomSDF`` is evaluated on one thread
+unless the class sets ``THREAD_SAFE = True``: do that when ``sdf_numpy`` only
+reads its inputs and attributes (plain NumPy on its arguments is), and the
+evaluation gets the same 1.5-1.8x as the library's shapes, with the same result.
+
 Docs/DIRECT_SDF_TO_IR.md has the details.
 """
 from .geometry_object import GeometryObject
@@ -108,6 +116,7 @@ class CustomSDF(GeometryObject):
     HELPERS = ""               # str: WGSL declared before it
     LIPSCHITZ = None           # an upper bound on |grad|, or None if unknown
     EXACT = False              # True if the field is the true distance outside the solid
+    THREAD_SAFE = False        # True if sdf_numpy may run on several threads at once (no shared state)
 
     def __init__(self, center=(0.0, 0.0, 0.0), **kwargs):
         super().__init__(**kwargs)
