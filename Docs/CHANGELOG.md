@@ -92,6 +92,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
   4% more triangles. The tolerance guarantee is unchanged (stopping sooner only collapses fewer edges).
   `min_fraction=0.002`, or `with mesh_simplify.stopping(0.002):` round an export, gives the old meshes;
   build records keep the value (`simplify_min_fraction`), and records from before rebuild with 0.002.
+- **`analyse_lattice` is faster and uses less memory.** The strut and pore sizes come from one distance
+  transform per band of radius; each now runs block by block with a halo of the band's reach, on four
+  threads, so memory follows the block and not the grid. A gyroid at `resolution=256`: 168 s to 69 s and a
+  peak of 7.8 GiB to 3.0 GiB (128: 9.3 s to 4.0 s; its peak rises from 1.2 to 1.5 GiB). Every voxel's
+  thickness is what it was.
 - **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
   bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
   `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
