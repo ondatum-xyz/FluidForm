@@ -194,12 +194,8 @@ class GeometryObject:
             radiance=radiance,
         )
 
-        # RISC overhaul (Phase 1): bakeable=True means this object's analytic
-        # SDF can be sampled into a voxel narrow-band grid at scene-prep time,
-        # so the render inner loop never has to dispatch on its type. Subclasses
-        # that depend on per-frame Python state (fluids, references) or that
-        # have features finer than the bake grid (sub-voxel TPMS) override this
-        # to False and force the analytic BVH fallback.
+        # bakeable: whether the scene's SDF grid may stand in for this object
+        # when the renderer's cache is on (see the property).
         self.bakeable = True
 
         # A production finish (fluidform.finishes): drawn by the renderer only,
@@ -331,11 +327,13 @@ class GeometryObject:
     def evaluate(self, points, backend: str = "numpy"):
         """Signed distance at each row of ``points`` (shape (N, 3)), through
         the IR on NumPy (float64) or, with
-        ``backend="wgsl"``, on the GPU through wgpu."""
+        ``backend="wgsl"``, on the GPU through wgpu. On NumPy a large ``points``
+        is evaluated in chunks on a few threads (``fluidform.cpu_parallel``), with
+        the same result bitwise."""
         tree = self.to_ir()
         if backend == "numpy":
-            from .ir import numpy_eval
-            return numpy_eval.evaluate(tree, points)
+            from . import cpu_parallel
+            return cpu_parallel.evaluate(tree, points)
         if backend == "wgsl":
             from .ir import wgsl_run
             return wgsl_run.compile(tree).evaluate(points)
@@ -367,6 +365,37 @@ class GeometryObject:
         self._ir_ops = ()
         self._ir_calls = ()
         vars(self).pop("SDF", None)
+
+    @property
+    def bakeable(self) -> bool:
+        """Whether the scene's SDF grid may stand in for this object while the
+        renderer's cache is on. False for an object the grid can't hold
+        faithfully (a lattice finer than the grid resolves, a mesh or scan
+        that is a grid already) or that changes every frame: the renderer
+        then evaluates it beside the grid, and grid edits don't act on it.
+        A composition is bakeable only if
+        every operand is, whichever side of the operator each was on."""
+        return self._bakeable_with(set())
+
+    @bakeable.setter
+    def bakeable(self, value: bool) -> None:
+        self._bakeable = bool(value)
+
+    def _bakeable_own(self) -> bool:
+        """This object's own answer, before its CSG operands'."""
+        return bool(self.__dict__.get("_bakeable", True))
+
+    def _bakeable_with(self, seen) -> bool:
+        if id(self) in seen:
+            return True
+        seen.add(id(self))
+        if not self._bakeable_own():
+            return False
+        for call in self.__dict__.get("_ir_calls", ()):
+            op = call.get("operand") if call else None
+            if isinstance(op, GeometryObject) and not op._bakeable_with(seen):
+                return False
+        return True
 
     @staticmethod
     def _ir_operand(other):

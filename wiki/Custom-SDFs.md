@@ -4,7 +4,7 @@ When no combination of library shapes gives the geometry you need, write the dis
 
 Try composition first. A shape built from library primitives and operators needs no formula, and its bounds are worked out for you. A washer, for example, is `Cylinder(...).subtraction(Cylinder(...))`. Write a `CustomSDF` when the shape has a formula of its own.
 
-## The idea: one formula, written twice
+## Two places a formula runs
 
 FluidForm evaluates geometry in two places (see [Core Concepts](Core-Concepts.md)):
 
@@ -13,14 +13,97 @@ FluidForm evaluates geometry in two places (see [Core Concepts](Core-Concepts.md
 | GPU | WGSL | The renderer, `Scene.ray_cast`, `evaluate(points, backend="wgsl")` |
 | CPU | NumPy | `evaluate(points)`, `Scene.closest_point`, voxelisation, mesh export |
 
-A `CustomSDF` therefore supplies its formula twice: as a string of WGSL and as a NumPy method. The two must compute the same function. FluidForm does not check this for you; the section [Checking your shape](#checking-your-shape) shows how to check it yourself.
+A `CustomSDF` needs its formula in both. There are two ways to give it:
+
+- **Once, as a Python function** (`sdf_formula`). FluidForm runs the function on NumPy arrays for the CPU and turns the same function into WGSL for the GPU, so the two cannot disagree. Start here.
+- **Twice, as a WGSL string and a NumPy method** (`WGSL` and `sdf_numpy`). You keep the two in step yourself. Use this for a formula the Python form can't express, such as a loop whose count depends on the point.
+
+## The formula as one Python function
+
+Define `sdf_formula(self, p, k)` and write it with the functions in `fluidform.formula`. This is the capped torus of the [complete example](#a-complete-example) below:
+
+```python
+import math
+
+from fluidform import Camera, CustomSDF, Scene
+from fluidform.formula import cos, dot, length, max, select, sin, sqrt, vec2, vec3
+
+
+class CappedTorus(CustomSDF):
+    """An arc of a torus in the local XY plane, symmetric about +Y."""
+
+    LIPSCHITZ = 1.0      # this formula is a true distance
+    EXACT = True
+
+    def __init__(self, half_angle, ring_radius, tube_radius, **kwargs):
+        super().__init__(**kwargs)
+        self.half_angle = half_angle
+        self.ring_radius = ring_radius
+        self.tube_radius = tube_radius
+
+    def sdf_params(self):
+        return (self.half_angle, self.ring_radius, self.tube_radius)
+
+    def sdf_formula(self, p, k):
+        sc = vec2(sin(k[0]), cos(k[0]))
+        q = vec3(abs(p.x), p.y, p.z)
+        m = select(length(q.xy), dot(q.xy, sc), sc.y * q.x > sc.x * q.y)
+        return sqrt(max(dot(q, q) + k[1] * k[1] - 2.0 * k[1] * m, 0.0)) - k[2]
+
+    def sdf_bounds(self):
+        r = self.ring_radius + self.tube_radius
+        return (-r, -r, -self.tube_radius), (r, r, self.tube_radius)
+
+
+clip = CappedTorus(half_angle=math.radians(130), ring_radius=5.0, tube_radius=1.0,
+                   center=(0, 6, 0), color=(0.9, 0.5, 0.1), roughness=0.3)
+
+scene = Scene(name="Capped torus", camera=Camera(pos=(0, 8, 22), target=(0, 6, 0)), objects=[clip])
+scene.start()
+```
+
+How to write the function:
+
+- **`p` is the point, a vector.** Its components are `p.x`, `p.y` and `p.z`. `p.xz` and `p.zyx` are vectors made from them. Build a vector with `vec2`, `vec3` or `vec4`. `+ - * /` and `abs()` work between vectors and numbers.
+- **`k` is the tuple from `sdf_params()`.** Read `k[0]`, `k[1]`, ..., or unpack it: `outer, inner, height = k`.
+- **Use the functions of `fluidform.formula`, not NumPy's or `math`'s.** They are named as in WGSL: `length`, `dot`, `cross`, `normalize`, `min`, `max`, `clamp`, `mix`, `step`, `smoothstep`, `sqrt`, `pow`, `exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `floor`, `fract`, `sign`. Each works on numbers and, component by component, on vectors.
+- **A choice that depends on the point or on `k` is `select(if_false, if_true, condition)`.** Both sides are computed and the condition picks one per point. A Python `if` on such a value raises a `TraceError` that tells you to use `select`. Combine conditions with `&`, `|` and `~`.
+- **Anything else is ordinary Python.** A value that comes from neither `p` nor `k`, such as `self.lobes` or a loop counter, is a plain number. A Python `if` on it is fine, and a `for` loop over it is unrolled. Helper functions are ordinary Python functions.
+
+Values that are not parameters are written into the WGSL as constants. Changing one (`shape.lobes = 4`) therefore recompiles the shader, where changing a parameter does not (see [Parameters are live](#parameters-are-live)). Put a number in `sdf_params()` if you will animate it.
+
+To read another shape's distance, return the shape from `sdf_inputs()`. It arrives as an extra argument, a function from a point to a distance:
+
+```python
+class Skinned(CustomSDF):
+    def __init__(self, shape, skin, **kwargs):
+        super().__init__(**kwargs)
+        self.shape, self.skin = shape, skin
+
+    def sdf_inputs(self):
+        return (self.shape,)
+
+    def sdf_params(self):
+        return (self.skin,)
+
+    def sdf_formula(self, p, k, shape):
+        d = shape(p)
+        return max(d, -(d + k[0]))       # a shell of thickness k[0] inside the shape
+```
+
+The Python form can't express a loop that stops early or runs a number of times that depends on the point, and it can't read your own data buffers. For those, write the WGSL and NumPy forms.
+
+## The formula as WGSL and NumPy
+
+Here you supply the formula twice: as a string of WGSL and as a NumPy method. The two must compute the same function. FluidForm does not check this for you; the section [Checking your shape](#checking-your-shape) shows how to check it yourself.
 
 ## What a subclass provides
 
 | Member | Required | Purpose |
 |---|---|---|
-| `WGSL` | yes | A string: the body of a WGSL function `fn(p: vec3<f32>) -> f32`. It must `return` the signed distance at `p`. |
-| `sdf_numpy(self, p, k)` | yes | The same formula in NumPy. `p` is an `(N, 3)` `float64` array. Return an `(N,)` array of distances. |
+| `sdf_formula(self, p, k)` | this, or the next two | The formula as one Python function. See [The formula as one Python function](#the-formula-as-one-python-function). |
+| `WGSL` | with `sdf_numpy`, in place of `sdf_formula` | A string: the body of a WGSL function `fn(p: vec3<f32>) -> f32`. It must `return` the signed distance at `p`. |
+| `sdf_numpy(self, p, k)` | with `WGSL` | The same formula in NumPy. `p` is an `(N, 3)` `float64` array. Return an `(N,)` array of distances. |
 | `sdf_params(self)` | if the formula has parameters | A tuple of numbers. They are available as `k` in both the WGSL and `sdf_numpy`. Default: `()`. |
 | `sdf_bounds(self)` | for any finite shape | `((min_x, min_y, min_z), (max_x, max_y, max_z))`, a box that contains the solid, in the object's own frame. Default: `None`, meaning unbounded. |
 | `HELPERS` | no | A string of WGSL declared before the body: helper functions and constants. Default: `""`. |
@@ -30,17 +113,20 @@ A `CustomSDF` therefore supplies its formula twice: as a string of WGSL and as a
 
 The constructor is `CustomSDF(center=(0, 0, 0), **kwargs)`. The keyword arguments are the material and label arguments of every `GeometryObject` (`color`, `roughness`, `name` and so on). Call `super().__init__(**kwargs)` from your own `__init__`.
 
-Rules for the formula:
+Rules for the formula, in either form:
 
 - **`p` is in the object's own frame.** `center` and `orientation` are applied before your formula runs. Write the shape centred on the origin and unrotated.
-- **`k` holds the parameters.** In WGSL, read them as `k[0]`, `k[1]`, ... In NumPy, `k` is a tuple of floats in the same order.
+- **`k` holds the parameters.** In WGSL, read them as `k[0]`, `k[1]`, ... In Python, `k` is a tuple in the same order.
+- **Negative inside, positive outside, zero on the surface.**
+
+And for the WGSL form:
+
 - **Do not use `k` as a name for anything else** in the WGSL body.
 - **Prefix helper names with `PFX_`.** In `WGSL` and `HELPERS`, the text `PFX_` is replaced by a prefix unique to the object, so the helpers of two shapes never clash.
-- **Negative inside, positive outside, zero on the surface.**
 
 ## A complete example
 
-A capped torus: an arc of a torus, like a C-clip. It lies in the local XY plane, centred on the +Y direction. Its parameters are the half-angle of the arc, the ring radius and the tube radius.
+The same capped torus in the WGSL and NumPy form: an arc of a torus, like a C-clip. It lies in the local XY plane, centred on the +Y direction. Its parameters are the half-angle of the arc, the ring radius and the tube radius.
 
 ```python
 import math
@@ -93,7 +179,7 @@ scene.start()
 
 ## Checking your shape
 
-Run both forms of the formula on the same points and compare them. Do this before putting the shape in a scene.
+Run both forms of the formula on the same points and compare them. Do this before putting the shape in a scene. A shape written with `sdf_formula` has one form, so check 1 below can only fail by float32 rounding; checks 2 and 3 still apply.
 
 ```python
 import math
@@ -394,6 +480,7 @@ print(type(row.to_ir()).__name__, type(block.to_ir()).__name__)              # P
 ## Limits
 
 - A `CustomSDF` has WGSL and NumPy forms only. It has no form for the optional Slang backend.
+- `sdf_formula` covers formulas that are one expression of the point, the parameters and the inputs. It has no loop with a count that depends on the point, no early exit and no access to your own data buffers; write those as WGSL and NumPy.
 - Classes written for versions before 0.4 that define a Taichi `SDF(self, p)` method, or that set an `.SDF` function on an object, can no longer be evaluated. They raise `DirectSDFError` (a `TypeError`) when they enter a scene, when they are used as a boolean operand, or when `to_ir()` is called. Rewrite them as a `CustomSDF`.
 - A subclass of a library shape that only adds methods or defaults (and does not replace the formula) needs none of this: it keeps the library shape's own formula.
 

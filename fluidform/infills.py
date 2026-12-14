@@ -42,22 +42,17 @@ class Lattice(GeometryObject):
         # surface, which is how TPMS heat-exchanger cores split one volume
         # into two fluid domains.
         self.invert = 1 if invert else 0
-        # Lattices set `period` in subclass __init__; bakeable is recomputed
-        # on demand from that period (see property below).
+        # Lattices set `period` in subclass __init__; bakeable is worked out
+        # on demand from that period (_bakeable_own below).
 
-    @property
-    def bakeable(self) -> bool:
+    def _bakeable_own(self) -> bool:
+        # The period decides (an explicit ``bakeable = False`` still counts).
+        if not super()._bakeable_own():
+            return False
         period = getattr(self, 'period', None)
         if period is None:
             return True
         return period >= Lattice.BAKEABLE_MIN_PERIOD
-
-    @bakeable.setter
-    def bakeable(self, value: bool) -> None:
-        # Base GeometryObject.__init__ writes self.bakeable = True before
-        # subclasses set `period`. Swallow that write — the property is the
-        # source of truth for lattices.
-        pass
 
     def set_cartesian(self):
         self.coord_type = 0

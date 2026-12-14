@@ -9,11 +9,14 @@ Conventions are the Scene's: an (n, n, n) float32 array over the box
 ``gmin..gmax`` with node sampling (index i is at ``gmin + i / (n - 1) * size``),
 and a neighbour fetched past the grid's edge reads as `OUTSIDE`.
 """
+import logging
 import math
 
 import numpy as np
 
 from . import scene_sampling
+
+_log = logging.getLogger("fluidform")
 
 OUTSIDE = np.float32(100.0)   # Scene._safe_grid_fetch's value past the grid
 
@@ -112,8 +115,10 @@ def resample(g, old_min, old_max, new_min, new_max):
 # distance to the nearest seed's surface point with its own sign.
 
 def _seeds(g, h):
-    """(seed mask, the surface point's offset back from the voxel centre): the
-    jump flood's seed estimate."""
+    """(seed mask, each seed's surface point as an offset back from its voxel
+    centre, in the mask's C order): the jump flood's seed estimate. The
+    offsets are worked out at the seeds only: they are a thin layer of the
+    grid, and gradients for every voxel are 48 bytes a voxel (6 GB at 512^3)."""
     seed = np.zeros(g.shape, bool)
     for a in range(3):
         hi = tuple(slice(1, None) if i == a else slice(None) for i in range(3))
@@ -121,16 +126,21 @@ def _seeds(g, h):
         diff = (g[hi] < 0.0) != (g[lo] < 0.0)
         seed[hi] |= diff
         seed[lo] |= diff
-    pad = np.pad(g, 1, mode="edge")
-    grad = np.stack([(pad[2:, 1:-1, 1:-1] - pad[:-2, 1:-1, 1:-1]) / (2.0 * h[0]),
-                     (pad[1:-1, 2:, 1:-1] - pad[1:-1, :-2, 1:-1]) / (2.0 * h[1]),
-                     (pad[1:-1, 1:-1, 2:] - pad[1:-1, 1:-1, :-2]) / (2.0 * h[2])], -1)
+    I = np.nonzero(seed)
+    top = [s - 1 for s in g.shape]
+    grad = np.empty((len(I[0]), 3))
+    for a in range(3):
+        up, dn = list(I), list(I)
+        up[a] = np.minimum(I[a] + 1, top[a])       # the edge value past the grid, as np.pad(mode="edge")
+        dn[a] = np.maximum(I[a] - 1, 0)
+        grad[:, a] = (g[tuple(up)] - g[tuple(dn)]) / (2.0 * h[a])
     g2 = (grad * grad).sum(-1)
-    step = np.where((g2 > 1e-12)[..., None], g[..., None] * grad / np.maximum(g2, 1e-12)[..., None], 0.0)
+    gs = g[I]
+    step = np.where((g2 > 1e-12)[:, None], gs[:, None] * grad / np.maximum(g2, 1e-12)[:, None], 0.0)
     lim = float(np.linalg.norm(h))
     n = np.linalg.norm(step, axis=-1)
     scale = np.where(n > lim, lim / np.maximum(n, 1e-30), 1.0)
-    return seed, (step * scale[..., None]).astype(np.float32)
+    return seed, (step * scale[:, None]).astype(np.float32)
 
 
 def _redistance_numpy(g, gmin, gmax):
@@ -138,7 +148,8 @@ def _redistance_numpy(g, gmin, gmax):
     nearest seed point jump flooding finds: the distance is then to that
     voxel's surface point. They differ only where two seeds are within about a
     voxel of equally near. (A k-d tree over the surface points is exact but 30
-    times slower at 256^3.)"""
+    times slower at 256^3.) Peak memory is about 30 bytes a voxel, most of it
+    scipy's index arrays."""
     import scipy.ndimage as ndi
     n = np.array(g.shape)
     gmin, gmax = np.asarray(gmin, np.float64), np.asarray(gmax, np.float64)
@@ -146,12 +157,15 @@ def _redistance_numpy(g, gmin, gmax):
     seed, step = _seeds(g, h)
     if not seed.any():
         return g          # no surface in the grid: left as it is
+    seed_flat = np.flatnonzero(seed)                  # sorted: row k of `step` is seed_flat[k]
     inds = ndi.distance_transform_edt(~seed, sampling=tuple(h), return_distances=False, return_indices=True)
+    del seed
     out = np.empty(g.shape, np.float32)
     for lo in range(0, g.shape[0], _SLAB):
         hi = min(lo + _SLAB, g.shape[0])
         ix, iy, iz = (inds[a][lo:hi] for a in range(3))
-        point = gmin + np.stack([ix, iy, iz], -1) / (n - 1.0) * (gmax - gmin) - step[ix, iy, iz]
+        row = np.searchsorted(seed_flat, (ix.astype(np.int64) * g.shape[1] + iy) * g.shape[2] + iz)
+        point = gmin + np.stack([ix, iy, iz], -1) / (n - 1.0) * (gmax - gmin) - step[row]
         p = _voxel_points(g.shape, gmin, gmax, lo, hi).reshape(hi - lo, g.shape[1], g.shape[2], 3)
         out[lo:hi] = np.linalg.norm(point - p, axis=-1)
     return np.where(g < 0.0, -out, out).astype(np.float32)
@@ -255,20 +269,35 @@ fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 # Per entry point, the bindings it reads (layout="auto" keeps only those).
 _JFA_BINDINGS = {"init": (0, 1, 3, 4, 5, 6), "pass_k": (0, 2, 3, 4, 5, 6), "resolve": (0, 1, 2, 4, 5, 6)}
-# One storage binding must fit the device's default 128 MiB limit.
+# One storage binding (4 bytes a voxel) must fit what the device grants; 128 MiB where it doesn't say.
 _JFA_MAX_VOXELS = (128 << 20) // 4
+
+
+def _jfa_max_voxels(dev):
+    """The largest grid the device's buffers take: six of 4 bytes a voxel."""
+    lim = getattr(dev, "limits", None) or {}
+    return min(int(lim.get("max-storage-buffer-binding-size", _JFA_MAX_VOXELS * 4)),
+               int(lim.get("max-buffer-size", _JFA_MAX_VOXELS * 4))) // 4
 
 
 def _redistance_wgsl(g, gmin, gmax):
     """Jump flooding on the GPU (JFA+2, double-buffered so each pass is
-    deterministic). None if wgpu can't take it."""
+    deterministic). None if wgpu can't take it: no adapter (silently, the
+    NumPy path is then the normal one), or a grid past the device's buffer
+    limit or a failure on the device (with a warning saying which)."""
     try:
-        import wgpu
         from .ir import wgsl_run
-        n = g.shape
-        if g.size > _JFA_MAX_VOXELS or not wgsl_run.available():
+        if not wgsl_run.available():
             return None
+        import wgpu
+        n = g.shape
         dev = wgsl_run._get_device()
+        most = _jfa_max_voxels(dev)
+        if g.size > most:
+            _log.warning(f"[grid_ops] WARNING: a {n[0]}x{n[1]}x{n[2]} grid is past what the GPU re-distances "
+                         f"here ({most:,} voxels); using the slower NumPy path (about "
+                         f"{30 * g.size / 2**30:.1f} GB of memory).")
+            return None
         gmin, gmax = np.asarray(gmin, np.float32), np.asarray(gmax, np.float32)
         h = (gmax - gmin) / (np.array(n, np.float32) - 1.0)
         S, C = wgpu.BufferUsage.STORAGE, wgpu.BufferUsage.COPY_SRC
@@ -315,7 +344,9 @@ def _redistance_wgsl(g, gmin, gmax):
             cur = 1 - cur
         run("resolve", 0, cur, cur)
         return np.frombuffer(dev.queue.read_buffer(gbuf), np.float32).reshape(n).copy()
-    except Exception:
+    except Exception as e:
+        _log.warning(f"[grid_ops] WARNING: GPU re-distancing failed ({type(e).__name__}: {e}); "
+                     f"using the slower NumPy path.")
         return None
 
 

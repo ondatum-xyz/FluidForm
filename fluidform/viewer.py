@@ -87,10 +87,10 @@ def resolve_backend(backend, headless) -> str:
     if headless:
         import importlib.util
         if importlib.util.find_spec("wgpu") is None:
-            raise RuntimeError("FluidForm renders with wgpu: pip install 'fluidform[wgpu]'")
+            raise RuntimeError("FluidForm renders with wgpu, which is missing: pip install wgpu")
     elif not available():
         raise RuntimeError("the window needs wgpu (with a GPU adapter), rendercanvas and glfw: "
-                           "pip install 'fluidform[wgpu]'")
+                           "pip install wgpu rendercanvas glfw")
     return "wgsl"
 
 

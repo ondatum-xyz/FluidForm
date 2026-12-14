@@ -96,7 +96,7 @@ def _compare(name, F, pts, rtol):
 def test_wgsl_vs_numpy():
     print("P2 WGSL splat = NumPy splat")
     if not _wgpu():
-        print("  (skipped: no wgpu adapter)")
+        print("  [SKIP] no wgpu adapter")
         return
     rng = np.random.default_rng(0)
     for n in (50_000, 500_000):
@@ -174,7 +174,7 @@ def test_backend_switch():
             F.update_field(small, count=100)
             check("wgsl: even 100 points go to the GPU (count respected)", calls[-1] == 100)
         else:
-            print("  (GPU cases skipped: no wgpu adapter)")
+            print("  [SKIP] GPU cases: no wgpu adapter")
     finally:
         ff.BACKEND = "auto"
 

@@ -103,7 +103,7 @@ class VoxelGrid:
     @classmethod
     def from_voxelizer(cls, vox, objects: Optional[Sequence] = None,
                        default: Optional[MechanicalMaterial] = None) -> "VoxelGrid":
-        """From a ``SceneVoxelizer`` that has run ``voxelize()``. With
+        """From a ``SceneVoxeliser`` that has run ``voxelize()``. With
         ``objects`` (the scene's object list), each voxel's density comes
         from its owner's ``mechanical`` material, else ``default``."""
         if vox.solid is None:

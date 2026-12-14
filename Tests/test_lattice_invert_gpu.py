@@ -125,7 +125,7 @@ def test_aux_slot():
 def main() -> int:
     from fluidform.ir import wgsl_run
     if not wgsl_run.available():
-        print("SKIP: no wgpu adapter")
+        print("  [SKIP] no wgpu adapter")
         return 0
     test_main_slot()
     test_aux_slot()

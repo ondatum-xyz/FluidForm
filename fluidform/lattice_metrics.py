@@ -21,7 +21,10 @@ Everything is measured inside the region: put the region inside the lattice
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 import numpy as np
@@ -29,6 +32,11 @@ import numpy as np
 # Local thickness costs one distance transform per radius step; past this
 # many steps the radii are taken at quantiles instead.
 _MAX_RADIUS_STEPS = 48
+
+# Local thickness looks each band up in blocks of about this many voxels a
+# side (more for bands of large balls), on this many threads.
+_BLOCK = 96
+_WORKERS = 4
 
 
 @dataclasses.dataclass
@@ -139,7 +147,20 @@ class LatticeReport:
         print(bar + "\n")
 
 
-def _local_thickness(mask: np.ndarray) -> np.ndarray:
+def _band_blocks(shape, halo):
+    """Core slices tiling ``shape`` for a band whose balls reach ``halo``
+    voxels: blocks at least four halos across (so the halo costs under
+    3.4 times the work) and at least `_BLOCK` voxels."""
+    size = max(_BLOCK, 4 * halo)
+    cuts = []
+    for n in shape:
+        k = max(1, int(round(n / size)))
+        edges = np.linspace(0, n, k + 1).astype(int)
+        cuts.append([slice(int(a), int(b)) for a, b in zip(edges[:-1], edges[1:])])
+    return list(itertools.product(*cuts))
+
+
+def _local_thickness(mask: np.ndarray, workers=None) -> np.ndarray:
     """Local thickness of ``mask`` in voxels: the radius of the largest
     inscribed ball covering each voxel (0 outside the mask).
 
@@ -149,10 +170,20 @@ def _local_thickness(mask: np.ndarray) -> np.ndarray:
     covered if it lies inside that centre's own ball, keeping the largest
     radius that covers it. Exact radii (not the band's edge) keep a strut
     from reading a band thin.
+
+    A band's balls reach no further than its largest radius, so the lookup
+    runs block by block, each with a halo of that reach, on a few threads
+    (scipy's transform releases the GIL): memory follows the block, not the
+    grid. A voxel's nearest centre within reach is the same one in its block
+    as in the whole grid; only a voxel exactly as far from two centres may
+    take the other one's radius, which is in the same band.
     """
     from scipy import ndimage as ndi
 
-    edt = ndi.distance_transform_edt(mask)
+    from ._edt import distance_transform_edt
+
+    # Unit voxels, so bitwise scipy's with or without the edt package.
+    edt = distance_transform_edt(mask)
     # No ball reaches past the grid: what lies beyond wasn't sampled, and a
     # ball there would oversize the features it covers.
     for axis, n in enumerate(mask.shape):
@@ -162,18 +193,39 @@ def _local_thickness(mask: np.ndarray) -> np.ndarray:
     inside = edt[mask]
     if inside.size == 0:
         return lt
+    largest = float(inside.max())
     edges = np.unique(np.floor(inside * 2.0) / 2.0)
     if len(edges) > _MAX_RADIUS_STEPS:
         edges = np.unique(np.quantile(inside, np.linspace(0.0, 1.0, _MAX_RADIUS_STEPS)))
+    del inside
     edges = np.append(edges, np.inf)
-    for lo, hi in zip(edges[:-1], edges[1:]):
-        centres = (edt >= lo) & (edt < hi)
-        if not centres.any():
-            continue
+    shape = np.array(mask.shape)
+
+    def block(job):
+        lo, hi, halo, core = job
+        ext = tuple(slice(max(c.start - halo, 0), min(c.stop + halo, n)) for c, n in zip(core, shape))
+        e = edt[ext]
+        centres = (e >= lo) & (e < hi)
+        own = tuple(slice(c.start - x.start, c.stop - x.start) for c, x in zip(core, ext))
+        if not centres.any() or not mask[core].any():
+            return
+        # scipy's: edt has no nearest-voxel indices.
         dist, idx = ndi.distance_transform_edt(~centres, return_indices=True)
-        radius = edt[tuple(idx)]
-        covered = mask & (dist <= radius)
-        lt[covered] = np.maximum(lt[covered], radius[covered])
+        idx = tuple(a[own] for a in idx)
+        radius = e[idx]
+        covered = mask[core] & (dist[own] <= radius)
+        out = lt[core]                                 # a view: blocks write their own cores
+        out[covered] = np.maximum(out[covered], radius[covered])
+
+    workers = workers or min(_WORKERS, os.cpu_count() or 1)
+    with ThreadPoolExecutor(workers) as pool:
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            halo = int(math.ceil(min(hi, largest))) + 1
+            jobs = [(lo, hi, halo, core) for core in _band_blocks(mask.shape, halo)]
+            if len(jobs) == 1:
+                block(jobs[0])
+            else:
+                list(pool.map(block, jobs))
     return lt
 
 

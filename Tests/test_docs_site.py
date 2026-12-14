@@ -74,7 +74,7 @@ def _api_targets():
 
 
 # Modules whose API is imported from the module, not from ``fluidform``.
-SUBMODULES = ("fluidform.physics", "fluidform.textures", "fluidform.denoise", "fluidform.build_record")
+SUBMODULES = ("fluidform.physics", "fluidform.textures", "fluidform.studio", "fluidform.denoise", "fluidform.build_record")
 
 
 def _submodule_of(target):
@@ -148,7 +148,7 @@ def test_strict_build():
     print("\nD5  mkdocs build --strict")
     mkdocs = shutil.which("mkdocs")
     if mkdocs is None:
-        print("  SKIP  MkDocs is not installed (pip install -r requirements-docs.txt)")
+        print("  [SKIP] MkDocs is not installed (pip install -r requirements-docs.txt)")
         return
     with tempfile.TemporaryDirectory() as out:
         r = subprocess.run([mkdocs, "build", "--strict", "-q", "-d", out], cwd=ROOT,

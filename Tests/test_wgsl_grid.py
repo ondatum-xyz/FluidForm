@@ -15,6 +15,8 @@ step 2): ``WgslScene(trees, grid=scene_grid(scene), grid_store=scene.grid_store)
       shelled one as the analytic shell (|d| - half of the union)
   W6  edits: new samples and a new box re-render without a recompile
   W7  the device grants the 10 storage buffers the path kernel binds
+  W8  a non-bakeable object (a fine gyroid cut by a box, written box-first) is marched
+      from its formula beside the grid, with the uncached render's depth
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_grid.py
@@ -202,6 +204,41 @@ def test_limits(wgsl_run):
     check("10 storage buffers per stage", n >= 10, f"{n}")
 
 
+def test_non_bakeable(wgsl_run):
+    print("W8 a non-bakeable object is drawn from its formula, not from the grid")
+    from fluidform.infills import Gyroid
+    from fluidform.ir.from_scene import wgsl_inputs
+    cam, tgt, res = (9.0, 7.0, -12.0), (0.0, 0.0, 0.0), (96, 80)
+    # A 2 mm gyroid is finer than the grid resolves; written box-first it used to count as bakeable.
+    make = lambda: Box(center=V(0, 0, 0), bounds=V(4, 4, 4)).intersection(Gyroid(period=2.0, thickness=0.25))
+    plain = Scene(name="p", res=res, objects=[make()], headless=True)
+    plain.sync_objects_to_gpu()
+    t0, id0, _ = wgsl_inputs(plain)[0].trace(cam, tgt, res=res, t_max=80)
+    for label, edit in (("box-first", None), ("with a bakeable sphere beside it", "sphere")):
+        objs = [make()] + ([Sphere(center=V(0, 6.0, 0), radius=1.0)] if edit else [])
+        sc = Scene(name="c", res=res, objects=objs, headless=True, sdf_cache=True)
+        sc.sync_objects_to_gpu()
+        ws = wgsl_inputs(sc)[0]
+        L = ws.layout
+        leaves = sorted(int(r[7]) for r in L.nodes[:L.n_nodes].view(np.int32) if r[3] < 0)
+        marched = sorted(leaves + [int(i) for i in L.unbounded[:L.n_unbounded]])
+        check(f"{label}: the lattice is marched beside the grid, baked objects are not",
+              sc.analytic_objects() == (0,) and marched == [0, L.grid_obj], f"marched {marched}")
+        t, ids, _ = ws.trace(cam, tgt, res=res, t_max=80)
+        hit = id0 == 0
+        if edit:
+            ref = Scene(name="r", res=res, objects=[make(), Sphere(center=V(0, 6.0, 0), radius=1.0)], headless=True)
+            ref.sync_objects_to_gpu()
+            tr, idr, _ = wgsl_inputs(ref)[0].trace(cam, tgt, res=res, t_max=80)
+            hit = idr == 0
+            want = tr
+        else:
+            want = t0
+        err = float(np.abs(t - want)[hit].mean())
+        check(f"{label}: its depth is the uncached render's (0.04 mean error on main, from the grid's copy)",
+              500 < hit.sum() < hit.size and bool(np.all(ids[hit] == 0)) and err < 0.02, f"mean |dt| {err:.4f} over {int(hit.sum())} px")
+
+
 if __name__ == "__main__":
     try:
         from fluidform.ir import wgsl_run
@@ -209,13 +246,14 @@ if __name__ == "__main__":
             raise RuntimeError("no wgpu adapter")
     except Exception as e:
         print(f"  [SKIP] wgpu unavailable ({e})")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     test_layout(wgsl_run)
     test_field(wgsl_run)
     test_owner_and_normals(wgsl_run)
     test_path_trace(wgsl_run)
     test_edits(wgsl_run)
     test_limits(wgsl_run)
+    test_non_bakeable(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

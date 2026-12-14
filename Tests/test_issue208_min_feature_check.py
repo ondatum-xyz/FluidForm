@@ -12,7 +12,7 @@ Checks
 4  A grid clipped by its own border is not flagged there
 5  Report: regions (kind, size, bbox) largest first, CSV export, resolution
    warning (min feature under two voxels), summary prints
-6  Real scene through SceneVoxelizer: a 0.4-thick plate beside a 3-thick
+6  Real scene through SceneVoxeliser: a 0.4-thick plate beside a 3-thick
    block and a sphere, plus a 0.3 slot, found where planted and nowhere else
 7  A scene of only thick features is ok
 8  Viewport overlay state: Scene.check_min_feature turns the overlay on with

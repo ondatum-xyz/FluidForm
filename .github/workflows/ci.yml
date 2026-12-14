@@ -25,13 +25,25 @@ concurrency:
 # job is limited to this repository's own branches (a fork's code would run
 # with the runner's user account), and the `fork` job at the bottom runs the
 # same checks for forks on a GitHub-hosted runner instead.
-# Suites tagged needs_gpu (they assert on a wgpu adapter) are left to
-# gpu-metal.yml; the rest use wgpu when the runner has an adapter and fall
-# back to NumPy otherwise.
+# The Mac has a wgpu adapter, so the `tests` job runs every suite on it and
+# fails if one skips (--no-skips): a suite that could not run is not a pass.
+# The `no-gpu` job runs the same suites with no adapter (NumPy everywhere),
+# less those tagged needs_gpu, which can do nothing without one.
 env:
   PYTHONUNBUFFERED: "1"
-  # Suites that can't run here, or are too slow per PR (weekly.yml runs these).
-  SKIP_TAGS: --exclude-tag slow --exclude-tag needs_gpu --exclude-tag macos --exclude-tag timing
+  # Too slow per PR (weekly.yml runs these).
+  SKIP_TAGS: --exclude-tag slow
+  # Nothing may skip where there is an adapter, except for a package no job
+  # here installs: slangpy (the three Slang suites and one check of
+  # sdf_ir_fluid; weekly.yml installs it), MkDocs (docs_site's build; docs.yml runs it), Open Image
+  # Denoise (denoise; gpu-metal.yml installs it), OpenCascade
+  # (issue202_step_merge's read-back) and the CT sample issue312_medical
+  # downloads only when its example is run.
+  NO_SKIPS: >-
+    --no-skips --allow-skip sdf_ir_slang --allow-skip sdf_ir_slang_scene
+    --allow-skip sdf_ir_slang_targets --allow-skip sdf_ir_fluid
+    --allow-skip docs_site --allow-skip denoise
+    --allow-skip issue202_step_merge --allow-skip issue312_medical
 
 jobs:
   package:
@@ -122,12 +134,33 @@ jobs:
         if: matrix.python != '3.11'
         run: pip install -e . "pytest<9.2"
       - name: Run suites
-        run: python Tests/run_tests.py $SKIP_TAGS
+        run: python Tests/run_tests.py $SKIP_TAGS $NO_SKIPS
+
+  # The same suites with no GPU adapter: geometry, export, the checks and the
+  # physics all have to work on NumPy alone (setup.cfg promises it). A hosted
+  # Linux runner has no adapter; FLUIDFORM_NO_GPU makes sure of it, and is how
+  # to run this job's configuration on a machine that has one.
+  no-gpu:
+    name: Tests without a GPU adapter (py3.12)
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      FLUIDFORM_NO_GPU: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e . "pytest<9.2"
+      - name: Run suites
+        run: python Tests/run_tests.py $SKIP_TAGS --exclude-tag needs_gpu
 
   # Pull requests from forks: GitHub-hosted, so nothing from a fork runs on
   # the maintainer's machine. One Python, latest dependencies. The hosted
-  # macOS runners have no usable GPU adapter, so the renderer suites fall back
-  # or are skipped by tag as above.
+  # macOS runners have no usable GPU adapter, so the suites run as in the
+  # `no-gpu` job.
   fork:
     name: Fork PR (GitHub-hosted, py3.12)
     if: >-
@@ -146,4 +179,4 @@ jobs:
       - run: pip install -e . "pytest<9.2" build twine
       - run: python -m build && twine check --strict dist/*
       - name: Run suites
-        run: python Tests/run_tests.py $SKIP_TAGS
+        run: python Tests/run_tests.py $SKIP_TAGS --exclude-tag needs_gpu

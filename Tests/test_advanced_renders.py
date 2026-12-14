@@ -3,7 +3,8 @@
 test_advanced_renders.py — the advanced examples' renders read as a set
 ======================================================================
 Every Examples/Advanced script's render() is called with Scene.save_image
-stubbed out (nothing is path traced), and its scene checked:
+stubbed out (nothing is path traced), its builders run once and its printed
+report skipped, and its scene checked:
 
 S1  The contact sheet (Renders/generate_advanced_gallery.py) lists every
     advanced example, once
@@ -58,6 +59,31 @@ def test_sheet_lists_every_example():
             "the sheet lists every advanced example once", f"{len(names)} of {len(ADVANCED)}")
 
 
+def _cheapen(mod):
+    """What render() spends its time on is not what this suite checks: each of the module's ``build*``
+    functions runs once for both resolutions (the same arguments give the objects built the first
+    time), and ``print_report`` prints nothing. The examples' own suites check the geometry and the
+    report. (The manifold's render() alone took 76 s a call for its routing and fatigue report.)"""
+    import inspect
+
+    def once(fn):
+        made = {}
+
+        def cached(*a, **kw):
+            key = repr((a, sorted(kw.items())))
+            if key not in made:
+                made[key] = fn(*a, **kw)
+            return made[key]
+        return cached
+
+    for name, fn in list(vars(mod).items()):
+        if inspect.isfunction(fn) and fn.__module__ == mod.__name__:
+            if name.startswith("build"):
+                setattr(mod, name, once(fn))
+            elif name == "print_report":
+                setattr(mod, name, lambda *a, **kw: None)
+
+
 def _staging(mod, quick):
     seen = {}
 
@@ -81,6 +107,7 @@ def test_render_staging():
         if not hasattr(mod, "render"):
             _assert(False, f"{name}: has render(path, quick=False)")
             continue
+        _cheapen(mod)
         for quick, res in ((False, (1600, 1000)), (True, (800, 500))):
             s = _staging(mod, quick)
             ok = (s.get("res") == res and s.get("mode") == "full" and not s.get("bbox", True)

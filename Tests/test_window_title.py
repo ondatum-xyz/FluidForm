@@ -118,7 +118,7 @@ if __name__ == "__main__":
         test_w2_installs()
         test_w3_glfw_window_title()
     else:
-        print("  SKIP  W2/W3: the override is macOS-only")
+        print("  [SKIP] W2/W3: the override is macOS-only")
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")

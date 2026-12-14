@@ -47,14 +47,18 @@ jobs:
       # pytest 9.2.0 dies at session start on Python 3.10 (AttributeError: 'NodeId' has
       # no attribute '_str_cache'), even on an empty test: stay below it. The denoise
       # extra (Open Image Denoise) so the denoise suite runs its GPU checks here.
-      - run: pip install -q --upgrade pip && pip install -q -e ".[denoise]" "pytest<9.2"
+      - run: python -m pip install -q --upgrade pip && python -m pip install -q -e ".[denoise]" "pytest<9.2"
 
       - name: Check wgpu gets a Metal adapter
         run: |
           python -c "import wgpu; a = wgpu.gpu.request_adapter_sync(power_preference='high-performance'); i = dict(a.info); print(i); assert i['backend_type'] == 'Metal', i"
 
-      - name: GPU, GPU-only and timing suites
-        run: python Tests/run_tests.py --tag gpu --tag needs_gpu --tag timing
+      - name: GPU and GPU-only suites
+        # Nothing may skip here except for slangpy and OpenCascade, which this job doesn't install.
+        run: >
+          python Tests/run_tests.py --tag gpu --tag needs_gpu --no-skips
+          --allow-skip sdf_ir_slang --allow-skip sdf_ir_slang_scene --allow-skip sdf_ir_slang_targets
+          --allow-skip sdf_ir_fluid --allow-skip issue202_step_merge
 
       - name: Golden images
         if: success() || failure()
