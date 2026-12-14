@@ -139,6 +139,14 @@ distances. Sample the input wherever you like (a gradient by differences, say). 
 inputs' parameters stay live like the object's own. `sdf_bounds` and `LIPSCHITZ` are
 still the formula's: the analyses don't look through to the inputs.
 
+Large CPU evaluations (grid bakes and meshing without a GPU, `evaluate` on many points) run
+the library's shapes in 256k-point chunks on up to four threads (`fluidform.cpu_parallel`),
+with the same result bit for bit. `sdf_numpy` is your code and may keep state between calls
+(a cache, a counter, a table built on first use), so a scene holding a `CustomSDF` is
+evaluated on one thread unless the class sets `THREAD_SAFE = True`. Set it when `sdf_numpy`
+only reads its arguments and attributes, as plain NumPy on `p` and `k` does; the evaluation
+then gets the same 1.5-1.8x.
+
 ## 4. Write the IR node (when you want it everywhere)
 
 The IR has no plugin registry yet: a node lives in the package, with one rule
