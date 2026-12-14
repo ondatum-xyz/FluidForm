@@ -40,6 +40,7 @@ Usage
 import contextlib
 import dataclasses
 import math
+import types
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -178,6 +179,7 @@ class PrintabilityAnalyser:
         )
         self._threshold = float(self._bv.self_supporting_angle)
         self._analysed  = False
+        self._geom = None   # _sampled_geometry() of the current self._sdf
 
     # ── Classification ────────────────────────────────────────────────────────
 
@@ -187,18 +189,12 @@ class PrintabilityAnalyser:
         overhang (state=2) based on the outward surface normal.
         """
         f32 = np.float32
-        sdf = self._sdf
-        # Central-difference gradient (indices clamped at the grid's faces)
-        pad = np.pad(sdf, 1, mode="edge")
-        g = np.stack([pad[2:, 1:-1, 1:-1] - pad[:-2, 1:-1, 1:-1],
-                      pad[1:-1, 2:, 1:-1] - pad[1:-1, :-2, 1:-1],
-                      pad[1:-1, 1:-1, 2:] - pad[1:-1, 1:-1, :-2]], -1)
-        n_len = np.linalg.norm(g, axis=-1)
-        near = (sdf * sdf < self._eps_sq) & (n_len > 1e-6)
-        dot = (g / np.where(n_len > 1e-6, n_len, f32(1.0))[..., None]) @ np.asarray(build_dir, f32)
+        geom = self._sampled_geometry()
+        near = geom.near
+        dot = geom.unit @ np.asarray(build_dir, f32)
         sin_t = f32(math.sin(threshold))
         over = near & (dot < -sin_t)
-        state = np.zeros(sdf.shape, np.int32)
+        state = np.zeros(near.shape, np.int32)
         state[near] = 1
         state[over] = 2
         # Overhang: excess angle in radians, how far the normal sits inside the
@@ -215,6 +211,57 @@ class PrintabilityAnalyser:
         n = (self._RES,) * 3
         d = scene_sampling.sample_grid(scene, self._gmin + 0.5 * self._cell, self._cell, n)
         self._sdf = np.asarray(d, np.float32)
+        self._geom = None
+
+    def _sampled_geometry(self):
+        """What the analysis needs from the sampled SDF that doesn't depend on
+        the build direction, worked out once per sampling (so
+        ``optimize_orientation`` pays for it once, not per candidate):
+
+        * ``near``: surface voxels (within 1.5 cell diagonals of the surface,
+          with a usable gradient);
+        * ``unit``: each voxel's unit outward normal, from central
+          differences (indices clamped at the grid's faces);
+        * ``surface_pts``: each surface voxel's centre moved back along its
+          normal by its distance, onto the surface (``np.gradient`` normals);
+        * ``solid_c``: the centres of the solid voxels (of the surface
+          voxels when nothing samples inside).
+        """
+        if self._geom is not None:
+            return self._geom
+        f32 = np.float32
+        sdf = self._sdf
+        pad = np.pad(sdf, 1, mode="edge")
+        g = np.stack([pad[2:, 1:-1, 1:-1] - pad[:-2, 1:-1, 1:-1],
+                      pad[1:-1, 2:, 1:-1] - pad[1:-1, :-2, 1:-1],
+                      pad[1:-1, 1:-1, 2:] - pad[1:-1, 1:-1, :-2]], -1)
+        n_len = np.linalg.norm(g, axis=-1)
+        near = (sdf * sdf < self._eps_sq) & (n_len > 1e-6)
+        unit = g / np.where(n_len > 1e-6, n_len, f32(1.0))[..., None]
+        surface_pts = solid_c = None
+        if near.any():
+            # Scene SDFs are often conservative (they underestimate distance
+            # away from the surface), so the part's extent comes from its
+            # solid voxels (to within a cell), not the projected points.
+            solid = np.argwhere(sdf < 0.0)
+            if len(solid) == 0:
+                solid = np.argwhere(near)
+            solid_c = self._gmin + (solid + 0.5) * self._cell
+            gs = np.stack(np.gradient(sdf, *self._cell.tolist()), -1)[near]
+            gs /= np.linalg.norm(gs, axis=-1, keepdims=True) + 1e-12
+            centre = self._gmin + (np.argwhere(near) + 0.5) * self._cell
+            surface_pts = centre - sdf[near][:, None] * gs
+        self._geom = types.SimpleNamespace(near=near, unit=unit,
+                                           surface_pts=surface_pts, solid_c=solid_c)
+        return self._geom
+
+    def _direction(self, build_direction):
+        """``build_direction`` (normalised), or the build volume's."""
+        if build_direction is not None:
+            bd = np.array(build_direction, dtype=np.float32)
+            bd /= max(float(np.linalg.norm(bd)), 1e-9)
+            return bd
+        return np.array([float(self._bv.build_direction[i]) for i in range(3)], dtype=np.float32)
 
     # ── Python API ────────────────────────────────────────────────────────────
 
@@ -260,23 +307,22 @@ class PrintabilityAnalyser:
         -------
         PrintabilityReport
         """
-        if build_direction is not None:
-            bd = np.asarray(build_direction, dtype=np.float32)
-            bd /= max(float(np.linalg.norm(bd)), 1e-9)
-        else:
-            bd = np.array([float(self._bv.build_direction[i]) for i in range(3)], dtype=np.float32)
+        bd = self._direction(build_direction)
         self._threshold = float(self._bv.self_supporting_angle)
 
         scene = self._scene
         with scene.printed_only() if printed_only else contextlib.nullcontext():
             self._sample_sdf(scene, bd)
+        return self._report(bd, drop_to_bed)
 
+    def _report(self, bd, drop_to_bed: bool) -> PrintabilityReport:
+        """``analyse`` on the SDF already sampled, for build direction ``bd``
+        (normalised)."""
         # Classify surface normals
         self._classify(bd, float(self._threshold))
 
         state_np = self._state
         angle_np = self._angle
-        sdf_np = self._sdf
 
         surface = state_np >= 1
         n_surface = int(np.sum(surface))
@@ -286,23 +332,13 @@ class PrintabilityAnalyser:
                 self_supporting_angle_deg=math.degrees(self._threshold),
                 build_direction=tuple(float(x) for x in bd))
 
-        # The part's extent comes from its solid voxels (to within a cell):
-        # surface points projected from the sampled SDF aren't reliable,
-        # since scene SDFs are often conservative (they underestimate
-        # distance away from the surface).
+        geom = self._sampled_geometry()
         cell_along = float(np.abs(self._cell @ bd))
-        solid = np.argwhere(sdf_np < 0.0)
-        if len(solid) == 0:
-            solid = np.argwhere(surface)
-        solid_c = self._gmin + (solid + 0.5) * self._cell
+        solid_c = geom.solid_c
         solid_h = solid_c @ bd
 
-        # Each surface voxel's height at the surface (centre moved back
-        # along its normal by its distance), to find faces on the bed.
-        g = np.stack(np.gradient(sdf_np, *self._cell.tolist()), -1)[surface]
-        g /= np.linalg.norm(g, axis=-1, keepdims=True) + 1e-12
-        centre = self._gmin + (np.argwhere(surface) + 0.5) * self._cell
-        heights = (centre - sdf_np[surface][:, None] * g) @ bd
+        # Each surface voxel's height at the surface, to find faces on the bed.
+        heights = geom.surface_pts @ bd
 
         if drop_to_bed:
             # The part's lowest point: its lowest projected surface point,
@@ -388,9 +424,16 @@ class PrintabilityAnalyser:
         best_dir    = self._build_dir_np.copy()
         best_report: Optional[PrintabilityReport] = None
 
+        # The sampled SDF doesn't depend on the build direction: sample once
+        # and classify it for each candidate (as analyse(build_direction=bd,
+        # drop_to_bed=True) would, without resampling).
+        self._threshold = float(self._bv.self_supporting_angle)
+        self._sample_sdf(self._scene, best_dir)
+
         print(f"  [PrintabilityAnalyser] Evaluating {n_candidates} build directions…")
-        for idx, bd in enumerate(directions):
-            report = self.analyse(build_direction=bd, drop_to_bed=True)
+        for idx, d in enumerate(directions):
+            bd = self._direction(d)
+            report = self._report(bd, drop_to_bed=True)
             if report.overhang_fraction < best_score:
                 best_score  = report.overhang_fraction
                 best_dir    = bd.copy()
@@ -401,7 +444,8 @@ class PrintabilityAnalyser:
                       f"dir=({best_dir[0]:.2f}, {best_dir[1]:.2f}, {best_dir[2]:.2f})")
 
         if best_report is None:
-            best_report = self.analyse(build_direction=best_dir, drop_to_bed=True)
+            best_dir = self._direction(best_dir)
+            best_report = self._report(best_dir, drop_to_bed=True)
 
         print(f"  [PrintabilityAnalyser] Optimum: "
               f"{best_report.overhang_fraction*100:.1f}% overhang  "
@@ -601,7 +645,7 @@ def _thin_mask(mask: np.ndarray, cell: np.ndarray, min_size: float,
     ``(thin, edt)`` where ``edt`` is the distance of each voxel centre to the
     nearest voxel outside ``mask``.
     """
-    from scipy import ndimage as ndi
+    from ._edt import distance_transform_edt
 
     r = 0.5 * min_size
     reach = r * (1.0 + corner_tolerance) + 0.5 * float(cell.min())
@@ -611,10 +655,12 @@ def _thin_mask(mask: np.ndarray, cell: np.ndarray, min_size: float,
     # minimum, with the default padding) isn't a gap.
     pad = tuple((int(math.ceil(reach / c)) + 2,) * 2 for c in cell)
     m = np.pad(mask, pad, mode="edge")
-    edt = ndi.distance_transform_edt(m, sampling=cell)
+    # Through the edt package when installed: float32 distances, within
+    # about 1e-7 of scipy's (fluidform/_edt.py).
+    edt = distance_transform_edt(m, sampling=cell)
     core = edt >= r - 1e-6
     if core.any():
-        covered = ndi.distance_transform_edt(~core, sampling=cell) <= reach
+        covered = distance_transform_edt(~core, sampling=cell) <= reach
     else:
         covered = np.zeros_like(m)
     sl = tuple(slice(p[0], -p[0]) for p in pad)
@@ -722,18 +768,24 @@ class FeatureSizeChecker:
             keep = np.flatnonzero(sizes >= self.min_region_voxels) + 1
             if len(keep) == 0:
                 continue
+            kept = np.zeros(count + 1, dtype=bool)
+            kept[keep] = True
+            mask = kept[labels]
             if kind == "thin_solid":
-                mask = np.isin(labels, keep)
                 report.thin_solid = mask
                 report.n_thin_solid_voxels = int(mask.sum())
             else:
-                mask = np.isin(labels, keep)
                 report.thin_gap = mask
                 report.n_thin_gap_voxels = int(mask.sum())
+            # Each region is measured inside its own bounding box, not by a
+            # scan of the whole grid per region (a lattice has thousands).
+            boxes = ndi.find_objects(labels)
             for lab in keep:
-                idx = np.argwhere(labels == lab)
+                box = boxes[lab - 1]
+                inside = labels[box] == lab
+                idx = np.argwhere(inside) + [s.start for s in box]
                 lo, hi = idx.min(0), idx.max(0)
-                size = float(max(2.0 * edt[labels == lab].max() - float(cell.min()), 0.0))
+                size = float(max(2.0 * edt[box][inside].max() - float(cell.min()), 0.0))
                 regions.append(FeatureRegion(
                     kind=kind, n_voxels=len(idx),
                     center=tuple(float(v) for v in gmin + (idx.mean(0) + 0.5) * cell),
