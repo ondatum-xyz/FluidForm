@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **CI: pull requests no longer wait on the Windows software rasteriser.** The Direct3D 12 (WARP) job took
+  1 h 45 min to 2 h 20 min a run and timed a suite out at random; on a pull request it now stops after the
+  adapter and grid checks, and runs in full on pushes to `main`, weekly and on demand. The `advanced_renders`
+  suite, which checks how the six advanced examples stage their renders, built every example twice and
+  printed the manifold's fatigue report each time; it builds each once and skips the report (about half the
+  time; what is left is the manifold's routing).
 - **Threaded NumPy sampling without a GPU.** Large CPU evaluations (`sample_grid` and `sample_points` on
   NumPy, so the grid bake, meshing, printability and the voxeliser without an adapter; the detail bake;
   `GeometryObject.evaluate`; the production check's fallback) run in 256k-point chunks on a pool of

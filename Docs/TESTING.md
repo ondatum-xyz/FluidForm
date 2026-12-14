@@ -80,6 +80,13 @@ it says nothing about NVIDIA, AMD or Intel hardware, or about speed. To run it
 by hand on a Linux machine: `sudo apt install mesa-vulkan-drivers`, then
 `WGPU_BACKEND_TYPE=Vulkan python Tests/gpu_adapter_check.py Vulkan`.
 
+On a pull request the Direct3D 12 job runs only the adapter check and the grid
+check, a few minutes: WARP needs 1 h 45 min to 2 h 20 min for the suites and
+the goldens (lavapipe needs 30 min and runs them all). The Direct3D 12 suites
+and goldens run on every push to `main`, weekly, and on demand: Actions, "GPU
+(Vulkan and Direct3D 12, software)", Run workflow, on the PR's branch. Run it
+that way before merging a change to the WGSL the renderer emits.
+
 On Windows the HLSL is compiled by DXC from the runner's Windows SDK
 (`wgsl_run._find_dxc`): under FXC, wgpu's default, several shaders lost the
 WARP device outright. The golden images run with

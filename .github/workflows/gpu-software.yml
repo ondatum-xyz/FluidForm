@@ -9,6 +9,12 @@ name: GPU (Vulkan and Direct3D 12, software)
 #
 # Hosted runners are free on this public repository and run nothing on the
 # maintainer's machines, so this runs for every PR, drafts and forks included.
+#
+# On a pull request the Direct3D 12 job stops after the adapter and grid
+# checks (a few minutes): WARP takes 1 h 45 min to 2 h 20 min for the suites
+# and the goldens, against 30 min for lavapipe, and a PR should not wait on
+# it. The whole of it runs on every push to main, weekly, and on demand
+# (Actions > this workflow > Run workflow, on the PR's branch).
 
 on:
   schedule:
@@ -48,6 +54,8 @@ jobs:
           - os: windows-2022
             backend: D3D12
             adapter: WARP
+            # Too slow for a pull request: see the note at the top.
+            skip_suites_on_pr: true
     env:
       # wgpu-py takes the backend from this; FluidForm asks for no other.
       WGPU_BACKEND_TYPE: ${{ matrix.backend }}
@@ -90,7 +98,9 @@ jobs:
       # the WGSL ones, less those that are slow, macOS-only or timed. A software
       # adapter is many times slower than a GPU: 30 minutes a suite.
       - name: GPU suites
-        if: (success() || failure()) && steps.adapter.outcome == 'success'
+        if: >-
+          (success() || failure()) && steps.adapter.outcome == 'success'
+          && !(github.event_name == 'pull_request' && matrix.skip_suites_on_pr)
         run: |
           suites=$(python Tests/gpu_adapter_check.py --suites)
           echo "$suites"
@@ -105,7 +115,9 @@ jobs:
       # by at most FLUIDFORM_GOLDEN_PIXEL_SLACK_MAX (default 0.25). The mean
       # error is held to the usual limit.
       - name: Golden images
-        if: (success() || failure()) && steps.adapter.outcome == 'success'
+        if: >-
+          (success() || failure()) && steps.adapter.outcome == 'success'
+          && !(github.event_name == 'pull_request' && matrix.skip_suites_on_pr)
         env:
           FLUIDFORM_GOLDEN_PIXEL_SLACK: "0.001"
         run: python -m pytest Tests/test_goldens.py -q
