@@ -259,6 +259,8 @@ Differences from the table above:
 - **`ir_soft_abs` stays in the hand-written prelude** because `sections.py` calls it with a run-time width. `FractalTree`'s fold is traced inline.
 - A vector of plain numbers (a static field such as a branch step) now traces as a constant.
 
+E3 is done too: `CustomSDF.sdf_formula(self, p, k, *inputs)`, written with `fluidform.formula`, traced on every `custom_ir()` call (0.1 ms for a washer) so a changed attribute gives new text, with one NumPy function per instance so unchanged text is an unchanged node. `tan`, `asin`, `atan`, `log`, `sign`, `pow`, `step` and `smoothstep` joined the vocabulary for it.
+
 The pipeline benchmark with lattices and operators added gives the same share groups, pipelines and shader modules as main, and images equal to the last bit.
 
 ## Estimates

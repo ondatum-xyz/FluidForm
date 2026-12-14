@@ -84,8 +84,44 @@ renderer bakes it to a grid.
 
 ## 3. Write it as a `CustomSDF` (exact, no IR plumbing)
 
-When composing isn't enough, give the shape twice: once as WGSL for the renderer and
-once as NumPy for everything else. No file in the package changes.
+When composing isn't enough, give the shape's formula. No file in the package changes.
+
+The short way is one Python function, written with the functions of
+`fluidform.formula`. It runs on NumPy for the CPU and is traced into the WGSL
+the renderer runs:
+
+```python
+from fluidform import CustomSDF
+from fluidform.formula import length, max, min, vec2
+
+def cyl(p, r, hh):                        # an ordinary Python helper
+    d = abs(vec2(length(p.xz), p.y)) - vec2(r, hh)
+    return min(max(d.x, d.y), 0.0) + length(max(d, 0.0))
+
+class Washer(CustomSDF):
+    LIPSCHITZ, EXACT = 1.0, True
+
+    def __init__(self, outer, inner, height, **kw):
+        super().__init__(**kw)
+        self.outer, self.inner, self.height = outer, inner, height
+
+    def sdf_params(self):                 # live: change an attribute, nothing recompiles
+        return (self.outer, self.inner, self.height)
+
+    def sdf_formula(self, p, k):          # p is the point in the local frame, k the params
+        return max(cyl(p, k[0], k[2] * 0.5), -cyl(p, k[1], k[2]))
+
+    def sdf_bounds(self):                 # the solid's local box
+        return (-self.outer, -self.height / 2, -self.outer), (self.outer, self.height / 2, self.outer)
+```
+
+A choice on the point or a parameter is `select(if_false, if_true, condition)`;
+a Python `if` there raises a `TraceError`. Values that are neither (an
+attribute, a loop count) are baked into the WGSL.
+
+The long way gives the shape twice, as WGSL for the renderer and as NumPy for
+everything else. It is for what one expression can't say (a loop whose count
+depends on the point, your own WGSL helpers):
 
 ```python
 import numpy as np
@@ -100,18 +136,10 @@ fn PFX_cyl(q: vec3<f32>, r: f32, hh: f32) -> f32 {
     WGSL = "return max(PFX_cyl(p, k[0], k[2] * 0.5), -PFX_cyl(p, k[1], k[2]));"
     LIPSCHITZ, EXACT = 1.0, True
 
-    def __init__(self, outer, inner, height, **kw):
-        super().__init__(**kw)
-        self.outer, self.inner, self.height = outer, inner, height
-
-    def sdf_params(self):                 # live: change an attribute, nothing recompiles
-        return (self.outer, self.inner, self.height)
+    # __init__, sdf_params and sdf_bounds as above
 
     def sdf_numpy(self, p, k):            # p is (N, 3) float64 in the local frame
         ...                               # return N distances
-
-    def sdf_bounds(self):                 # the solid's local box
-        return (-self.outer, -self.height / 2, -self.outer), (self.outer, self.height / 2, self.outer)
 ```
 
 `p` is already in the object's local frame (`center` and `orientation` are applied for you).
@@ -135,7 +163,8 @@ graded by depth below a surface) lists that shape in `sdf_inputs()`: a tuple of
 GeometryObjects or IR nodes, in this object's frame. In WGSL, `PFX_in0(q)` is input 0's
 distance at `q` (`PFX_in1` the next, and so on; helpers can call them too), and
 `sdf_numpy(p, k, in0, ...)` gets one function per input that maps (M, 3) points to M
-distances. Sample the input wherever you like (a gradient by differences, say). The
+distances. `sdf_formula(self, p, k, in0, ...)` gets the same: `in0(q)` is input 0's
+distance at the point `q`. Sample the input wherever you like (a gradient by differences, say). The
 inputs' parameters stay live like the object's own. `sdf_bounds` and `LIPSCHITZ` are
 still the formula's: the analyses don't look through to the inputs.
 

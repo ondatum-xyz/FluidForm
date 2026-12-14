@@ -6,6 +6,25 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A `CustomSDF` from one Python function.** Define `sdf_formula(self, p, k)` with the functions of the new
+  `fluidform.formula` module (`length`, `max`, `select`, `vec2` ...) and the one function is both forms of
+  the shape: it runs on NumPy arrays for the CPU and is traced into the WGSL the GPU runs, so the two can't
+  disagree. `p` is a vector (`p.x`, `p.xz`), `k` the `sdf_params()` tuple, and each `sdf_inputs()` shape an
+  extra argument (a function from a point to a distance). A choice on the point is `select(f, t, cond)`; a
+  Python `if` there, a NumPy function or `p[:, 0]` raises a `TraceError` that names the class and says what
+  to write. Values that are neither the point nor a parameter (an attribute, a loop count) are baked in, so
+  a Python loop over one unrolls and changing one recompiles. `WGSL` plus `sdf_numpy` still work and are
+  the way to write a loop whose count depends on the point. The manual's Custom SDFs page leads with the
+  new form. `Tests/test_custom_sdf.py` C10 and C11.
+- **Every closed-form SDF node has one definition.** The lattices (the TPMS family, `CurvilinearGyroid`,
+  `GridLattice`), the domain operators (`Twist`, `Shear`, `Bend`, `Tile`, the patterns, `Shell`), the gizmo,
+  the fractal manifold's tree and the value noise are now formulas in `fluidform/ir/formulas.py`: run on
+  NumPy they are the reference evaluator, traced they are the WGSL. About 700 lines of hand-written NumPy
+  and WGSL twins are gone. NumPy results are the same to the last bit, except `Shear` (it was a BLAS
+  `matmul`; now within 1.3e-13 relative), and rendered images are unchanged. NumPy evaluation is 2% faster
+  for lattices, 16% for the operators and about twice as fast for `FractalTree` and `Roughen`; a `Tile` on
+  one infinite axis is 17% slower (2 ms per two million points). Only the nodes that read buffers or loop
+  a run-time number of times keep hand-written rules.
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
