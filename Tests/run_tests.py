@@ -843,6 +843,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "printability_resolution",
+        "file":    "test_printability_resolution.py",
+        "desc":    "PrintabilityAnalyser's grid: resolution= sets it (32/64/128, bad values raise), the default 64 unchanged, and pending grid edits (offset) are analysed",
+        "timeout": 300,
+    },
+    {
         "name":    "issue130_plate_overhang",
         "file":    "test_issue130_plate_overhang.py",
         "desc":    "Issue #130: faces resting on the build plate aren't overhangs (PrintabilityAnalyser; the overlay is wgsl_printability R1); raised parts still flagged; drop_to_bed for orientation search",

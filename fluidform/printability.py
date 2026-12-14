@@ -141,13 +141,18 @@ class PrintabilityAnalyser:
         Overrides the scene's build volume.  Required when the scene has no
         attached ``BuildVolume``.
     resolution : int
-        SDF sampling resolution (default 64).  Higher values improve
-        accuracy at the cost of longer sampling time (scales as N³).
+        Cells along each axis of the build volume (default 64, at least 4).
+        Higher values improve accuracy at the cost of longer sampling time
+        and more memory (both scale as N³).
+
+    The scene is sampled as the renderer shows it, so pending grid edits
+    (``offset``, ``shell``, ``fillet``, booleans) are analysed too.
     """
 
-    _RES = 64  # fixed compile-time field size
-
     def __init__(self, scene, build_volume=None, resolution: int = 64):
+        if isinstance(resolution, bool) or int(resolution) != resolution or int(resolution) < 4:
+            raise ValueError(f"resolution must be an integer >= 4, got {resolution!r}")
+        self._res = int(resolution)
         self._scene = scene
         self._bv    = build_volume or scene.build_volume
 
@@ -157,17 +162,17 @@ class PrintabilityAnalyser:
                 "`build_volume` argument or attached to the scene."
             )
 
-        # Grids (fixed resolution; crop/pad if user asks for != _RES), on NumPy.
-        self._sdf   = np.zeros((self._RES,) * 3, np.float32)
-        self._state = np.zeros((self._RES,) * 3, np.int32)    # 0=bulk 1=ok 2=overhang
-        self._angle = np.zeros((self._RES,) * 3, np.float32)  # overhang angle beyond θ
+        # Grids, on NumPy.
+        self._sdf   = np.zeros((self._res,) * 3, np.float32)
+        self._state = np.zeros((self._res,) * 3, np.int32)    # 0=bulk 1=ok 2=overhang
+        self._angle = np.zeros((self._res,) * 3, np.float32)  # overhang angle beyond θ
 
         # Grid geometry (Python-side numpy)
         c  = [float(self._bv.center_val[i]) for i in range(3)]
         b  = [float(self._bv.bounds_val[i]) for i in range(3)]
         self._gmin = np.array([c[i] - b[i] for i in range(3)], dtype=np.float32)
         self._gmax = np.array([c[i] + b[i] for i in range(3)], dtype=np.float32)
-        self._cell = (self._gmax - self._gmin) / self._RES
+        self._cell = (self._gmax - self._gmin) / self._res
 
 
         cell_diag = float(np.linalg.norm(self._cell))
@@ -206,10 +211,12 @@ class PrintabilityAnalyser:
         self._angle = np.where(over, excess, f32(0.0)).astype(f32)
 
     def _sample_sdf(self, scene, bd):
-        """The scene's SDF at the grid's cell centres, into ``self._sdf``."""
+        """The scene's SDF at the grid's cell centres, into ``self._sdf``: the
+        field as rendered, which is the objects' union unless grid edits are
+        pending (then the edited grid)."""
         from . import scene_sampling
-        n = (self._RES,) * 3
-        d = scene_sampling.sample_grid(scene, self._gmin + 0.5 * self._cell, self._cell, n)
+        n = (self._res,) * 3
+        d = scene_sampling.sample_grid(scene, self._gmin + 0.5 * self._cell, self._cell, n, rendered=True)
         self._sdf = np.asarray(d, np.float32)
         self._geom = None
 

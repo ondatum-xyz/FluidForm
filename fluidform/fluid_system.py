@@ -43,6 +43,8 @@ class FluidSystem(GeometryObject):
     use ``set_particles``. ``seed`` makes ``spawn_cube`` repeatable.
     """
 
+    _never_baked = True
+
     def __init__(self, max_particles=100000, domain_size=(64,64,64), radius=0.15, origin=None, seed=None):
         super().__init__()
         self.bakeable = False  # particle state changes every frame
