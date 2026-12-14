@@ -153,6 +153,33 @@ scene = Scene(objects=[cube, ball], headless=True)
 MarchingCubes.export_3mf(scene, "parts.3mf", resolution=96, tolerance=0.02)
 ```
 
+### Several files from one sampling
+
+Each export samples the scene's distance field on a grid before it meshes. Exporting the same scene to STL, then 3MF, then STEP samples the same grid three times. A `SampledDomain` holds the grid and the samples, so the exports that are given it sample once between them:
+
+```python
+from fluidform import Scene, Box, Gyroid, MarchingCubes, SampledDomain
+
+cube = Box(center=(0.0, 5.0, 0.0), bounds=(5.0, 5.0, 5.0))
+cube.intersection(Gyroid(period=4.0, thickness=0.6), k=0.0)
+scene = Scene(objects=[cube], headless=True)
+
+domain = SampledDomain(scene, resolution=128)          # or voxel=0.1
+MarchingCubes.export_sdf_to_stl(scene, "cube.stl", domain=domain)
+MarchingCubes.export_3mf(scene, "cube.3mf", domain=domain)             # no new samples
+scene.export_step("cube.step", domain=domain, analytic=False)          # none here either
+print(domain.samples_taken, domain.samples_reused)
+```
+
+The files are byte for byte what the exports write without a domain. `resolution`, `voxel` and `printed_only` are set on the domain, and the exports use the domain's.
+
+- **The grid.** Sample `(i, j, k)` is at `domain.origin + (i, j, k) * domain.step`. `domain.shape` is the number of samples along each axis. Samples are at the grid's vertices and the cells are cubes.
+- **The samples.** `domain.sdf` is the signed distance at every sample as a read-only `float32` array. `domain.value(points)` interpolates it at world points.
+- **Memory.** A domain keeps what the exports ask for: 4 bytes a sample, so 64 MB for a 256³ grid, and one such array per material for a multi-material export. A grid meshed in blocks keeps the blocks near the surface. `domain.clear()` frees the samples.
+- **A domain is a snapshot.** It belongs to the scene as it was when the domain was made. After an object moves, is added or is switched off, or after a grid edit, an export given the old domain raises `ValueError`. Make a new one.
+
+The saving is the sampling time of the second and later exports. Without a GPU that is about a second per export of a gyroid cube at 256³ (three exports: 7.6 s without a domain, 5.5 s with one, on a 4-core Mac mini). With a GPU, sampling is a few hundredths of a second and the saving is not measurable. Meshing, simplification and writing are done per file as before.
+
 ## Exporting STEP
 
 ```text

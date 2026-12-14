@@ -1816,7 +1816,7 @@ class Scene:
 
     def export_step(self, path: str, resolution: int = 128,
                     analytic: bool | str | None = None, record=False,
-                    tolerance: float | None = None, voxel: float | None = None) -> bool:
+                    tolerance: float | None = None, voxel: float | None = None, domain=None) -> bool:
         """Export the scene to a STEP (.step / .stp) file.
 
         Two export strategies are available:
@@ -1869,6 +1869,12 @@ class Scene:
                      far fewer faces for CAD to read.
         voxel      : float — sample spacing in mm for the tessellated mesh,
                      instead of ``resolution``.
+        domain     : SampledDomain — a grid of this scene and the samples
+                     already taken on it, for the tessellated path: given the
+                     domain an STL or 3MF export used, the scene isn't sampled
+                     again. ``resolution`` and ``voxel`` are then the domain's.
+                     The mixed path samples for itself (it meshes only the
+                     objects it can't write exactly).
         record     : bool or str — also write a build record
                      (``fluidform.build_record``): True for
                      ``<path>.build.json``, or a path.
@@ -1877,7 +1883,9 @@ class Scene:
         -------
         bool — True only if a STEP file with at least one solid was written.
         """
-        ok = self._export_step(path, resolution, analytic, tolerance, voxel)
+        if domain is not None:
+            resolution, voxel = domain.resolution, domain.voxel
+        ok = self._export_step(path, resolution, analytic, tolerance, voxel, domain)
         if ok and record:
             import os
             from .build_record import record_export
@@ -1903,7 +1911,7 @@ class Scene:
             if objects:
                 self.sync_objects_to_gpu()
 
-    def _export_step(self, path: str, resolution: int, analytic, tolerance=None, voxel=None) -> bool:
+    def _export_step(self, path: str, resolution: int, analytic, tolerance=None, voxel=None, domain=None) -> bool:
         from .step_writer import write_scene_step, step_unsupported_reason
 
         # Class name alone isn't enough: a Box with a subtraction() is still
@@ -1950,7 +1958,8 @@ class Scene:
 
         from .marching_cubes import MarchingCubes
         from .step_writer import write_mesh_step
-        mesh = MarchingCubes.mesh_scene(self, resolution, tolerance=tolerance, voxel=voxel)
+        mesh = MarchingCubes.mesh_scene(self, resolution, domain.printed_only if domain is not None else False,
+                                        tolerance=tolerance, voxel=voxel, domain=domain)
         if mesh is None:
             log.warning("[export_step] MarchingCubes produced no mesh — nothing written.")
             return False

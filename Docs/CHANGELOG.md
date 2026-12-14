@@ -6,6 +6,23 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`SampledDomain`: several exports from one sampling.** STL, 3MF and tessellated STEP of one scene each
+  sampled the same grid. `SampledDomain(scene, resolution=..., voxel=..., printed_only=...)` holds the
+  export grid (`origin`, `step`, `shape`; samples at the vertices of cubic cells) and keeps each set of
+  samples a reader asks for; pass it as `domain=` to `MarchingCubes.mesh_scene`, `export_sdf_to_stl`,
+  `export_multi_material_stl`, `export_3mf` or `Scene.export_step` and the second and third export sample
+  nothing. The files are byte for byte the ones written without a domain. `domain.sdf` is the field as a
+  read-only array and `domain.value(points)` interpolates it. A domain is a snapshot: reading it after the
+  scene changed (an object moved or switched off, a grid edit) raises `ValueError`. Material groups and the
+  blocks of a large grid are kept the same way. Measured on a gyroid cube at 256³, STL + 3MF + mesh: 7.6 s
+  to 5.5 s on NumPy; no measurable change with a GPU, where sampling is already a few hundredths of a
+  second. `Tests/test_sampled_domain.py`. The analyses
+  (`SceneVoxelizer`, the feature-size check, `analyse_lattice`, `physics.voxelise`) do not take a domain
+  yet: they sample at cell centres over other boxes.
+- **CPU grid sampling no longer builds every point at once.** `scene_sampling.sample_grid` on NumPy made the
+  whole point array (48 bytes a sample, 6 GB at 512³) before evaluating it in chunks. Each chunk now makes
+  its own points. The values are the same to the last bit; peak memory for a 240³ sample fell from 1,055
+  to 198 MiB.
 - **CI: pull requests no longer wait on the Windows software rasteriser.** The Direct3D 12 (WARP) job took
   1 h 45 min to 2 h 20 min a run and timed a suite out at random; on a pull request it now stops after the
   adapter and grid checks, and runs in full on pushes to `main`, weekly and on demand. The `advanced_renders`
