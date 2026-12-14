@@ -86,7 +86,7 @@ Order matters. A fillet after the boolean would round the hole edges as well.
 
 ## Exporting an edited scene
 
-While `has_grid_edits` is `True`, the exporters read the edited grid: `MarchingCubes`, `scene.export_step` (always tessellated in this case) and `SceneVoxelizer`. Nothing needs to be rendered first.
+While `has_grid_edits` is `True`, the exporters read the edited grid: `MarchingCubes`, `scene.export_step` (always tessellated in this case) and `SceneVoxeliser`. Nothing needs to be rendered first.
 
 ```python
 from fluidform import Scene, BuildVolume, Box, MarchingCubes

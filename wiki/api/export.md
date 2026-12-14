@@ -6,7 +6,7 @@ Meshing, voxelising, printability checks and lattice metrology.
 
 ::: fluidform.sampled_domain.SampledDomain
 
-::: fluidform.voxelizer.SceneVoxelizer
+::: fluidform.voxelizer.SceneVoxeliser
 
 ::: fluidform.printability.PrintabilityAnalyser
 

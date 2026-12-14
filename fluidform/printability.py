@@ -20,7 +20,7 @@ Usage
     report.print_summary()
 
     # Find the orientation with the least support material:
-    best_dir, best_report = analyser.optimize_orientation(n_candidates=200)
+    best_dir, best_report = analyser.optimise_orientation(n_candidates=200)
     best_report.print_summary()
 
     # Visualise overhangs in the live viewport:
@@ -44,6 +44,8 @@ import types
 from typing import List, Optional, Tuple
 
 import numpy as np
+
+from ._deprecation import renamed_method
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -225,7 +227,7 @@ class PrintabilityAnalyser:
     def _sampled_geometry(self):
         """What the analysis needs from the sampled SDF that doesn't depend on
         the build direction, worked out once per sampling (so
-        ``optimize_orientation`` pays for it once, not per candidate):
+        ``optimise_orientation`` pays for it once, not per candidate):
 
         * ``near``: surface voxels (within 1.5 cell diagonals of the surface,
           with a usable gradient);
@@ -308,7 +310,7 @@ class PrintabilityAnalyser:
             like fluids don't count.
         drop_to_bed : bool
             Take the plate to be at the part's lowest point instead, as a
-            slicer drops a part onto the bed. ``optimize_orientation`` uses
+            slicer drops a part onto the bed. ``optimise_orientation`` uses
             this: its candidate directions are hypothetical re-orientations
             of the part, which wouldn't sit on the volume's plate.
 
@@ -395,7 +397,9 @@ class PrintabilityAnalyser:
             build_direction=tuple(float(x) for x in bd),
         )
 
-    def optimize_orientation(
+    optimize_orientation = renamed_method("optimize_orientation", "optimise_orientation")
+
+    def optimise_orientation(
         self,
         n_candidates: int = 200,
         seed: int = 0,
@@ -742,7 +746,7 @@ class FeatureSizeChecker:
                 np.subtract(*vox._compute_bounds()[::-1]))
             vox = SceneVoxelizer(self._scene, resolution=self.resolution,
                                  padding=self.padding)
-        vox.voxelize()
+        vox.voxelise()
         return self.check_grid(vox.solid, vox.gmin, vox.cell)
 
     def check_grid(self, solid: np.ndarray, gmin, cell) -> FeatureSizeReport:

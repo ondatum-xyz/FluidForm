@@ -14,6 +14,7 @@ from scipy.spatial import cKDTree
 from skimage import measure
 
 from . import scene_sampling
+from ._deprecation import renamed_argument
 from .fluid_system import FluidSystem
 
 log = logging.getLogger("fluidform")
@@ -421,14 +422,15 @@ class MarchingCubes:
             return _mesh_fields(sample, 1, origin, step, shape, tolerance)[0]
 
     @staticmethod
-    def export_sdf_to_stl(scene, filename, resolution=128, printed_only=False, record=False,
+    @renamed_argument("filename", "path")
+    def export_sdf_to_stl(scene, path, resolution=128, printed_only=False, record=False,
                           tolerance=None, voxel=None, domain=None):
         """Extract an isosurface from the Scene's SDF and save to STL.
 
         Parameters
         ----------
         scene      : Scene — FluidForm scene with a compiled SDF.
-        filename   : str   — output path, e.g. ``"output.stl"``.
+        path   : str   — output path, e.g. ``"output.stl"``.
         resolution : int   — samples along the geometry's longest axis
                              (default 128); the voxels are cubic. Higher
                              values give finer surface detail at O(resolution³)
@@ -437,7 +439,7 @@ class MarchingCubes:
         printed_only : bool — leave out objects with ``printed = False``
                              (see ``Scene.printed_only``), e.g. fluids.
         record     : bool or str — also write a build record (``fluidform.build_record``):
-                             True for ``<filename>.build.json``, or a path.
+                             True for ``<path>.build.json``, or a path.
         tolerance  : float — simplify the mesh to this many mm off the
                              sampled surface (default None: every marching-cubes
                              triangle). Flat and gently curved regions thin out,
@@ -464,24 +466,25 @@ class MarchingCubes:
         """
         if domain is not None:
             resolution, voxel = domain.resolution, domain.voxel
-        log.info(f"[MarchingCubes] Exporting '{filename}' at resolution={resolution} …")
+        log.info(f"[MarchingCubes] Exporting '{path}' at resolution={resolution} …")
         mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only, tolerance, voxel, domain)
         if mesh is None:
             log.warning("[MarchingCubes] Nothing exported: no isosurface found at level 0.0.")
             return None
-        _export_mesh(mesh, filename)
-        log.info(f"[MarchingCubes] Exported {len(mesh.faces):,} triangles → {filename}")
+        _export_mesh(mesh, path)
+        log.info(f"[MarchingCubes] Exported {len(mesh.faces):,} triangles → {path}")
         if record:
             from .build_record import record_export
             import os
-            record_export(scene, [filename], dict({"kind": "stl", "file": os.path.basename(filename),
+            record_export(scene, [path], dict({"kind": "stl", "file": os.path.basename(path),
                                                    "resolution": int(resolution), "printed_only": bool(printed_only)},
                                                   **_mesh_settings(tolerance, voxel)),
                           record)
         return mesh
 
     @staticmethod
-    def export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False, record=False,
+    @renamed_argument("base_filename", "path")
+    def export_multi_material_stl(scene, path, resolution=128, printed_only=False, record=False,
                                   tolerance=None, voxel=None, domain=None):
         """Export one STL mesh per material in the scene.
 
@@ -493,7 +496,7 @@ class MarchingCubes:
         Parameters
         ----------
         scene         : Scene — FluidForm scene with a compiled SDF.
-        base_filename : str   — base path without extension,
+        path : str   — base path without extension,
                                 e.g. ``"output/part"``.  Files are written as
                                 ``part_mat0.stl``, ``part_mat1.stl``, …
         resolution    : int   — samples along the longest axis (default 128);
@@ -501,7 +504,7 @@ class MarchingCubes:
         printed_only  : bool  — leave out objects with ``printed = False``.
         record        : bool or str — also write one build record for every
                                 file (``fluidform.build_record``): True for
-                                ``<base_filename>.build.json``, or a path.
+                                ``<path>.build.json``, or a path.
         tolerance, voxel : as for ``export_sdf_to_stl``.
 
         Notes
@@ -534,22 +537,23 @@ class MarchingCubes:
                 if mesh is None:
                     log.info(f"  [mat {mat_idx}] no isosurface — skipping.")
                     continue
-                path = f"{base_filename}_mat{mat_idx}.stl"
-                _export_mesh(mesh, path)
-                log.info(f"  [mat {mat_idx}] colour={color_key} — {len(mesh.faces):,} triangles → {path}")
-                written.append(path)
+                out = f"{path}_mat{mat_idx}.stl"
+                _export_mesh(mesh, out)
+                log.info(f"  [mat {mat_idx}] colour={color_key} — {len(mesh.faces):,} triangles → {out}")
+                written.append(out)
 
         log.info(f"[MarchingCubes] Done — {len(written)} file(s) written.")
         if record:
             from .build_record import record_export
-            record_export(scene, written, dict({"kind": "stl-multi", "base": os.path.basename(str(base_filename)),
+            record_export(scene, written, dict({"kind": "stl-multi", "base": os.path.basename(str(path)),
                                                 "resolution": int(resolution), "printed_only": bool(printed_only)},
                                                **_mesh_settings(tolerance, voxel)),
                           record)
         return written
 
     @staticmethod
-    def export_3mf(scene, filename, resolution=128, printed_only=False, record=False,
+    @renamed_argument("filename", "path")
+    def export_3mf(scene, path, resolution=128, printed_only=False, record=False,
                    tolerance=None, voxel=None, z_up=True, domain=None):
         """Export the scene as a 3MF file: one mesh object per material
         (objects sharing a colour, rounded to 2 dp, share one), each with its
@@ -561,10 +565,10 @@ class MarchingCubes:
 
         Parameters
         ----------
-        scene, filename, resolution, printed_only, tolerance, voxel, domain :
-            as for ``export_sdf_to_stl`` (``filename`` e.g. ``"part.3mf"``).
+        scene, path, resolution, printed_only, tolerance, voxel, domain :
+            as for ``export_sdf_to_stl`` (``path`` e.g. ``"part.3mf"``).
         record : bool or str — also write a build record: True for
-                 ``<filename>.build.json``, or a path.
+                 ``<path>.build.json``, or a path.
         z_up   : bool — turn the parts to stand Z-up, as 3MF's build plate
                  expects (FluidForm is Y-up; default True).
 
@@ -597,14 +601,14 @@ class MarchingCubes:
         if not parts:
             log.warning("[MarchingCubes] Nothing exported: no isosurface found at level 0.0.")
             return None
-        write_3mf(filename, parts, z_up=z_up, name=getattr(scene, "name", None) or "FluidForm")
+        write_3mf(path, parts, z_up=z_up, name=getattr(scene, "name", None) or "FluidForm")
         log.info(f"[MarchingCubes] Exported {len(parts)} object(s), "
-                 f"{sum(len(m.faces) for _, m, _ in parts):,} triangles → {filename}")
+                 f"{sum(len(m.faces) for _, m, _ in parts):,} triangles → {path}")
         if record:
             from .build_record import record_export
             import os
-            record_export(scene, [filename], dict({"kind": "3mf", "file": os.path.basename(filename),
+            record_export(scene, [path], dict({"kind": "3mf", "file": os.path.basename(path),
                                                    "resolution": int(resolution), "printed_only": bool(printed_only),
                                                    "z_up": bool(z_up)}, **_mesh_settings(tolerance, voxel)),
                           record)
-        return str(filename)
+        return str(path)

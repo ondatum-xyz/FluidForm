@@ -8,6 +8,7 @@ import time as _time
 import math as _math
 import warnings as _warnings
 
+from ._deprecation import renamed_argument as _renamed_argument
 from .geometry_object import Material, GeometryObject
 from .references import References, _srgb_to_linear
 from .assets.themes import themes
@@ -1719,7 +1720,8 @@ class Scene:
 
     # ── Phase 12: Fluid Particle → SDF Export ────────────────────────────────
 
-    def freeze_fluid(self, fluid_system, filename=None, resolution=128, bounds=None):
+    @_renamed_argument("filename", "path")
+    def freeze_fluid(self, fluid_system, path=None, resolution=128, bounds=None):
         """Freeze a FluidSystem's current particle state into a static STL mesh.
 
         Evaluates the fluid's IR over a dense voxel grid, extracts the
@@ -1732,7 +1734,7 @@ class Scene:
             The spatial hash must have been built at least once (i.e. the
             simulation must have started).  Call ``fluid_system.grid.build(...)``
             beforehand if needed.
-        filename : str or None
+        path : str or None
             Output STL path.  Pass ``None`` to skip writing (mesh is returned).
         resolution : int
             Voxel grid resolution per axis (default 128).  Higher values give
@@ -1803,12 +1805,12 @@ class Scene:
                   "Consider enlarging the sampling bounds.")
 
         n_tris = len(faces)
-        if filename:
-            mesh.export(filename)
-            log.info(f"[freeze_fluid] Exported {n_tris:,} triangles → {filename}")
+        if path:
+            mesh.export(path)
+            log.info(f"[freeze_fluid] Exported {n_tris:,} triangles → {path}")
         else:
             log.info(f"[freeze_fluid] Mesh ready ({n_tris:,} triangles). "
-                  "Pass filename= to write STL.")
+                  "Pass path= to write STL.")
 
         return mesh
 

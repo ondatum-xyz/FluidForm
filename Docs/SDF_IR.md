@@ -109,7 +109,7 @@ Nodes:
 | `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, one slot layout shared with every backend; no wgpu import. A node with a formula gets a call of its generated function (or its own traced function, when it has `STATIC` fields); the buffer readers above have hand-written rules. |
 | `sections.py`, `grids.py` | The data some nodes carry: a section generator's tables (`SectionSpec`), baked grids (`Grid`) and changing point lists (`Cloud`), each compared by identity and packed after the parameter slots. |
 | `slang_emit.py`, `slang_run.py` | Slang from the WGSL text (one set of rules), a runner for single trees and `SlangScene`, the scene tracer on slangpy (Metal). See [A Slang backend](#a-slang-backend). |
-| `wgsl_run.py` | Optional (`pip install fluidform[wgpu]`, or `pip install wgpu`): `WgslProgram.evaluate(points)` for one tree, and `WgslScene` (many trees: `evaluate`, `trace`, `render` with shadows and glass). |
+| `wgsl_run.py` | Needs `wgpu` (a core dependency): `WgslProgram.evaluate(points)` for one tree, and `WgslScene` (many trees: `evaluate`, `trace`, `render` with shadows and glass). |
 | `analysis.py` | `bounds(tree, level=0)`: a conservative AABB of `{SDF <= level}`, or `None` if unbounded. `lipschitz(tree)`: an upper bound on \|∇SDF\| within those bounds. |
 
 Bounds work on sublevel sets so each rule follows from its operator alone,

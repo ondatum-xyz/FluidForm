@@ -46,7 +46,7 @@ from fluidform.vec import vec3
 from fluidform.marching_cubes import MarchingCubes
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene
-from fluidform.voxelizer import SceneVoxelizer
+from fluidform.voxelizer import SceneVoxeliser
 import logging
 
 
@@ -139,8 +139,8 @@ def test_voxelizer():
     print("\n2  The Voxelizer fills from the edited grid")
     # 128: at 64 the 1 mm wall is under 6 voxels thick and each face's
     # voxel layers alias by ±1 (±200 mm³ over the shell's area).
-    vox = SceneVoxelizer(SHELLED, resolution=128)
-    res = vox.voxelize()
+    vox = SceneVoxeliser(SHELLED, resolution=128)
+    res = vox.voxelise()
     volume = float(res["solid"].sum()) * float(np.prod(res["cell"]))
     _assert(_close(volume, SHELL_VOL, 0.08), f"voxel volume ≈ the wall's ({SHELL_VOL:.0f}, solid 1000)",
             f"{volume:.1f}")
@@ -221,7 +221,7 @@ def test_voxelizer_unowned():
     s.sync_objects_to_gpu()
     s.shell(1.0)
     cube.enabled = False           # no sync: the edited grid is still solid
-    res = SceneVoxelizer(s, resolution=32).voxelize()
+    res = SceneVoxeliser(s, resolution=32).voxelise()
     solid = res["solid"]
     _assert(solid.any() and (res["obj_ids"][solid] == -1).all(), "solid voxels, none owned")
     _assert(np.allclose(res["colors"][solid], 0.7),

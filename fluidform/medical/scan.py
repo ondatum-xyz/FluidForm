@@ -356,5 +356,5 @@ class ScanObject(MeshObject):
     def mesh(self, value):
         self._mesh = value
 
-    def voxelize_mesh(self):                           # the grid is made in __init__
+    def voxelise_mesh(self):                           # the grid is made in __init__
         pass

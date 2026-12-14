@@ -49,7 +49,7 @@ the library used, and was removed in October 2026. Physics comes back with
 a different job: making the parts FluidForm builds stronger and lighter. The
 pieces it builds on already exist:
 
-- `SceneVoxelizer` (`Voxelizer.py`) turns a scene into a solid voxel grid on
+- `SceneVoxeliser` (`Voxelizer.py`) turns a scene into a solid voxel grid on
   the GPU, the natural mesh for a voxel finite-element solve.
 - TPMS infills take a spatially varying thickness through
   `set_field_driven()`, fed by a grid field (`Field.py`); a stress field can
@@ -795,7 +795,7 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 > **Status: Complete.**  `Scene.freeze_fluid()` samples the metaball SDF
 > over a tight AABB and exports a watertight STL via marching cubes.
 
-- **[x] `scene.freeze_fluid(fluid, filename=None, resolution=128, bounds=None)`** (M)
+- **[x] `scene.freeze_fluid(fluid, path=None, resolution=128, bounds=None)`** (M)
   Evaluates `fluid.SDF(p)` (world-space metaball SDF) over a dense voxel
   grid, runs `skimage.measure.marching_cubes` at level 0.0, and returns a
   `trimesh.Trimesh`.  `bounds` defaults to particle AABB + `radius+0.5`.

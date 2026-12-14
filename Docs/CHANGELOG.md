@@ -6,6 +6,27 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Names settled for 1.0: British spelling, and `path` for a file.** The old names keep working until 1.0
+  and raise a `DeprecationWarning` that names the replacement.
+
+  | Old | New |
+  |---|---|
+  | `SceneVoxelizer` | `SceneVoxeliser` |
+  | `SceneVoxelizer.voxelize()` | `SceneVoxeliser.voxelise()` |
+  | `MeshObject.voxelize_mesh()` | `voxelise_mesh()` |
+  | `PrintabilityAnalyser.optimize_orientation()` | `optimise_orientation()` |
+  | `MarchingCubes.export_sdf_to_stl(filename=)`, `export_3mf(filename=)` | `path=` |
+  | `MarchingCubes.export_multi_material_stl(base_filename=)` | `path=` |
+  | `MeshObject.export_mesh(file_path=)` | `path=` |
+  | `Scene.freeze_fluid(filename=)` | `path=` |
+
+  A file passed by position is unaffected. A subclass that overrides `voxelize_mesh` should override
+  `voxelise_mesh` instead: the constructor calls the new name. The module `fluidform.voxelizer` keeps its
+  name. The names for sampling density (`resolution`, `cell`, `voxel`) and their defaults are unchanged.
+- **Already-deprecated aliases go in 1.0.** `fluidform.api` now warns on import (it was silent), and the
+  warning for the CamelCase module names from 0.2.0 (`fluidform.SceneRenderer` and the rest) says so. The
+  `[wgpu]` extra, a no-op since wgpu became a core dependency, goes at the same time; two error messages
+  that told users to install it now say `pip install wgpu`.
 - **`SampledDomain`: several exports from one sampling.** STL, 3MF and tessellated STEP of one scene each
   sampled the same grid. `SampledDomain(scene, resolution=..., voxel=..., printed_only=...)` holds the
   export grid (`origin`, `step`, `shape`; samples at the vertices of cubic cells) and keeps each set of
