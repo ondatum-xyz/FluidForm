@@ -7,9 +7,9 @@ FluidForm models are distance functions, not triangles. This page covers the fou
 | Mesh in | `MeshObject` | A `GeometryObject` built from an STL, OBJ or other mesh file. |
 | Mesh out | `MarchingCubes` | STL or 3MF (or any format trimesh writes). |
 | CAD out | `Scene.export_step` | STEP AP214. |
-| Voxels out | `SceneVoxelizer` | NumPy arrays, CSV, PNG slices. |
+| Voxels out | `SceneVoxeliser` | NumPy arrays, CSV, PNG slices. |
 
-All four classes and methods are available from the top level: `from fluidform import MeshObject, MarchingCubes, SceneVoxelizer`.
+All four classes and methods are available from the top level: `from fluidform import MeshObject, MarchingCubes, SceneVoxeliser`.
 
 CT and MRI scans come in as volumes rather than meshes: see [Medical Imaging](Medical-Imaging.md).
 
@@ -75,9 +75,9 @@ Things to know:
 | Method | Returns |
 |---|---|
 | `MarchingCubes.mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None)` | A `trimesh.Trimesh`, or `None` when the scene has no surface. |
-| `MarchingCubes.export_sdf_to_stl(scene, filename, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | The same mesh, after writing it to `filename`. |
-| `MarchingCubes.export_multi_material_stl(scene, base_filename, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | A list of the files written, one per material: `{base_filename}_mat0.stl`, `_mat1.stl`, ... |
-| `MarchingCubes.export_3mf(scene, filename, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None, z_up=True)` | The path written: one 3MF file with an object per material. See [3MF](#3mf). |
+| `MarchingCubes.export_sdf_to_stl(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | The same mesh, after writing it to `filename`. |
+| `MarchingCubes.export_multi_material_stl(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | A list of the files written, one per material: `{path}_mat0.stl`, `_mat1.stl`, ... |
+| `MarchingCubes.export_3mf(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None, z_up=True)` | The path written: one 3MF file with an object per material. See [3MF](#3mf). |
 
 | Parameter | Meaning |
 |---|---|
@@ -216,7 +216,7 @@ Imported into a CAD package, the tube above is one solid of four exact faces (tw
 ## Voxelising a scene
 
 ```text
-SceneVoxelizer(scene, resolution=128, padding=0.05)
+SceneVoxeliser(scene, resolution=128, padding=0.05)
 ```
 
 `voxelize()` samples the scene on a `resolution`³ grid and records which cells are solid and which object owns each one.
@@ -242,7 +242,7 @@ The grid covers the build volume when the scene has one, and the objects' boundi
 
 ```python
 import numpy as np
-from fluidform import Scene, BuildVolume, Box, Gyroid, SceneVoxelizer
+from fluidform import Scene, BuildVolume, Box, Gyroid, SceneVoxeliser
 
 block = Box(center=(0.0, 10.0, 0.0), bounds=(10.0, 10.0, 10.0), color=(0.8, 0.5, 0.2))
 block.intersection(Gyroid(period=10.0, thickness=0.6, center=(0.0, 10.0, 0.0)), k=0.0)
@@ -253,8 +253,8 @@ scene = Scene(
     headless=True,
 )
 
-vox = SceneVoxelizer(scene, resolution=48)
-result = vox.voxelize()
+vox = SceneVoxeliser(scene, resolution=48)
+result = vox.voxelise()
 
 solid = result["solid"]
 volume = int(solid.sum()) * float(np.prod(result["cell"]))
@@ -268,7 +268,7 @@ preview.save("voxels.png")
 
 ## Exports and grid edits
 
-When a scene holds [Grid Edits](Grid-Edits.md) (offset, shell, smoothen, grid booleans), `MarchingCubes`, `export_step` and `SceneVoxelizer` read the edited grid, so the export matches what is on screen. In that case:
+When a scene holds [Grid Edits](Grid-Edits.md) (offset, shell, smoothen, grid booleans), `MarchingCubes`, `export_step` and `SceneVoxeliser` read the edited grid, so the export matches what is on screen. In that case:
 
 - The export box is the grid's box, not the build volume.
 - `export_step` always uses the tessellated mode.
@@ -312,7 +312,7 @@ Things to know:
 
 ## Freezing a fluid
 
-`scene.freeze_fluid(fluid_system, filename=None, resolution=128, bounds=None)` meshes the current surface of a `FluidSystem` and optionally writes it to a file. See [Fluid Simulation](Fluid-Simulation.md).
+`scene.freeze_fluid(fluid_system, path=None, resolution=128, bounds=None)` meshes the current surface of a `FluidSystem` and optionally writes it to a file. See [Fluid Simulation](Fluid-Simulation.md).
 
 ## See also
 

@@ -15,7 +15,7 @@ kernels it was first checked against went in plan step 5.
       is non-bakeable if any operand is, on either side
   S4  mesh_scene meshes the sampled field (same vertex count as meshing the reference)
   S5  PrintabilityAnalyser classifies the surface and finds the torus's overhang
-  S6  SceneVoxelizer: solid, owner ids and colours equal the per-object reference
+  S6  SceneVoxeliser: solid, owner ids and colours equal the per-object reference
   S7  grid edits (shell, offset): rendered sampling is the baked grid's field,
       for the mesh, and differs from the plain union
   S8  the GPU grid path (wgsl_run.sample_grid_union: points made on the GPU, the
@@ -205,14 +205,14 @@ def test_printability():
 
 def test_voxelizer():
     print("S6 voxelizer vs the per-object reference")
-    from fluidform.voxelizer import SceneVoxelizer
+    from fluidform.voxelizer import SceneVoxeliser
     a = Box(center=V(-1.0, 0, 0), bounds=V(0.8, 0.5, 0.6))
     b = Sphere(center=V(1.2, 0, 0), radius=0.7)
     b.material.color = V(0.9, 0.2, 0.1)
     c = Cylinder(center=V(0, 1.6, 0), radius=0.4, height=0.8)
     sc = Scene(objects=[a, b, c], res=(64, 48), headless=True, build_volume=None, sdf_cache=False)
-    vox = SceneVoxelizer(sc, resolution=40)
-    got = vox.voxelize()
+    vox = SceneVoxeliser(sc, resolution=40)
+    got = vox.voxelise()
     check("three owners present", set(np.unique(got["obj_ids"][got["solid"]]).tolist()) == {0, 1, 2})
     cols = np.array([[float(x) for x in o.material.color] for o in sc.objects])
     ids = got["obj_ids"][got["solid"]]

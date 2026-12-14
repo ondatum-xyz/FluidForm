@@ -713,7 +713,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue208_min_feature_check",
         "file":    "test_issue208_min_feature_check.py",
-        "desc":    "Issue #208: FeatureSizeChecker flags walls and gaps below a minimum size (thick blocks, edges and corners clean; just-under/over thresholds; anisotropic voxels; grid border; regions, CSV, resolution warning; real scenes via SceneVoxelizer; viewport overlay tints walls magenta and gaps cyan, skips thick and unprinted; Build tab Minimum Feature section)",
+        "desc":    "Issue #208: FeatureSizeChecker flags walls and gaps below a minimum size (thick blocks, edges and corners clean; just-under/over thresholds; anisotropic voxels; grid border; regions, CSV, resolution warning; real scenes via SceneVoxeliser; viewport overlay tints walls magenta and gaps cyan, skips thick and unprinted; Build tab Minimum Feature section)",
         "timeout": 300,
     },
     {
@@ -774,7 +774,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue114_s1_materials_loads",
         "file":    "test_issue114_s1_materials_loads.py",
-        "desc":    "Issue #114 S1: mechanical material library and constants; supports, forces, pressure and gravity rasterised onto voxel-grid nodes (face support, force sums, pressure = p*pi*r^2, rho*V*g); Scene -> SceneVoxelizer -> per-object densities -> solver_arrays()",
+        "desc":    "Issue #114 S1: mechanical material library and constants; supports, forces, pressure and gravity rasterised onto voxel-grid nodes (face support, force sums, pressure = p*pi*r^2, rho*V*g); Scene -> SceneVoxeliser -> per-object densities -> solver_arrays()",
         "timeout": 300,
     },
     {

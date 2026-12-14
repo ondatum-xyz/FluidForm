@@ -32,7 +32,7 @@ Because the grid spans the whole build volume, make the build volume fit the par
 | Method | Meaning |
 |---|---|
 | `analyse(build_direction=None, printed_only=False, drop_to_bed=False)` | Returns a `PrintabilityReport`. `build_direction` overrides the build volume's. `printed_only=True` leaves out objects with `printed = False`. `drop_to_bed=True` treats the part's lowest point along the build direction as resting on the plate. |
-| `optimize_orientation(n_candidates=200, seed=0)` | Tries `n_candidates` build directions spread evenly over the sphere and returns `(direction, report)` for the one with the least overhang. Each candidate is analysed with `drop_to_bed=True`. Prints progress. |
+| `optimise_orientation(n_candidates=200, seed=0)` | Tries `n_candidates` build directions spread evenly over the sphere and returns `(direction, report)` for the one with the least overhang. Each candidate is analysed with `drop_to_bed=True`. Prints progress. |
 | `support_pillars(pillar_radius=None)` | A list of semi-transparent orange `Cylinder` objects that run from the build plate up to overhanging cells, spaced at least two pillar radii apart. They are a visual guide to add to the scene. Call `analyse()` first. |
 
 | `PrintabilityReport` member | Meaning |
@@ -68,7 +68,7 @@ report.print_summary()
 print("printable:", report.is_printable, "score:", round(report.printability_score, 3))
 
 # Compare a few other build directions.
-direction, best = analyser.optimize_orientation(n_candidates=12)
+direction, best = analyser.optimise_orientation(n_candidates=12)
 print("best direction:", direction, "overhang:", round(best.overhang_fraction, 3))
 
 # Visual support guide for the original direction.
@@ -79,7 +79,7 @@ for pillar in pillars:
     scene.add_object(pillar)
 ```
 
-`optimize_orientation` reports a direction; it does not rotate the part. To print in that direction, rotate the objects or set `build_direction` on the build volume.
+`optimise_orientation` reports a direction; it does not rotate the part. To print in that direction, rotate the objects or set `build_direction` on the build volume.
 
 `analyse()` can print NumPy `RuntimeWarning` messages (divide by zero, overflow in `matmul`) on some platforms.
 

@@ -177,9 +177,9 @@ def test_scene():
     m = MarchingCubes.mesh_scene(sc, 64)
     check("the mesh export is a watertight washer", m is not None and m.is_watertight and abs(m.volume - np.pi * (100 - 25) * 4) / (np.pi * 75 * 4) < 0.1,
           None if m is None else f"{len(m.faces)} faces, volume {m.volume:.0f} vs {np.pi * 75 * 4:.0f}")
-    from fluidform.voxelizer import SceneVoxelizer
-    v = SceneVoxelizer(sc, 48)
-    v.voxelize()
+    from fluidform.voxelizer import SceneVoxeliser
+    v = SceneVoxeliser(sc, 48)
+    v.voxelise()
     n = int(v.to_numpy_rgba()[..., 3].astype(bool).sum())
     check("the voxelizer fills it", n > 500, f"{n} voxels")
     sc.bake_sdf_grid()

@@ -185,7 +185,7 @@ def test_i4_stl_file_written():
 
     with tempfile.TemporaryDirectory() as tmpdir:
         out_path = str(Path(tmpdir) / "frozen_fluid.stl")
-        mesh = scene.freeze_fluid(fluid, filename=out_path, resolution=24)
+        mesh = scene.freeze_fluid(fluid, path=out_path, resolution=24)
 
         path_exists = Path(out_path).exists()
         _assert(path_exists,
