@@ -172,6 +172,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "cpu_parallel",
+        "file":    "test_cpu_parallel.py",
+        "desc":    "cpu_parallel: NumPy SDF evaluation in chunks on a thread pool: bitwise equal to one call (sample_grid with ids, sample_points with reach, GeometryObject.evaluate), small inputs/one worker inline, exceptions reach the caller, nested calls run inline, worker settings, CustomSDF threaded only with THREAD_SAFE",
+        "timeout": 300,
+    },
+    {
         "name":    "mesh_voxelize_backends",
         "file":    "test_mesh_voxelize_backends.py",
         "desc":    "MeshObject band voxelisation: WGSL passes vs the NumPy fallback vs trimesh's signed distance, and the GPU exact distance transform vs scipy's",
