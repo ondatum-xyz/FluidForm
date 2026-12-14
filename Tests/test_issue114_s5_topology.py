@@ -18,6 +18,13 @@ test_issue114_s5_topology.py — Issue #114 S5: SIMP topology optimisation
    where it isn't, and analysing the shape gives the design's stiffness
 6  Gravity: self-weight follows the design's density; the run meets its volume
    and doesn't keep the whole (weighted) space solid
+7  Several load cases: the objective is the weighted sum of their
+   compliances, its gradient matches finite differences, one case in a list
+   runs as the case alone, ``case_weights`` balances the cases, and a design
+   for bending and a pull is stiffer in the pull than one for bending alone
+8  The shape's clean-ups: ``one_piece`` keeps the largest piece,
+   ``printable`` hangs a 45° cone under each overhang (only adding), and the
+   cleaned distance stays 1-Lipschitz
 
 Run:
     python Tests/run_tests.py issue114_s5_topology
@@ -149,6 +156,7 @@ def test_overhang():
     r = optimise_topology(space, case, PLA, volume_fraction=0.4, cell=1.0, filter_radius=2.0,
                           build_direction="+y", iterations=150)
     print(f"     {r}")
+    _FREE["printed"] = r
     s = r.solid()
     n = unsupported(s)
     check("without it the cantilever has overhangs", n0 > 0.02 * r0.solid().sum(), f"{n0} voxels")
@@ -212,6 +220,110 @@ def test_gravity():
     check("solid and void, as without it", grey < 0.08, f"{grey:.3f} grey")
 
 
+def test_multiple_cases():
+    print("\n7  several load cases")
+    space, case = cantilever((12.0, 6.0, 1.0))
+    L = 12.0
+    up = LoadCase("up").add(case.items[0], Force(lambda p: np.maximum(np.abs(p[:, 0] - L) - 0.1, np.abs(p[:, 1]) - 0.7),
+                                                 (0, 100, 0)))
+    side = LoadCase("pull").add(case.items[0], Force(lambda p: np.abs(p[:, 0] - L) - 0.1, (60, 0, 0)))
+    grid, _, _ = voxelise(space, cell=1.0)
+    rng = np.random.default_rng(3)
+    # the summed objective's gradient, against finite differences
+    prob = TopologyProblem(grid, [case, side], PLA, 0.4, 1.6, solve_tol=1e-12, weights=[1.0, 2.5])
+    prob.projection.beta = 4.0
+    x = np.where(prob.free, rng.uniform(0.2, 0.9, grid.shape), 0.0)
+    c, dc, *_ = prob.evaluate(x, warm=False)
+    c1, c2 = prob.compliances
+    check("the objective is the weighted sum of the cases' compliances", abs(c - (c1 + 2.5 * c2)) < 1e-9 * c,
+          f"{c:.5g} = {c1:.5g} + 2.5 x {c2:.5g}")
+    worst = 0.0
+    for i in map(tuple, np.argwhere(prob.free)[rng.choice(int(prob.free.sum()), 5, replace=False)]):
+        e = 1e-5
+        xp, xm = x.copy(), x.copy()
+        xp[i] += e
+        xm[i] -= e
+        fd = (prob.evaluate(xp, warm=False)[0] - prob.evaluate(xm, warm=False)[0]) / (2 * e)
+        worst = max(worst, abs(dc[i] - fd) / (abs(dc[i]) + 1e-12))
+    check("its gradient matches finite differences", worst < 1e-4, f"worst relative error {worst:.1e}")
+    # one case in a list is the same run as the case alone
+    kw = dict(volume_fraction=0.4, cell=1.0, filter_radius=2.0, iterations=12)
+    a = optimise_topology(space, case, PLA, **kw)
+    b = optimise_topology(space, [case], PLA, **kw)
+    check("one case in a list runs exactly as the case alone",
+          np.array_equal(a.density, b.density) and a.compliance == b.compliance)
+    from fluidform.physics import case_weights
+    w = case_weights(space, [case, up], PLA, cell=1.0)
+    check("case_weights: 1 / each case's compliance on the filled space", len(w) == 2 and min(w) > 0
+          and abs(w[0] / w[1] - 1.0) < 1e-6, f"{w[0]:.4g}, {w[1]:.4g} (mirror-image loads: equal)")
+    # a design for bending and a pull together is stiffer in the pull than one for bending alone
+    kw["iterations"] = 80
+    w = case_weights(space, [case, side], PLA, cell=1.0)
+    both = optimise_topology(space, [case, side], PLA, weights=w, **kw)
+    bend = optimise_topology(space, case, PLA, **kw)
+    check("the result carries every case's last solve and history",
+          both.feas is not None and len(both.feas) == 2 and len(both.history[-1]["compliances"]) == 2)
+    loads_side = side.rasterise(bend.grid)
+    stiff = lambda r: solve(r.grid, loads_side, PLA, stiffness=np.where(r.solid(), 1.0, 1e-6), tol=1e-8).compliance
+    cs_both, cs_bend = stiff(both), stiff(bend)
+    check("designed for both, it is stiffer in the pull than the design for bending alone",
+          cs_both < 0.95 * cs_bend, f"pull compliance {cs_both:.4g} vs {cs_bend:.4g} N mm")
+    s = both.solid()
+    check("and stays mirror-symmetric", float((s != s[:, ::-1, :]).mean()) < 0.03)
+    for bad, msg in (([], "no cases"), ([case, "x"], "not a LoadCase")):
+        try:
+            optimise_topology(space, bad, PLA, volume_fraction=0.4, cell=2.0, iterations=1)
+            check(f"rejects {msg}", False)
+        except (ValueError, TypeError):
+            check(f"rejects {msg}", True)
+    try:
+        optimise_topology(space, [case, up], PLA, volume_fraction=0.4, cell=2.0, iterations=1, weights=[1.0])
+        check("rejects a weight count that doesn't match", False)
+    except ValueError:
+        check("rejects a weight count that doesn't match", True)
+
+
+def test_clean_ups():
+    print("\n8  the shape's clean-ups: one piece, printable")
+    from scipy import ndimage
+    from fluidform.physics.topology import _fill_overhangs, _largest_piece
+    m = np.zeros((12, 12, 12), bool)
+    m[2:6, 2:6, 2:6] = True
+    m[8:10, 8:10, 8:10] = True
+    one = _largest_piece(m)
+    check("_largest_piece keeps the largest piece only", one.sum() == 64 and not one[8:10, 8:10, 8:10].any(),
+          f"{int(one.sum())} voxels")
+    # a 7 x 7 slab floating at y = 9: the fill hangs a 45 degree pyramid under it
+    f = np.zeros((11, 12, 11), bool)
+    f[2:9, 9, 2:9] = True
+    filled = _fill_overhangs(f, 1, 1)
+    check("_fill_overhangs only adds", bool((filled | f).sum() == filled.sum() and filled.sum() > f.sum()))
+    check("and leaves every voxel on one of the five below", unsupported(filled[:, 6:, :]) == 0,
+          f"{int(filled.sum() - f.sum())} voxels added")
+    widths = [int(filled[:, y, 5].sum()) for y in (9, 8, 7, 6)]
+    check("narrowing one voxel a side per layer (45°)", widths == [7, 5, 3, 1], f"{widths}")
+    flipped = _fill_overhangs(f[:, ::-1, :], 1, -1)[:, ::-1, :]
+    check("built along -y it hangs the same way, mirrored", bool((flipped == filled).all()))
+    # on a result: printable needs a build direction, and keeps the shape's distance 1-Lipschitz
+    r = _FREE.get("r")
+    if r is not None:
+        try:
+            r.distance(printable=True)
+            check("printable without a build direction is refused", False)
+        except ValueError:
+            check("printable without a build direction is refused", True)
+    p = _FREE.get("printed")
+    if p is not None:
+        v0, _, _ = p.distance()
+        v, _, sp = p.distance(one_piece=True, printable=True)
+        lip = max(float(np.abs(np.diff(v, axis=a)).max() / sp[a]) for a in range(3))
+        check("the cleaned field is 1-Lipschitz", lip <= 1.0 + 1e-6, f"{lip:.3f}")
+        n = ndimage.label(v < 0)[1]
+        check("in one piece", n == 1, f"{n}")
+        grew = float(((v < 0) & ~(v0 < 0)).mean())
+        check("changing the shape by little", grew < 0.02, f"{100 * grew:.2f}% of the samples")
+
+
 if __name__ == "__main__":
     test_sensitivities()
     test_cantilever()
@@ -219,6 +331,8 @@ if __name__ == "__main__":
     test_overhang()
     test_object()
     test_gravity()
+    test_multiple_cases()
+    test_clean_ups()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
