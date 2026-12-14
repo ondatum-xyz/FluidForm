@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **CI: pull requests no longer wait on the Windows software rasteriser.** The Direct3D 12 (WARP) job took
+  1 h 45 min to 2 h 20 min a run and timed a suite out at random; on a pull request it now stops after the
+  adapter and grid checks, and runs in full on pushes to `main`, weekly and on demand. The `advanced_renders`
+  suite, which checks how the six advanced examples stage their renders, built every example twice and
+  printed the manifold's fatigue report each time; it builds each once and skips the report (about half the
+  time; what is left is the manifold's routing).
 - **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
   template (the same text), and models over a million vertices and triangles are deflated on a
   thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
