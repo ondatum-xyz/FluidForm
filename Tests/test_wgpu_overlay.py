@@ -108,7 +108,7 @@ if __name__ == "__main__":
         dev = wgsl_run._get_device()
     except Exception as e:
         print(f"  [SKIP] wgpu unavailable ({e})")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     test_raster(dev)
     test_updates(dev)
     failed = _results.count(False)

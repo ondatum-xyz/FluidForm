@@ -33,9 +33,8 @@ def check(name, ok, detail=""):
 
 def _wgpu():
     try:
-        from fluidform.ir import wgsl_run  # noqa: F401
-        import wgpu  # noqa: F401
-        return True
+        from fluidform.ir import wgsl_run
+        return wgsl_run.available()
     except Exception:
         return False
 
@@ -112,7 +111,7 @@ def test_rows():
 if __name__ == "__main__":
     if not _wgpu():
         print("  [SKIP] wgpu unavailable")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     test_classic()
     test_light_env()
     test_exposure()

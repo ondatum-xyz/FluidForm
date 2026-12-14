@@ -380,10 +380,11 @@ def _icosphere_stl() -> str:
 
 
 def _grid_with_mesh() -> Tuple[list, Vec3]:
-    """A mesh is not bakeable, so the scene has an analytic layer: the
-    march takes min(grid, every object), so the objects as built override the
-    grid's shrinking offset and the scene renders unedited
-    (Docs/plans/baked_grid_wgsl.md, risk 2, reproduced)."""
+    """A mesh is not bakeable, so it is marched beside the grid, which holds
+    the box alone: the offset shrinks the box and leaves the mesh as it was.
+    (Until the grid held only the bakeable objects, the march took
+    min(grid, every object) and the box as built hid the offset:
+    Docs/plans/baked_grid_wgsl.md, risk 2.)"""
     from fluidform.mesh_object import MeshObject
     from fluidform.primitives import Box
     box = Box(center=[-2.0, 0, 0], bounds=[2.0, 2.0, 2.0], **_mat(color=(0.3, 0.7, 0.35)))

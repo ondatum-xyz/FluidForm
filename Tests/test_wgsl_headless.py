@@ -172,7 +172,7 @@ def test_fallback():
 if __name__ == "__main__":
     if not _wgpu():
         print("  [SKIP] wgpu unavailable")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     test_backend()
     test_accumulate()
     test_edits()

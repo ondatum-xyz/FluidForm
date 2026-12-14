@@ -24,9 +24,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fluidform import primitives as P
-from fluidform._runtime import ensure_init
 
-ensure_init()
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

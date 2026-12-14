@@ -18,7 +18,15 @@ X7  Mixed STEP: a tube envelope as exact faces and the lattice as a
     tessellated body in one file; rebuilds from its record; grid edits fall
     back to tessellated
 X8  Build records keep tolerance and voxel only when they are set
-
+X9  Simplification stops after a round that removes under 1% (min_fraction):
+    fewer collapses than 0.002 or 0, vertices still within the tolerance;
+    stopping() sets it for the export paths, records keep it, and a record
+    from before it rebuilds with 0.002
+X10 One round's collapses stand apart (no two removed vertices are neighbours);
+    area and volume against a mesh at half the spacing, at a quarter and half
+    a cell of tolerance
+X11 A wall under 1.5 samples across is reported, with a finer spacing to use;
+    thicker walls, a sphere and the gyroid part are not
 Run:
     python Tests/run_tests.py issue309
     python Tests/test_issue309_lattice_export.py
@@ -44,6 +52,7 @@ from fluidform import (Box, Capsule, Cone, Cylinder, Gyroid, MarchingCubes, Pipe
                        Sphere, Torus)
 from fluidform import build_record as br  # noqa: E402
 from fluidform import marching_cubes as mc  # noqa: E402
+from fluidform import mesh_simplify  # noqa: E402
 from fluidform.mesh_simplify import simplify  # noqa: E402
 from fluidform.primitives import RoundCone  # noqa: E402
 from fluidform.step_writer import step_unsupported_reason, write_scene_step  # noqa: E402
@@ -231,9 +240,111 @@ def test_records():
     _assert(br.rebuild(TMP / "b.stl.build.json").ok, "and the record rebuilds with them")
 
 
+def test_stopping():
+    print("\nX9  Where simplification stops")
+    sc = Scene(headless=True, objects=[_lattice_part()])
+    origin, step, shape = mc._sampling_grid(sc, 64)
+    grid = mc.scene_sampling.sample_grid(sc, origin, step, shape, rendered=True)
+    m = mc._to_mesh(grid, origin, step)
+    dist = mc._trilinear(grid, origin, float(step[0]))
+    runs = {mf: simplify(m.vertices, m.faces, 0.005, distance=dist, min_fraction=mf) for mf in (None, 0.002, 0.0)}
+    n = {mf: len(r[1]) for mf, r in runs.items()}
+    _assert(n[None] > n[0.002] >= n[0.0] and n[None] < 0.9 * len(m.faces),
+            "the 1% default stops sooner than 0.002 and 0, having removed most of what they do",
+            f"{len(m.faces)} -> {n[None]}, {n[0.002]}, {n[0.0]}")
+    dev = float(np.abs(dist(runs[None][0])).max())
+    _assert(dev <= 0.005, "every vertex within the tolerance of the sampled surface", f"{dev:.5f}")
+    with mesh_simplify.stopping(0.002):
+        inner = simplify(m.vertices, m.faces, 0.005, distance=dist)
+        _assert(mesh_simplify.current_min_fraction() == 0.002, "stopping() sets the default")
+    _assert(np.array_equal(inner[1], runs[0.002][1]) and mesh_simplify.current_min_fraction() == 0.01,
+            "the same mesh as min_fraction=0.002, and the default back after the block")
+    # Records: the value is kept, and a record without it (made before) rebuilds with 0.002.
+    with mesh_simplify.stopping(0.002):
+        MarchingCubes.export_sdf_to_stl(sc, str(TMP / "old.stl"), resolution=64, record=True, tolerance=0.005)
+    MarchingCubes.export_sdf_to_stl(sc, str(TMP / "new.stl"), resolution=64, record=True, tolerance=0.005)
+    rec = json.loads((TMP / "old.stl.build.json").read_text())
+    _assert(rec["export"]["simplify_min_fraction"] == 0.002, "the record keeps where it stopped")
+    del rec["export"]["simplify_min_fraction"]
+    _assert(br.rebuild(rec).ok and br.rebuild(TMP / "new.stl.build.json").ok,
+            "an older record without it rebuilds with 0.002; a new one with its own",
+            f"{(TMP / 'old.stl').stat().st_size} vs {(TMP / 'new.stl').stat().st_size} bytes")
+
+
+def test_rounds():
+    print("\nX10  simplify: collapses of one round stand apart; area against a finer mesh")
+    sc = Scene(headless=True, objects=[_lattice_part()])
+    origin, step, shape = mc._sampling_grid(sc, 96)
+    grid = mc.scene_sampling.sample_grid(sc, origin, step, shape, rendered=True)
+    m = mc._to_mesh(grid, origin, step)
+    h = float(step[0])
+    dist = mc._trilinear(grid, origin, h)
+    v, f, kept = simplify(m.vertices, m.faces, 0.25 * h, distance=dist, max_rounds=1)
+    gone = np.ones(len(m.vertices), bool)
+    gone[kept] = False
+    e = np.concatenate([m.faces[:, [0, 1]], m.faces[:, [1, 2]], m.faces[:, [2, 0]]])
+    one = trimesh.Trimesh(v, f, process=False)
+    _assert(gone.sum() > 0.05 * len(gone) and not (gone[e[:, 0]] & gone[e[:, 1]]).any(),
+            "one round removes over 5% of the vertices, no two of them neighbours",
+            f"{int(gone.sum())} of {len(gone)}")
+    _assert(one.is_watertight and one.euler_number == m.euler_number, "watertight, genus kept after one round")
+    # The tolerance bounds distance, not area. Against a mesh at half the spacing
+    # (which measures the wall better than the mesh being simplified does):
+    fine = MarchingCubes.mesh_scene(sc, 192)
+    for frac, limit in ((0.25, 0.02), (0.5, 0.06)):
+        s = mc._simplified(m, frac * h, grid, origin, h)
+        dev = float(np.abs(dist(np.asarray(s.vertices))).max())
+        _assert(abs(s.area - fine.area) <= limit * fine.area and abs(s.volume - fine.volume) <= 0.02 * fine.volume
+                and dev <= frac * h * (1 + 1e-9),
+                f"tolerance {frac} of a cell: area within {limit:.0%} of the finer mesh's, volume within 2%, "
+                f"vertices within the tolerance of the grid's surface",
+                f"area {s.area / fine.area - 1:+.2%} (unsimplified {m.area / fine.area - 1:+.2%}), "
+                f"volume {s.volume / fine.volume - 1:+.2%}, {len(m.faces)} -> {len(s.faces)}")
+
+
+def _mesh_warnings(obj, voxel):
+    import logging
+    seen = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage())
+
+    handler = Keep(level=logging.WARNING)
+    logger = logging.getLogger("fluidform")
+    logger.addHandler(handler)
+    try:
+        MarchingCubes.mesh_scene(Scene(headless=True, objects=[obj]), voxel=voxel)
+    finally:
+        logger.removeHandler(handler)
+    return [w for w in seen if "samples across" in w]
+
+
+def test_thin_walls():
+    print("\nX11  A wall under 1.5 samples across is reported")
+    h = 0.5
+    plate = lambda t: Box(center=(0.1, 0.07, 0.13), bounds=(8, 0.5 * t, 8))        # noqa: E731
+    w = _mesh_warnings(plate(1.2 * h), h)
+    _assert(len(w) == 1 and "voxel=0.25" in w[0], "a plate 1.2 samples thick: one warning, naming a finer spacing",
+            w[0][:110] if w else "no warning")
+    _assert(not _mesh_warnings(plate(2.5 * h), h), "a plate 2.5 samples thick: none")
+    _assert(not _mesh_warnings(Sphere(center=(0, 0, 0), radius=5), h), "a sphere: none")
+    _assert(not _mesh_warnings(_lattice_part(), 0.1), "the gyroid part at 0.1 mm: none")
+    tilted = plate(1.2 * h)
+    tilted.orientation = (0.15, 0.0, 0.2, 0.968)
+    _assert(len(_mesh_warnings(tilted, h)) == 1, "the thin plate turned off the axes: still reported")
+    g = np.full((6, 6, 6), 1.0, np.float32)
+    g[:, 2, :] = -0.2                                # one sample thick: 2 * 0.2 / 1.2 of a sample across
+    g2 = np.full((6, 6, 6), 1.0, np.float32)
+    g2[:, 1:5, :] = -1.0
+    _assert(mc._thin_crossings(g) == (72, 72) and mc._thin_crossings(g2) == (0, 72),
+            "counts: every crossing of a thin sheet, none of a thick one",
+            f"{mc._thin_crossings(g)}, {mc._thin_crossings(g2)}")
+
+
 if __name__ == "__main__":
     for t in (test_sphere, test_box_gyroid, test_blocks, test_voxel, test_3mf, test_analytic, test_mixed,
-              test_records):
+              test_records, test_stopping, test_rounds, test_thin_walls):
         t()
     print()
     if _failures:

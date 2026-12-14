@@ -106,6 +106,7 @@ nav:
       - api/export.md
       - api/finishes.md
       - api/textures.md
+      - api/studio.md
       - api/denoise.md
       - api/runtime.md
       - Libraries:

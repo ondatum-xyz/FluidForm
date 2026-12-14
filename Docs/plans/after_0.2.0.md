@@ -229,7 +229,7 @@ uses it).
 **Status (2026-11-22): done.** All of the above is NumPy: `PointCloudField.field`, `PointCloud.points`/`colors`
 (`current_count` a `Count` that still reads as `[None]`), `FluidSystem` without its Taichi mirror (`grid` a
 `CellGrid`), `spatial_hash.py` deleted, `PolyHexGrid.count_voxels()`/`extract_visualization_lines()` return arrays,
-`SceneVoxelizer.show()` a still preview, `RasterisedLoads.solver_arrays()`, and the baked tables of the
+`SceneVoxeliser.show()` a still preview, `RasterisedLoads.solver_arrays()`, and the baked tables of the
 grid-backed primitives, sections and references. `controls/canvas.py` keeps only `DrawList` and band binning.
 
 ### 8. Scene state off Taichi fields — done (`feature/v0.4.0`)

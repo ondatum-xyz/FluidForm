@@ -41,7 +41,6 @@ from fluidform.step_writer import _coplanar_faces, write_mesh_step
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
-SKIP = "\033[33mSKIP\033[0m"
 
 _failures: list[str] = []
 RES = 20
@@ -186,7 +185,7 @@ def test_parts():
             _assert("FACE_BOUND" in open(p1).read().replace("FACE_OUTER_BOUND", ""),
                     f"{name}: a face with a hole (FACE_BOUND)")
         if not HAVE_OCP:
-            print(f"  {SKIP}  OpenCascade read-back (OCP not installed)")
+            print(f"  [SKIP] OpenCascade read-back (OCP not installed)")
             continue
         solids, nsh, nf, valid, vol = _occ(p1)
         _assert(solids == 1 and nsh == shells and valid and nf == f1,

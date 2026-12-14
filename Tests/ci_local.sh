@@ -9,6 +9,8 @@
 #   Tests/ci_local.sh --min --gpu    # every job (--min runs on the oldest
 #                                    # supported Python, 3.11: --min-python PATH
 #                                    # or $FF_MIN_PYTHON, else found)
+#   Tests/ci_local.sh --no-gpu       # also the suites with the GPU hidden
+#                                    # (ci.yml's no-gpu job)
 #   Tests/ci_local.sh --head         # test the last commit, not the working tree
 #   Tests/ci_local.sh -- sdf_ir      # only suites matching sdf_ir
 #
@@ -25,13 +27,14 @@ MIN_PY="${FF_MIN_PYTHON:-}"
 JOBS="package tests"
 HEAD=0
 SUITES=()
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --python) PY="$2"; shift ;;
         --min) JOBS="$JOBS min-versions" ;;
         --min-python) MIN_PY="$2"; shift ;;
         --gpu) JOBS="$JOBS metal" ;;
+        --no-gpu) JOBS="$JOBS no-gpu" ;;
         --only) JOBS="$2"; shift ;;
         --head) HEAD=1 ;;
         -h|--help) usage ;;
@@ -45,7 +48,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 CI_DIR="${FF_CI_DIR:-$HOME/.cache/fluidform-ci/local}"
 LOGS="$CI_DIR/logs"
 mkdir -p "$LOGS"
-SKIP_TAGS=(--exclude-tag slow --exclude-tag needs_gpu --exclude-tag macos --exclude-tag timing)
+SKIP_TAGS=(--exclude-tag slow)
 export PYTHONUNBUFFERED=1
 
 # --head: a throwaway worktree of HEAD, so untracked and uncommitted files
@@ -93,6 +96,12 @@ job_tests() {
     (cd "$SRC" && "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" ${SUITES[@]+"${SUITES[@]}"})
 }
 
+# ci.yml's no-gpu job: the same suites with every adapter hidden.
+job_no_gpu() {
+    venv tests || return 1
+    (cd "$SRC" && FLUIDFORM_NO_GPU=1 "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" --exclude-tag needs_gpu ${SUITES[@]+"${SUITES[@]}"})
+}
+
 # The oldest Python setup.cfg accepts (python_requires = >=X.Y), found as
 # $MIN_PY, then the framework build, then pythonX.Y on PATH, then uv's.
 min_python() {
@@ -132,7 +141,7 @@ job_min_versions() {
 job_metal() {
     venv metal "wgpu>=0.31" || return 1
     "$VPY" -c "import wgpu; a = wgpu.gpu.request_adapter_sync(power_preference='high-performance'); i = dict(a.info); print(i); assert i['backend_type'] == 'Metal', i" || return 1
-    (cd "$SRC" && "$VPY" Tests/run_tests.py --tag gpu --tag needs_gpu --tag timing ${SUITES[@]+"${SUITES[@]}"})
+    (cd "$SRC" && "$VPY" Tests/run_tests.py --tag gpu --tag needs_gpu ${SUITES[@]+"${SUITES[@]}"})
     local rc=$?
     (cd "$SRC" && "$VPY" -m pytest Tests/test_goldens.py -q) || rc=1
     return $rc

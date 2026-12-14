@@ -147,9 +147,10 @@ class SceneGrid:
     the samples are a ``grid_store.GridStore``'s, bound as GRID). ``gsize`` is
     the box size the lookup divides by, ``res`` the sample counts.
     ``analytic`` is ``Scene.has_analytic_layer``: the march then takes the
-    minimum of the grid and every object (so the objects as they are override
-    the grid's edits); without it only the grid is marched and
-    the objects are kept to say which one owns a grid hit. ``detail`` is the
+    minimum of the grid and the objects in ``objects`` (indices into the
+    trees: the ones the grid doesn't hold, ``Scene.analytic_objects``; None
+    for every object); without it only the grid is marched. Either way every
+    object is kept to say which one owns a grid hit. ``detail`` is the
     factor of the store's detail layer (``grid_store.GridDetail``), 1 without one."""
     lo: tuple
     hi: tuple
@@ -157,6 +158,7 @@ class SceneGrid:
     res: tuple = (256, 256, 256)
     analytic: bool = False
     detail: int = 1
+    objects: tuple = None
 
     @property
     def tap(self) -> float:
@@ -194,6 +196,11 @@ class Environment:
     # the radiance before the tonemap.
     light_env_scale: float = 1.0
     exposure: float = 1.0
+    # The shadow catcher (Scene.shadow_catcher): an invisible floor at y = catcher_height
+    # that shows only the shadow the scene casts on it, as alpha (PathSession(alpha=True)).
+    shadow_catcher: bool = False
+    catcher_height: float = 0.0
+    catcher_strength: float = 1.0
 
 
 @dataclass
@@ -294,7 +301,7 @@ class Editor:
         return v or self.field is not None or any(s.state and s.visuals & 7 for s in self.slices)
 
 
-CFG_LEN = 160     # floats in C
+CFG_LEN = 168     # floats in C (C[160..163]: transparent background and the shadow catcher, see _PATH_MAIN)
 MAT_ROWS = 5      # material rows per object (MAT)
 
 
@@ -480,13 +487,17 @@ class SceneLayout:
         children. ``unbounded`` lists the objects with no finite bounds.
 
         With a scene grid: the first ``n_nodes`` rows (root 0) and the first
-        ``n_unbounded`` entries are what is marched (the grid, plus every
-        object when ``grid.analytic``); after them follows a tree over the
+        ``n_unbounded`` entries are what is marched (the grid, plus the
+        objects beside it when ``grid.analytic``); after them follows a tree over the
         objects alone (root ``resolve_root``, -1 if none, and ``n_resolve_unb``
         unbounded ones), the point query that says which object owns a grid hit."""
         march = list(range(len(self.trees)))
         if self.grid is not None:
-            march = (march if self.grid.analytic else []) + [self.grid_obj]
+            if not self.grid.analytic:
+                march = []
+            elif self.grid.objects is not None:
+                march = [int(i) for i in self.grid.objects if 0 <= int(i) < len(self.trees)]
+            march = march + [self.grid_obj]
         rows: list = []
 
         def build(ids):
@@ -1268,7 +1279,9 @@ fn sample_scene_grid(p: vec3<f32>, gmin: vec3<f32>, gmax: vec3<f32>, gsize: vec3
                      res: vec3<i32>, detail: i32) -> f32 {
     if (all(p >= gmin) && all(p <= gmax)) {
         let gp = (p - gmin) / gsize * (vec3<f32>(res) - 1.0);
-        let base = floor(gp);
+        // The cell holding p, the last one for a point on the top faces: no weight, however
+        // small, then falls on a sample past the grid.
+        let base = clamp(floor(gp), vec3<f32>(0.0), vec3<f32>(res) - 2.0);
         if (detail > 1) {
             let cells = res - vec3<i32>(1);
             let c = clamp(vec3<i32>(base), vec3<i32>(0), cells - vec3<i32>(1));
@@ -1280,8 +1293,9 @@ fn sample_scene_grid(p: vec3<f32>, gmin: vec3<f32>, gmax: vec3<f32>, gsize: vec3
                 return scene_grid_brick(at, n1, (gp - vec3<f32>(c)) * f32(detail));
             }
         }
-        var f = gp - base;
-        f = f * f * (3.0 - 2.0 * f);
+        // Plain trilinear, the interpolant every other reader of a grid uses (GridSDF, the
+        // exporter's marching cubes, the simplifier): the surface drawn is the surface exported.
+        let f = gp - base;
         let b = vec3<i32>(base);
         let c00 = mix(scene_grid_fetch(b, res), scene_grid_fetch(b + vec3<i32>(1, 0, 0), res), f.x);
         let c10 = mix(scene_grid_fetch(b + vec3<i32>(0, 1, 0), res), scene_grid_fetch(b + vec3<i32>(1, 1, 0), res), f.x);
@@ -1324,8 +1338,9 @@ fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 # A grid hit (the resolving trip, #143): the nearest object by its own
 # field owns it, found by a point query over the objects' own tree (root
 # C[37]; the C[38] unbounded ones follow the marched ones in UNB). Its normal
-# is a central difference a voxel wide (P[b + 12]) of what the march saw
-# there: the grid, and with an analytic layer (C[39]) the objects too.
+# is a central difference a voxel wide (P[b + 12]) of the grid: the objects
+# marched beside it (an analytic layer, C[39]) are not in it, and a hit of
+# theirs takes their own normal.
 _HIT_GRID = """
 fn resolve_point(p: vec3<f32>) -> vec2<f32> {{
     var best = 1e30;
@@ -1366,9 +1381,7 @@ fn hit_owner(id: u32, p: vec3<f32>) -> u32 {{
 }}
 
 fn grid_tap_field(p: vec3<f32>) -> f32 {{
-    var d = scene_grid_obj(p, OBJ[GRID_OBJ].y);
-    if (C[39] > 0.5) {{ d = min(d, resolve_point(p).x); }}
-    return d;
+    return scene_grid_obj(p, OBJ[GRID_OBJ].y);
 }}
 
 fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
@@ -1866,7 +1879,7 @@ fn march(ro: vec3<f32>, rd: vec3<f32>, tile_base: i32) -> vec2<f32> {{
         }}
         // |d|: a ray inside glass sees a negative field. A sign change since the last
         // sample means the surface lies between them (a field that overestimates distance,
-        // as a scene grid's smoothstep-trilinear samples or a mesh's, can step over it, and
+        // as a mesh's samples or an edited scene grid's, can step over it, and
         // |d| would carry the ray on through the solid): close in on it by secant steps,
         // the last taken as the hit (Scene.render_raytrace_sample, issues #127/#132).
         if (r.y >= 0.0) {{ hit_id = r.y; }}
@@ -2024,7 +2037,7 @@ _PRINT_BINDINGS = """\
 # normal (xyz, 0). Glass and other specular surfaces count as albedo 1 (Open Image
 # Denoise's convention); a miss reads the backdrop's colour, clamped to 1, and no normal.
 _AOV_STORE = ("AUX[2u * idx] = AUX[2u * idx] + vec4<f32>(alb0, 1.0);\n"
-              "        AUX[2u * idx + 1u] = AUX[2u * idx + 1u] + vec4<f32>(nrm0, 0.0);")
+              "        AUX[2u * idx + 1u] = AUX[2u * idx + 1u] + vec4<f32>(nrm0, {cov});")
 _AOV_BINDINGS = """\
 @group(0) @binding(15) var<storage, read_write> AUX: array<vec4<f32>>;
 """
@@ -2081,6 +2094,70 @@ fn print_tint(obj: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
 }
 """
 _PRINT_STUB = "fn print_tint(obj: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> { return vec4<f32>(0.0); }\n"
+
+# A transparent background (``emit_scene(alpha=True)``, PathSession(alpha=True)): compiled
+# in only for it, so the default path kernel is unchanged. C[160] turns it on, C[161..163]
+# are the shadow catcher (on, floor height, strength).
+_ALPHA_FN = """
+// The shadow catcher (C[161] on): where the camera ray ``rd`` from ``ro`` meets the
+// invisible floor y = C[162], the share of the light the floor would get that the scene
+// blocks, times C[163]. Each light is weighed by the luminance it brings to an upward
+// face and tested with one shadow ray; the sky by its luminance straight up, tested with
+// one cosine-distributed ray. 0 where the ray doesn't reach the floor.
+fn catcher_alpha(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
+    if (C[161] < 0.5 || rd.y > -1e-6) { return 0.0; }
+    let t = (C[162] - ro.y) / rd.y;
+    if (t <= 0.0) { return 0.0; }
+    let p = ro + rd * t;
+    let n = vec3<f32>(0.0, 1.0, 0.0);
+    let q = p + n * SHADOW_BIAS;
+    let lum = vec3<f32>(0.2126, 0.7152, 0.0722);
+    var total = 0.0;
+    var seen = 0.0;
+    let n_lights = u32(env(3u).x);
+    for (var l = 0u; l < n_lights; l = l + 1u) {
+        let lp = env(5u + 3u * l);
+        var radiance = env(6u + 3u * l).xyz;
+        var l_dir = vec3<f32>(0.0, 1.0, 0.0);
+        var reach = C[18];
+        if (lp.w > 0.5) {
+            l_dir = normalize(lp.xyz);
+        } else {
+            l_dir = normalize(lp.xyz - p);
+            radiance = radiance / max(dot(lp.xyz - p, lp.xyz - p), 0.0001);
+            reach = length(lp.xyz - p);
+        }
+        let w = dot(radiance, lum) * max(l_dir.y, 0.0);
+        if (w > 0.0) {
+            total = total + w;
+            seen = seen + w * shadow(q, l_dir, reach);
+        }
+    }
+    let bg0 = env(0u);
+    var sky = ambient_env(n, bg0.xyz, env(1u).xyz, bg0.w) * env(4u).x;
+    if (SKY_MAP && env(3u).y > 0.5) { sky = sample_hdri(n) * env(3u).z; }
+    if (env(1u).w > 0.5) { sky = sky + env(2u).xyz; }
+    let ws = dot(sky, lum);
+    if (ws > 0.0) {
+        total = total + ws;
+        seen = seen + ws * shadow(q, cosine_hemisphere(n), C[18]);
+    }
+    if (total <= 0.0) { return 0.0; }
+    return clamp(C[163] * (1.0 - seen / total), 0.0, 1.0);
+}
+"""
+_ALPHA_DECL = """    // the camera ray's coverage, for a transparent background (C[160]): 1 on the scene,
+    // the shadow catcher's alpha on the floor, 0 elsewhere (summed in AUX with the guides)
+    var cov0 = 1.0;
+    let clear_bg = C[160] > 0.5;
+"""
+_ALPHA_MISS = """            if (clear_bg && bounce == 0u) {
+                // a transparent background: the miss adds no colour; the floor's shadow is alpha
+                cov0 = catcher_alpha(ro, rd);
+                terminated = true;
+                break;
+            }
+"""
 
 _PATH_MAIN = """
 var<private> rng: u32;
@@ -2260,7 +2337,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var tint0 = vec4<f32>(0.0);
     var alb0 = vec3<f32>(0.0);
     var nrm0 = vec3<f32>(0.0);
-    var ro = cam;
+{alpha_decl}    var ro = cam;
     let max_b = u32(C[28]);
     let sky_on = env(1u).w > 0.5;
     var color = vec3<f32>(0.0);
@@ -2317,7 +2394,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             if (r.y >= 0.0) {{ thr = thr * exp(-med_a * seg); }}
         }}
         if (r.y < 0.0) {{
-            if (AOV && bounce == 0u) {{ alb0 = min(background(rd), vec3<f32>(1.0)); }}
+{alpha_miss}            if (AOV && bounce == 0u) {{ alb0 = min(background(rd), vec3<f32>(1.0)); }}
             if (see_bg && (bounce == 0u || sky_on)) {{ color = color + thr * background(rd); }}
             else if (!see_bg && sky_on) {{ color = color + thr * light_background(rd); }}
             terminated = true;
@@ -2584,7 +2661,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                lists: bool = False, shadows: bool = False, glass: bool = False,
                glass_lists: bool = True, relaxed: bool = False, cuts: bool = False,
                overlays: bool = False, hdri: bool = False, paint: bool = False,
-               paint_tex: bool = False, printing: bool = False, aov: bool = False) -> str:
+               paint_tex: bool = False, printing: bool = False, aov: bool = False,
+               alpha: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
     every group's functions, the field, and the kernel. ``cuts`` and
@@ -2666,9 +2744,13 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                                                hdri_fn=paint_lib + (_HDRI_FN if hdri else _HDRI_STUB))
         if pathing:
             main += _PRINT_FN if printing else _PRINT_STUB
+            if alpha:
+                main += _ALPHA_FN
         main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP,
                                    print_store="OVL[idx] = tint0;" if printing else "",
-                                   aov_store=_AOV_STORE if aov else "") if pathing
+                                   aov_store=_AOV_STORE.format(cov="cov0" if alpha else "0.0") if aov else "",
+                                   alpha_decl=_ALPHA_DECL if alpha else "",
+                                   alpha_miss=_ALPHA_MISS if alpha else "") if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
         field = ""

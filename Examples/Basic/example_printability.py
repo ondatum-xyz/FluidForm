@@ -11,7 +11,7 @@ degrees is typical for FDM and metal).
   scene.show_overhang = True                       the viewport overlay:
                                                    red where support is needed
   PrintabilityAnalyser(scene).analyse()            the same check as numbers
-  analyser.optimize_orientation()                  the build direction that
+  analyser.optimise_orientation()                  the build direction that
                                                    needs the least support
   analyser.support_pillars()                       Cylinders from the plate up
                                                    to every overhang
@@ -93,7 +93,7 @@ def build_scene(headless=False, res=(1280, 720)):
     analyser.analyse().print_summary()      # a report: overhang fraction, worst angle, ...
 
     upright = analyser.analyse()
-    best_dir, best = analyser.optimize_orientation(n_candidates=60)
+    best_dir, best = analyser.optimise_orientation(n_candidates=60)
     if best.overhang_fraction < 0.9 * upright.overhang_fraction:     # a real gain, not noise
         print(f"Least support: build along {tuple(round(float(v), 2) for v in best_dir)}: "
               f"{best.overhang_fraction * 100:.1f}% overhanging against "

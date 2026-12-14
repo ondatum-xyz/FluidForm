@@ -76,6 +76,7 @@ These take no arguments unless noted.
 | `example_production_finishes.py` | One part as designed and with the FDM, powder bed, resin and machined finishes. |
 | `example_production_limits.py` | One awkward part checked against FDM, powder bed and CNC limits: tinted violations, and the part as a mill leaves it. |
 | `example_surface_textures.py` | A knurled knob, a hex-tiled block, raised lettering and an engraved ball ([Surface Textures](Surface-Textures.md)). `--render PATH` and `--stl PATH` are optional. |
+| `example_ct_vertebra.py` | A lumbar vertebra from an open CT scan, read with `fluidform.medical` and printed as a model with a 1 mm solid skin and a gyroid core ([Medical Imaging](Medical-Imaging.md)). Downloads the 24.7 MB CC0 scan once; `--phantom` uses a synthetic CT instead. `--report`, `--export DIR`, `--render PATH` and `--dicom DIR --roi ...` (your own scan) are optional. |
 
 ## Advanced
 
@@ -89,12 +90,6 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_manifold.py` | A hydraulic valve manifold with solver-routed channels. |
 | `example_micromixer.py` | A micromixer chip with two interleaved planar trees. |
 | `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
-| `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
-| `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
-| `example_ct_vertebra.py` | A lumbar vertebra from an open CT scan, printed as a model with a solid skin and a gyroid core. Downloads the 24.7 MB CC0 scan once, or runs on a synthetic CT with `--phantom`. |
-| `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
-| `example_porous_implant.py` | A graded gyroid bone scaffold and a lattice interbody cage, checked with lattice metrology. Design studies, not medical devices. |
-| `example_cold_plate.py` | A copper liquid cold plate with a gyroid graded towards the hot spot, compared with a skived-fin plate: lower thermal resistance at the same flow, higher at the same pressure drop. |
 
 Command line arguments:
 
@@ -118,27 +113,6 @@ Command line arguments:
 | `example_conformal_cooling.py` | `--report` | Print the report. |
 | | `--render PATH`, `--quick`, `--samples N` | Write an image of the cut insert. |
 | | `--stl PATH` | Write an STL. |
-| `example_mechanical_assembly.py` | `--cast` | Show the cast baseline. |
-| | `--report` | Print the report. |
-| | `--render PATH`, `--quick` | Write an image; with `--cast`, of the cast baseline. |
-| `example_scan_to_casting.py` | `--export`, `--res N` | Write STLs of the drag and cope to `exports/`. `--res` defaults to 320. |
-| `example_ct_vertebra.py` | `--report` | Print the volumes and exit. |
-| | `--export DIR` | Write STLs of the model and the bone. |
-| | `--render PATH`, `--quick` | Write an image of the model cut in half. |
-| | `--phantom` | Use a synthetic CT instead of downloading the sample. |
-| | `--dicom DIR`, `--roi X0 Y0 Z0 X1 Y1 Z1` | Use your own CT series, cropped to a box in mm. See [Medical Imaging](Medical-Imaging.md). |
-| | `--render PATH`, `--quick`, `--samples N` | Write an image of the opened mould. `--quick` is a small preview. |
-| `example_am_showcase.py` | `--printed` | Show the part as built, with the overhang overlay. |
-| | `--report` | Print the report. |
-| | `--render PATH`, `--quick` | Write an image of the cut-away link. |
-| `example_porous_implant.py` | `--cut` | Cut the scaffold's front half away to show the grading. |
-| | `--report` | Print each zone's porosity, pore size, strut thickness and surface density against the targets. |
-| | `--render PATH`, `--quick` | Write an image of the cut scaffold and the cage. |
-| `example_cold_plate.py` | `--cut` | Show the plate with the lid off. |
-| | `--report` | Print the thermal and hydraulic comparison with a skived-fin plate, and the printability checks. |
-| | `--render PATH`, `--quick` | Write an image of the plate with the lid off. |
-| | `--stl PATH` | Write an STL with a build record beside it. |
-| | `--3mf PATH` | Write a print-resolution 3MF (0.1 mm grid, simplified to 0.01 mm) with a build record. |
 
 Each script's docstring gives the exact usage.
 

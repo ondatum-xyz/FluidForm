@@ -631,7 +631,7 @@ def build_midsole_scene(*, res=(1280, 720), show_controls=False, headless=False,
     # down the side, the heel cup and the arch (or the cut face).
     camera = Camera(pos=(cx - 240.0, 150.0, cz + 120.0), target=(cx, 18.0, cz + 10.0))
     return Scene(name="Graded Lattice Midsole", res=res, camera=camera, build_volume=build_volume,
-                 theme=theme, show_controls=show_controls, objects=[sole], rt_enabled=False,
+                 theme=theme, show_controls=show_controls, objects=[sole],
                  headless=headless)
 
 

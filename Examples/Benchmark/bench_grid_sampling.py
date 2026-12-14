@@ -20,7 +20,7 @@ from fluidform.infills import Gyroid                                   # noqa: E
 from fluidform.primitives import Box, Cylinder, Sphere, Torus          # noqa: E402
 from fluidform.scene_renderer import Scene                             # noqa: E402
 from fluidform.vec import Vec                                          # noqa: E402
-from fluidform.voxelizer import SceneVoxelizer                         # noqa: E402
+from fluidform.voxelizer import SceneVoxeliser                         # noqa: E402
 
 V = lambda *a: Vec([float(x) for x in a])                              # noqa: E731
 
@@ -59,7 +59,7 @@ def main():
         field = scene_sampling.sample_grid(scene, origin, step, shape, backend=args.backend)
         t_mc = best(lambda: mc._to_mesh(field, origin, step))
         t_mesh = best(lambda: mc.MarchingCubes.mesh_scene(scene, resolution=res), n=1)
-        t_vox = best(lambda: SceneVoxelizer(scene, resolution=res).voxelize(), n=1) if res <= 256 else float("nan")
+        t_vox = best(lambda: SceneVoxeliser(scene, resolution=res).voxelise(), n=1) if res <= 256 else float("nan")
         print(f"res {res:4d} {shape} {n / 1e6:6.1f}M samples | sample {t_sample:6.3f}s  +ids {t_ids:6.3f}s | "
               f"marching cubes {t_mc:6.3f}s | mesh_scene {t_mesh:6.3f}s | voxelize {t_vox:6.3f}s")
 

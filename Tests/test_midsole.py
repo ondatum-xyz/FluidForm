@@ -107,7 +107,7 @@ def test_parity():
     cut = em.build_midsole(cut=True)
     _assert(cut.WGSL == SOLE.WGSL, "the cut is a live parameter (same WGSL)")
     if not _wgsl_available():
-        print("  (no wgpu adapter: skipped)")
+        print("  [SKIP] no wgpu adapter")
         return
     for sole in (SOLE, cut):
         P = _random(200_000)
