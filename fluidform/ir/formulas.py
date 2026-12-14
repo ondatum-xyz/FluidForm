@@ -554,3 +554,102 @@ def curvilinear_gyroid(p, period, thickness, n_theta, m_phi, axis_floor, w_plana
     val = -field if invert else field
     d = val - thickness if sheet else abs(val) - thickness
     return n.CurvilinearGyroid.TRUST * d / max(grad, 0.5 * f)
+
+
+# --- value noise (GeometryObject.noise): Roughen and Finish loop over it ---------------
+
+@helper("ir_hash13", "vec3")
+def hash13(p):
+    """Hoskins' sine-free hash of a lattice point, in [0, 1)."""
+    p3 = fract(p * 0.1031)
+    p3 = p3 + dot(p3, p3.yzx + 33.33)
+    return fract((p3.x + p3.y) * p3.z)
+
+
+@helper("ir_noise", "vec3")
+def noise(p):
+    """Smoothstep-blended value noise in [0, 1]."""
+    i = floor(p)
+    f = p - i
+    f = f * f * (3.0 - 2.0 * f)
+    c = {(a, b, d): hash13(i + vec3(float(a), float(b), float(d))) for a in (0, 1) for b in (0, 1) for d in (0, 1)}
+    x00 = mix(c[0, 0, 0], c[1, 0, 0], f.x)
+    x10 = mix(c[0, 1, 0], c[1, 1, 0], f.x)
+    x01 = mix(c[0, 0, 1], c[1, 0, 1], f.x)
+    x11 = mix(c[0, 1, 1], c[1, 1, 1], f.x)
+    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z)
+
+
+# --- the gizmo and the fractal manifold --------------------------------------------------
+
+@helper("ir_gizmo_arrow", "f32", "f32", "f32", "f32")
+def gizmo_arrow(radial, axial, h, r):
+    """``Gizmo.sd_arrow``: distance in (radial, axial) to the head's side and base
+    disc (never negative; it jumps at the base plane, as in the library)."""
+    t = clamp(((radial - r) * -r + axial * h) / (r * r + h * h), 0.0, 1.0)
+    side = length(vec2(radial - (r + -r * t), axial - h * t))
+    cap = select(length(vec2(radial - r, axial)), -axial, radial < r)
+    return select(side, cap, axial < 0.0)
+
+
+@leaf(n.GizmoAxes, "ir_sd_gizmo")
+def gizmo(p, size, thickness):
+    """An origin sphere, then per axis a line of radius ``thickness`` and an arrow head."""
+    d = length(p) - 2.0 * thickness
+    q = [p.x, p.y, p.z]
+    for a in range(3):
+        rest = list(q)
+        rest[a] = q[a] - clamp(q[a], 0.0, size)
+        line = length(vec3(*rest)) - thickness
+        arrow = gizmo_arrow(length(vec2(q[(a + 1) % 3], q[(a + 2) % 3])), q[a] - size,
+                            10.0 * thickness, 2.5 * thickness)
+        d = min(d, min(line, arrow))
+    return d
+
+
+@helper("ir_segment", "vec3", "vec3", "f32")
+def segment(p, b, r):
+    """A capsule of radius ``r`` from the origin to ``b``."""
+    h = clamp(dot(p, b) / dot(b, b), 0.0, 1.0)
+    return length(p - b * h) - r
+
+
+@helper("ir_smin", "f32", "f32", "f32")
+def smin(a, b, k):
+    """Cubic smooth minimum (a fillet over about ``k``)."""
+    h = max(k - abs(a - b), 0.0) / k
+    return min(a, b) - h * h * h * k / 6.0
+
+
+def _fold(x, e):
+    """``|x|``, its corner rounded by a parabola over ``|x| < e`` when ``e > 0`` (static)."""
+    a = abs(x)
+    return select(a, 0.5 * (x * x / e + e), a < e) if e > 0.0 else a
+
+
+@leaf(n.FractalTree, "ir_sd_fractal_tree")
+def fractal_tree(p, levels, mirror, root_y, end_y, leaf_y, stem_r, tube_r, stem_len, blend, steps, radii, box):
+    """``FractalManifold.channel``: a stem, ``levels`` forks and a tube bank,
+    folded across each fork's mirror plane. Every field is static, so the level
+    loop unrolls."""
+    def join(d, part, e):
+        return smin(d, part, e) if e > 0.0 else min(d, part)
+
+    u = [p.x, abs(p.y) if mirror else p.y, p.z]
+    y_abs = u[1]
+    u[1] = u[1] - root_y
+    d = segment(vec3(*u), vec3(0.0, stem_len, 0.0), stem_r)
+    for k in range(levels):
+        r = radii[k]
+        e = blend * r
+        axis = 0 if k % 2 == 0 else 2
+        u[axis] = _fold(u[axis], e)
+        step = [float(c) for c in steps[k]]
+        d = join(d, segment(vec3(*u), vec3(*step), r), e)
+        u = [c - sc for c, sc in zip(u, step)]
+    tube = segment(vec3(*u), vec3(0.0, -(leaf_y + tube_r), 0.0), tube_r)
+    d = join(d, tube, blend * tube_r if blend > 0.0 else 0.0)
+    d = max(d, y_abs - end_y)
+    if not mirror:
+        d = max(d, -p.y)
+    return d

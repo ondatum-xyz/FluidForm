@@ -141,22 +141,36 @@ still the formula's: the analyses don't look through to the inputs.
 
 ## 4. Write the IR node (when you want it everywhere)
 
-The IR has no plugin registry yet: a node lives in the package, with one rule
-per backend. This is the checklist (each step is a few lines for a closed-form
-shape; `Slab` and `Torus` are good ones to copy):
+The IR has no plugin registry yet: a node lives in the package, with one
+formula that every backend uses. This is the checklist (each step is a few
+lines for a closed-form shape; `Slab` and `Torus` are good ones to copy):
 
 1. **`ir/nodes.py`**: a frozen dataclass. Fields are `PARAMS` (numbers that live
    in the parameter buffer, so changing them never recompiles), `STATIC`
    (structure: counts, flags, identity-hashed data holders) or `CHILDREN`. Put a
    value in `PARAMS` if a user will animate it.
-2. **`ir/numpy_eval.py`**: `_EVAL[n.MyNode] = lambda node, p: ...` in float64.
-   This is the oracle every other backend is tested against; write it first.
-3. **`ir/wgsl_emit.py`**: a branch in `_emit` that appends the node's
-   `fn name(p: vec3<f32>, b: u32) -> f32` text, reading parameters with
-   `_p(o + i)`, and returns `(name, o + n_params)`. The Slang backend is a
-   translation of this text, so it needs nothing of its own; if the WGSL uses
-   something new, add the rewrite to `slang_emit.translate` and run
-   `Tests/test_sdf_ir_slang_targets.py`.
+2. **`ir/formulas.py`**: the formula, written once with the vocabulary of
+   `ir/formula.py`. Pick the kind by what the node does: `@leaf(n.MyNode,
+   "ir_sd_my_node")` for a primitive (`fn(p, *params) -> distance`),
+   `@point_map` for a domain operator (`-> the point its child is evaluated
+   at`), `@map_scale` when it also rescales the child's distance, `@unary` for
+   a function of the child's distance, `@blend` for a boolean. The arguments
+   are the node's `PARAMS` in order, then its `STATIC` fields by name. A
+   `STATIC` field is a plain Python value, so a Python `if` or loop on one is
+   fine; a branch on the point or a parameter is `select(f, t, cond)`. On
+   NumPy arrays the function is the float64 oracle; traced, it is the WGSL
+   the GPU runs. Add the node to `CASES` in `Tests/test_formula.py`, which
+   compares the two.
+3. **`ir/numpy_eval.py` and `ir/wgsl_emit.py`**, only for a node a formula
+   can't express: one that reads a buffer (a grid, a point list, a height
+   map) or loops a number of times set by a parameter. Then
+   `_EVAL[n.MyNode] = lambda node, p: ...` and a branch in `_emit` that
+   appends the node's `fn name(p: vec3<f32>, b: u32) -> f32` text, reading
+   parameters with `_p(o + i)`, and returns `(name, o + n_params)`. Shared
+   arithmetic can still be a `@helper` formula called from both. The Slang
+   backend is a translation of the WGSL text, so it needs nothing of its own;
+   if the WGSL uses something new, add the rewrite to `slang_emit.translate`
+   and run `Tests/test_sdf_ir_slang_targets.py`.
 4. **`ir/analysis.py`**: `bounds` (a box containing `{d <= level}`, or `None`)
    and `lipschitz` (an upper bound on the gradient, or the `native` value when
    unproven). An unproven rule is allowed; a wrong one is not. Say in a comment

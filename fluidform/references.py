@@ -105,7 +105,7 @@ class Gizmo(References):
     def get_material(self, p):
         """The axis colours (red X, green Y, blue Z, grey origin): at each point
         ``p`` (N, 3), the material of the nearest part."""
-        from .ir.numpy_eval import _gizmo_arrow
+        from .ir.formulas import gizmo_arrow
         p = np.asarray(p, np.float64).reshape(-1, 3) - np.asarray(self.center, np.float64)
         t, s = float(self.thickness), float(self.size)
         # Arrow params -- kept in sync with bounds_min/bounds_max in __init__.
@@ -114,7 +114,8 @@ class Gizmo(References):
             along = np.zeros_like(p)
             along[:, k] = np.clip(p[:, k], 0.0, s)
             line = np.linalg.norm(p - along, axis=1) - t
-            parts.append(np.minimum(line, _gizmo_arrow(p, k, s, 10.0 * t, 2.5 * t)))
+            radial = np.hypot(p[:, (k + 1) % 3], p[:, (k + 2) % 3])
+            parts.append(np.minimum(line, gizmo_arrow(radial, p[:, k] - s, 10.0 * t, 2.5 * t)))
         parts.append(np.linalg.norm(p, axis=1) - 2.0 * t)
         pick = np.argmin(np.stack(parts, axis=1), axis=1)   # ties go to the earlier part
         mats = (self.mat_x, self.mat_y, self.mat_z, self.mat_origin)

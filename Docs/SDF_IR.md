@@ -103,9 +103,10 @@ Nodes:
 
 | Module | Does |
 |---|---|
-| `numpy_eval.py` | float64 reference evaluator. Formulas mirror the library's exactly, so it doubles as a spec. |
+| `formula.py`, `formulas.py` | The formulas, each written once in a WGSL-named vocabulary (`formula.py`): run on NumPy arrays it is the reference evaluator, traced it is the WGSL function. `formulas.py` holds the primitives, booleans, lattices and domain operators. |
+| `numpy_eval.py` | float64 reference evaluator: `evaluate(tree, points)`. It calls the formulas, and holds the rules of the nodes that read buffers or loop at run time (`GridSDF`, `PointSet`, `FluidSet`, `Displace`, `SectionSolid`, the field nodes, `Finish`, `Roughen`, `Custom`). |
 | `taichi_lower.py` | (Removed in 0.4.0.) Lowered a tree to a Taichi function and batch kernel. |
-| `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, one slot layout shared with every backend; no wgpu import. |
+| `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, one slot layout shared with every backend; no wgpu import. A node with a formula gets a call of its generated function (or its own traced function, when it has `STATIC` fields); the buffer readers above have hand-written rules. |
 | `sections.py`, `grids.py` | The data some nodes carry: a section generator's tables (`SectionSpec`), baked grids (`Grid`) and changing point lists (`Cloud`), each compared by identity and packed after the parameter slots. |
 | `slang_emit.py`, `slang_run.py` | Slang from the WGSL text (one set of rules), a runner for single trees and `SlangScene`, the scene tracer on slangpy (Metal). See [A Slang backend](#a-slang-backend). |
 | `wgsl_run.py` | Optional (`pip install fluidform[wgpu]`, or `pip install wgpu`): `WgslProgram.evaluate(points)` for one tree, and `WgslScene` (many trees: `evaluate`, `trace`, `render` with shadows and glass). |

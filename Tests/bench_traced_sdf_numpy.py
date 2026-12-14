@@ -53,7 +53,12 @@ def cases(n):
             "PatternLinear": n.PatternLinear(n.Sphere(0.3), (1.0, 2.0, -0.5), 0.9, 5.0),
             "PatternGrid": n.PatternGrid(n.Sphere(0.3), (0.9, 1.1, 1.3), (3.0, 2.0, 1.0)),
             "PatternCircular": n.PatternCircular(n.Transform(n.Sphere(0.3), (1.2, 0.0, 0.0)), 5.0),
-            "Shell": n.Shell(n.Sphere(1.0), 0.05)}
+            "Shell": n.Shell(n.Sphere(1.0), 0.05),
+            # E2.5 (Roughen keeps its loop; its noise is the formula)
+            "GizmoAxes": n.GizmoAxes(1.5, 0.08),
+            "FractalTree": n.FractalTree(2, True, 0.2, 2.2, 1.9, 0.25, 0.1, 0.5, 0.5, ((0.6, 0.4, 0.0), (0.0, 0.4, 0.5)),
+                                         (0.2, 0.14), ((-2.0, -2.5, -2.0), (2.0, 2.5, 2.0))),
+            "Roughen (4 octaves, of a Sphere)": n.Roughen(n.Sphere(1.0), 1.0, 0.1, 4.0)}
 
 
 A, B = cases(nb), cases(nn)

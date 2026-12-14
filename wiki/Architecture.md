@@ -272,12 +272,11 @@ A built-in primitive touches these places. `Torus` is a short one to copy; searc
 |---|---|---|
 | 1 | `fluidform/primitives.py` | The class. Store the constructor arguments as attributes and give `aabb_hint()`. |
 | 2 | `fluidform/ir/nodes.py` | A frozen dataclass node with its `PARAMS`. Export it from `fluidform/ir/__init__.py`. |
-| 3 | `fluidform/ir/numpy_eval.py` | The formula in NumPy, registered in `_EVAL`. |
-| 4 | `fluidform/ir/wgsl_emit.py` | The formula as a WGSL helper function, registered in `_PRIMITIVE`. |
-| 5 | `fluidform/ir/analysis.py` | The bounding box, and the Lipschitz constant if the formula is not an exact distance. |
-| 6 | `fluidform/ir/from_objects.py` | A line in `_builders()` that maps the class to the node. |
-| 7 | `fluidform/__init__.py` | The name in the export table. |
-| 8 | `fluidform/scene_io.py` | Optional. An entry in `_PRIMITIVE_ATTRS` and in the constructor table so that scene files and undo can hold it. |
-| 9 | `Tests/` | A test that compares NumPy with WGSL and checks the bounds. `Tests/test_sdf_ir_nodes.py` is the pattern. Register a new file in `SUITES`. |
+| 3 | `fluidform/ir/formulas.py` | The formula, once: a Python function decorated `@leaf(n.Torus, "ir_sd_torus")`, written with the names from `fluidform/ir/formula.py` (`length`, `max`, `select`, `vec2`, ...). |
+| 4 | `fluidform/ir/analysis.py` | The bounding box, and the Lipschitz constant if the formula is not an exact distance. |
+| 5 | `fluidform/ir/from_objects.py` | A line in `_builders()` that maps the class to the node. |
+| 6 | `fluidform/__init__.py` | The name in the export table. |
+| 7 | `fluidform/scene_io.py` | Optional. An entry in `_PRIMITIVE_ATTRS` and in the constructor table so that scene files and undo can hold it. |
+| 8 | `Tests/` | A case in `CASES` in `Tests/test_formula.py` (it fails until every formula has one), and a test of the bounds. `Tests/test_sdf_ir_nodes.py` is the pattern. Register a new file in `SUITES`. |
 
-Keep the NumPy and WGSL formulas line for line the same. The formula must never report a distance larger than the true one, or rays step through the surface.
+The one function in step 3 runs on NumPy arrays as the CPU evaluator and is traced into the WGSL function the GPU calls, so the two cannot drift apart. A branch on the point is `select(if_false, if_true, condition)`; a Python `if` on a point raises an error that says so. The formula must never report a distance larger than the true one, or rays step through the surface.

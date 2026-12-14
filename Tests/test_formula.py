@@ -168,6 +168,13 @@ CASES = {
     n.PatternGrid: [n.PatternGrid(n.Sphere(0.3), (0.9, 1.1, 1.3), (3.0, 2.0, 1.0))],
     n.PatternCircular: [n.PatternCircular(n.Transform(n.Sphere(0.3), (1.2, 0.0, 0.0)), count) for count in (1.0, 5.0)],
     n.Shell: [n.Shell(n.Box((0.8, 0.5, 1.1)), 0.05)],
+    # E2.5
+    n.GizmoAxes: [n.GizmoAxes(1.5, 0.08)],
+    # a FractalTree has no parameters, and a tree with none has no buffer to bind: placed, as in use
+    n.FractalTree: [n.Transform(n.FractalTree(2, mirror, 0.2, 2.2, 1.9, 0.25, 0.1, 0.5, blend,
+                                              ((0.6, 0.4, 0.0), (0.0, 0.4, 0.5)), (0.2, 0.14),
+                                              ((-2.0, -2.5, -2.0), (2.0, 2.5, 2.0))), (0.0, 0.0, 0.0))
+                    for mirror, blend in ((True, 0.5), (False, 0.0))],
     n.GridLattice: [n.GridLattice(1.4, 0.12, kind, coords) for kind, coords in ((0, 0), (1, 1), (2, 2))],
     n.CurvilinearGyroid: [n.CurvilinearGyroid(1.6, 0.3, 6.0, 5.0, 0.3, 0.3, 0.45, 0.25, mask, sheet, invert)
                           for mask, sheet, invert in ((1, False, False), (2, True, False), (4, False, True),
@@ -180,6 +187,8 @@ CASES.update({cls: [cls(1.6, 0.3, sheet, invert, coords)
 
 
 def _label(node):
+    if isinstance(node, n.Transform) and isinstance(node.child, n.FractalTree):
+        return f"mirror {node.child.mirror}, blend {node.child.blend}"
     for field in ("half_angle", "external", "count", "half", "axis", "k"):
         if hasattr(node, field):
             return repr(getattr(node, field))

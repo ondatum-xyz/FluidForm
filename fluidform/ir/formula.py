@@ -227,7 +227,9 @@ def _const(v) -> Sym:
 def _lift(v) -> Sym:
     if isinstance(v, Sym):
         return v
-    if isinstance(v, NVec):
+    if isinstance(v, NVec):   # a vector of plain numbers (a static field, say): a constant
+        if len(v.c) in (2, 3, 4) and builtins.all(isinstance(x, (int, float, np.floating, np.integer)) for x in v.c):
+            return _mk("vec", f"vec{len(v.c)}", tuple(_const(x) for x in v.c), None)
         raise TraceError("a NumPy vector reached a traced formula")
     if isinstance(v, (int, float, np.floating, np.integer, bool, np.bool_)):
         return _const(v)

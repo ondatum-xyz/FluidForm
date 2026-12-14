@@ -90,49 +90,6 @@ fn ir_height(base: u32, nu: i32, nv: i32, rep: bool, u: f32, v: f32) -> f32 {
 PRELUDE = """\
 const IR_PI: f32 = 3.14159265358979;
 
-fn ir_hash13(p: vec3<f32>) -> f32 {
-    var p3 = fract(p * 0.1031);
-    p3 = p3 + dot(p3, p3.yzx + vec3<f32>(33.33));
-    return fract((p3.x + p3.y) * p3.z);
-}
-
-fn ir_noise(p: vec3<f32>) -> f32 {
-    let i = floor(p);
-    var f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(mix(ir_hash13(i), ir_hash13(i + vec3<f32>(1.0, 0.0, 0.0)), f.x),
-            mix(ir_hash13(i + vec3<f32>(0.0, 1.0, 0.0)), ir_hash13(i + vec3<f32>(1.0, 1.0, 0.0)), f.x), f.y),
-        mix(mix(ir_hash13(i + vec3<f32>(0.0, 0.0, 1.0)), ir_hash13(i + vec3<f32>(1.0, 0.0, 1.0)), f.x),
-            mix(ir_hash13(i + vec3<f32>(0.0, 1.0, 1.0)), ir_hash13(i + vec3<f32>(1.0, 1.0, 1.0)), f.x), f.y),
-        f.z);
-}
-
-// Gizmo arrow head: distance in (radial, axial) to its side and base disc
-fn ir_gizmo_arrow(radial: f32, axial: f32, h: f32, r: f32) -> f32 {
-    let q = vec2<f32>(radial, axial);
-    let k = vec2<f32>(-r, h);
-    let w = vec2<f32>(q.x - r, q.y);
-    let t = clamp(dot(w, k) / dot(k, k), 0.0, 1.0);
-    var d = length(q - (vec2<f32>(r, 0.0) + k * t));
-    if (q.y < 0.0) {
-        if (q.x < r) { d = -q.y; } else { d = length(vec2<f32>(q.x - r, q.y)); }
-    }
-    return d;
-}
-
-// capsule from the origin to b
-fn ir_segment(p: vec3<f32>, b: vec3<f32>, r: f32) -> f32 {
-    let h = clamp(dot(p, b) / dot(b, b), 0.0, 1.0);
-    return length(p - b * h) - r;
-}
-
-// cubic smooth min (a fillet over ~k)
-fn ir_smin(a: f32, b: f32, k: f32) -> f32 {
-    let h = max(k - abs(a - b), 0.0) / k;
-    return min(a, b) - h * h * h * k / 6.0;
-}
-
 // Quilez's rhombus with half-diagonals b
 fn ir_rhombus(p: vec2<f32>, b: vec2<f32>) -> f32 {
     let q = abs(p);
@@ -321,17 +278,6 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                 head += f"    var k = array<f32, {len(node.params)}>({slots});\n"
         out.append(f"{sig} {{\n{head}{body}\n}}\n")
         return name, end
-    if t is n.GizmoAxes:
-        body = ["    let size = " + _p(o) + ";", "    let t = " + _p(o + 1) + ";",
-                "    let h = t * 10.0;", "    let r = t * 2.5;", "    var d = length(p) - t * 2.0;"]
-        for a, c in enumerate("xyz"):
-            u, v = "xyz"[(a + 1) % 3], "xyz"[(a + 2) % 3]
-            body.append(f"    {{ var c = vec3<f32>(0.0); c.{c} = clamp(p.{c}, 0.0, size);")
-            body.append("      let line = length(p - c) - t;")
-            body.append(f"      d = min(d, min(line, ir_gizmo_arrow(length(vec2<f32>(p.{u}, p.{v})), p.{c} - size, h, r))); }}")
-        body.append("    return d;")
-        out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
-        return name, o + 2
     if t is n.PointSet:
         if _cloud_key(node) not in _grid_offsets:
             raise ValueError("a PointSet needs its points packed (wgsl_emit.pack_grids)")
@@ -411,32 +357,6 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    "    return d;\n"
                    "}\n")
         return name, o + 1
-    if t is n.FractalTree:
-        f = lambda x: repr(float(x))
-        body = ["    var u = p;"]
-        if node.mirror:
-            body.append("    u.y = abs(u.y);")
-        body.append("    let y_abs = u.y;")
-        body.append(f"    u.y = u.y - {f(node.root_y)};")
-        body.append(f"    var d = ir_segment(u, vec3<f32>(0.0, {f(node.stem_len)}, 0.0), {f(node.stem_r)});")
-        for k in range(node.levels):
-            r = node.radii[k]
-            e = node.blend * r
-            comp = "x" if k % 2 == 0 else "z"
-            body.append(f"    u.{comp} = " + (f"ir_soft_abs(u.{comp}, {f(e)});" if e > 0.0 else f"abs(u.{comp});"))
-            sx, sy, sz = node.steps[k]
-            step = f"vec3<f32>({f(sx)}, {f(sy)}, {f(sz)})"
-            body.append(f"    let branch{k} = ir_segment(u, {step}, {f(r)});")
-            body.append("    d = " + (f"ir_smin(d, branch{k}, {f(e)});" if e > 0.0 else f"min(d, branch{k});"))
-            body.append(f"    u = u - {step};")
-        body.append(f"    let tube = ir_segment(u, vec3<f32>(0.0, {f(-(node.leaf_y + node.tube_r))}, 0.0), {f(node.tube_r)});")
-        body.append("    d = " + (f"ir_smin(d, tube, {f(node.blend * node.tube_r)});" if node.blend > 0.0 else "min(d, tube);"))
-        body.append(f"    d = max(d, y_abs - {f(node.end_y)});")
-        if not node.mirror:
-            body.append("    d = max(d, -p.y);")
-        body.append("    return d;")
-        out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
-        return name, o
     if t is n.SectionSolid:
         from . import sections
         if node.spec not in _grid_offsets:

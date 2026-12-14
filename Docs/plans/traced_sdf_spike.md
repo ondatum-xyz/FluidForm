@@ -240,6 +240,27 @@ In all, 57 node classes:
 - 8 stay hand-written: the seven buffer readers and `Finish`, as the plan predicted.
 - `Custom` is E3.
 
+## Progress (14 December 2026)
+
+E2.1 to E2.5 are done. `numpy_eval.py` and `wgsl_emit.py` now hold only the nodes the table marks "stay hand-written", `Roughen`'s loop and `Custom`.
+
+| Step | Nodes | NumPy against the hand-written code | NumPy time (2M points) |
+|---|---|---|---|
+| E2.3 | the eight TPMS lattices, `CurvilinearGyroid`, `GridLattice` | bitwise equal: 362 configurations at 202,005 points | total -2.2%; worst row +9.5% (`SchwarzP`, 43.0 to 47.1 ms best, +4.1% median) |
+| E2.4 | `Twist`, `Shear`, `Bend`, `Tile`, the three patterns, `Shell` | bitwise equal, except `Shear` | total -16.3%; one row over the 10% budget (below) |
+| E2.5 | `GizmoAxes`, `FractalTree`, the noise `Roughen` and `Finish` call | bitwise equal | total -47.8%: `GizmoAxes` -28%, `FractalTree` -53%, `Roughen` (4 octaves) -49% |
+
+Differences from the table above:
+
+- **`Shear` is not bitwise equal.** The old NumPy was a BLAS `matmul`, whose rounding depends on the BLAS build. The formula writes the three sums out. Values differ by up to 1.3e-13 relative.
+- **`Tile` on one infinite axis is 17% slower** (11.4 to 13.4 ms). The old code copied the points and rewrote one column; a `point_map` builds the point from three components. `Transform` has paid the same fixed cost since E1.
+- **`Shear`'s six coefficients are wider than a `vec4`.** A formula with such a parameter takes it as a tuple of scalars and is traced per node, like a static-mode formula.
+- **`Roughen` keeps its hand-written loop.** The octave count is a parameter, so the GPU loop count is set at run time. A capped, unrolled loop with a mask would evaluate every octave up to the cap on the GPU. The noise and hash are helpers (`ir_noise`, `ir_hash13`) that both loops call, so the arithmetic is still written once.
+- **`ir_soft_abs` stays in the hand-written prelude** because `sections.py` calls it with a run-time width. `FractalTree`'s fold is traced inline.
+- A vector of plain numbers (a static field such as a branch step) now traces as a constant.
+
+The pipeline benchmark with lattices and operators added gives the same share groups, pipelines and shader modules as main, and images equal to the last bit.
+
 ## Estimates
 
 **E2, convert the rest: about 5 to 6 days.**

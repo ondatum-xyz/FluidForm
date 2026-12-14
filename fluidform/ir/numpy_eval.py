@@ -123,37 +123,11 @@ def _field_blend(node, p):
     return a + (b - a) * t
 
 
-def _hash13(i):
-    """GeometryObject.hash13 (Hoskins' sine-free hash) for a batch of lattice points."""
-    p3 = i * 0.1031
-    p3 = p3 - np.floor(p3)
-    p3 = p3 + (p3 * (p3[:, [1, 2, 0]] + 33.33)).sum(axis=1, keepdims=True)
-    t = (p3[:, 0] + p3[:, 1]) * p3[:, 2]
-    return t - np.floor(t)
-
-
-def noise_points(p):
-    """GeometryObject.noise: smoothstep-blended value noise in [0, 1]."""
-    i = np.floor(p)
-    f = p - i
-    f = f * f * (3.0 - 2.0 * f)
-    c = {(a, b, d): _hash13(i + np.array([a, b, d], dtype=float)) for a in (0, 1) for b in (0, 1) for d in (0, 1)}
-
-    def mix(x, y, t):
-        return x * (1.0 - t) + y * t
-
-    x00 = mix(c[0, 0, 0], c[1, 0, 0], f[:, 0])
-    x10 = mix(c[0, 1, 0], c[1, 1, 0], f[:, 0])
-    x01 = mix(c[0, 0, 1], c[1, 0, 1], f[:, 0])
-    x11 = mix(c[0, 1, 1], c[1, 1, 1], f[:, 0])
-    return mix(mix(x00, x10, f[:, 1]), mix(x01, x11, f[:, 1]), f[:, 2])
-
-
 def _roughen(node, p):
     d = evaluate(node.child, p)
     val, amp, freq = np.zeros(len(p)), 1.0, 1.0
     for _ in range(max(int(round(node.octaves)), 0)):
-        val = val + amp * noise_points(p * node.scale * freq)
+        val = val + amp * formulas.noise(F.as_vec(p * node.scale * freq))
         freq *= 2.0
         amp *= 0.5
     return d + val * node.magnitude
@@ -298,7 +272,7 @@ def _finish(node, p):
             q = p[near]
             val, amp, freq = np.zeros(len(q)), 1.0, 1.0
             for _ in range(3):
-                val = val + amp * noise_points(q * (node.rough_scale * freq))
+                val = val + amp * formulas.noise(F.as_vec(q * (node.rough_scale * freq)))
                 freq *= 2.0
                 amp *= 0.5
             down = np.maximum(-(_finish_normal(child, q, finish_tap(node)) * a).sum(axis=1), 0.0)
@@ -341,51 +315,6 @@ def _section_solid(node, p):
 
 
 _EVAL[n.SectionSolid] = _section_solid
-
-
-def _fractal_segment(p, b, r):
-    b = np.asarray(b, dtype=np.float64)
-    # Written out, not `p @ b`: numpy 2's Accelerate matmul raises spurious
-    # overflow flags on this (the #184 family).
-    h = np.clip((p[:, 0] * b[0] + p[:, 1] * b[1] + p[:, 2] * b[2]) / (b @ b), 0.0, 1.0)
-    return np.linalg.norm(p - h[:, None] * b, axis=1) - r
-
-
-def _fractal_smin(a, b, k):
-    h = np.maximum(k - np.abs(a - b), 0.0) / k
-    return np.minimum(a, b) - h * h * h * k / 6.0
-
-
-def _fractal_soft_abs(x, e):
-    a = np.abs(x)
-    return np.where(a < e, 0.5 * (x * x / e + e), a)
-
-
-def _fractal_tree(node, q):
-    u = q.copy()
-    if node.mirror:
-        u[:, 1] = np.abs(u[:, 1])
-    y_abs = u[:, 1].copy()
-    u[:, 1] -= node.root_y
-    d = _fractal_segment(u, (0.0, node.stem_len, 0.0), node.stem_r)
-    for k in range(node.levels):
-        r = node.radii[k]
-        e = node.blend * r
-        axis = 0 if k % 2 == 0 else 2
-        u[:, axis] = _fractal_soft_abs(u[:, axis], e) if e > 0.0 else np.abs(u[:, axis])
-        step = np.asarray(node.steps[k], dtype=np.float64)
-        branch = _fractal_segment(u, step, r)
-        d = _fractal_smin(d, branch, e) if e > 0.0 else np.minimum(d, branch)
-        u = u - step
-    tube = _fractal_segment(u, (0.0, -(node.leaf_y + node.tube_r), 0.0), node.tube_r)
-    d = _fractal_smin(d, tube, node.blend * node.tube_r) if node.blend > 0.0 else np.minimum(d, tube)
-    d = np.maximum(d, y_abs - node.end_y)
-    if not node.mirror:
-        d = np.maximum(d, -q[:, 1])
-    return d
-
-
-_EVAL[n.FractalTree] = _fractal_tree
 
 
 def _point_set(node, p):
@@ -433,31 +362,3 @@ def _fluid_set(node, p):
 
 
 _EVAL[n.FluidSet] = _fluid_set
-
-
-def _gizmo_arrow(p, axis, base, h, r):
-    """``Gizmo.sd_arrow``: distance to the cone's side and base in (radial, axial)."""
-    a = axis
-    radial = np.hypot(p[:, (a + 1) % 3], p[:, (a + 2) % 3])
-    qy = p[:, a] - base
-    k = np.array([-r, h])
-    wx = radial - r
-    t = np.clip((wx * k[0] + qy * k[1]) / (k @ k), 0.0, 1.0)
-    d = np.hypot(radial - (r + k[0] * t), qy - k[1] * t)
-    cap = np.where(radial < r, -qy, np.hypot(radial - r, qy))
-    return np.where(qy < 0.0, cap, d)
-
-
-def _gizmo(node, p):
-    t, size = node.thickness, node.size
-    d = np.linalg.norm(p, axis=1) - 2.0 * t
-    for a in range(3):
-        along = np.zeros_like(p)
-        along[:, a] = np.clip(p[:, a], 0.0, size)
-        line = np.linalg.norm(p - along, axis=1) - t
-        arrow = _gizmo_arrow(p, a, size, 10.0 * t, 2.5 * t)
-        d = np.minimum(d, np.minimum(line, arrow))
-    return d
-
-
-_EVAL[n.GizmoAxes] = _gizmo
