@@ -83,7 +83,7 @@ def test_studio_environment():
 
 def test_alpha():
     if not _wgpu():
-        print("SKIP wgpu unavailable")
+        print("  [SKIP] wgpu unavailable")
         return
     scene = _scene()
     rgb = scene.render_image(samples=16, seed=1)
@@ -122,7 +122,7 @@ def _d3d12_software():
 
 def test_shadow_catcher():
     if not _wgpu():
-        print("SKIP wgpu unavailable")
+        print("  [SKIP] wgpu unavailable")
         return
     scene = _scene(shadow_catcher=True)
     assert abs(scene._shadow_catcher_height()) < 1e-3, "the catcher sits at the bottom of the scene's box"
@@ -142,7 +142,7 @@ def test_shadow_catcher():
 
 def test_studio_lights_the_part():
     if not _wgpu():
-        print("SKIP wgpu unavailable")
+        print("  [SKIP] wgpu unavailable")
         return
     scene = _scene()
     scene.set_sun_lighting(intensity=0.0)
@@ -157,7 +157,7 @@ def test_studio_lights_the_part():
 
 def test_save_image_alpha():
     if not _wgpu():
-        print("SKIP wgpu unavailable")
+        print("  [SKIP] wgpu unavailable")
         return
     from PIL import Image
     scene = _scene()

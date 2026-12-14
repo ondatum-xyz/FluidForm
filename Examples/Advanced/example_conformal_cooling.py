@@ -849,7 +849,7 @@ def render(path, quick=False, samples=None, **params):
     top = s.Ht + s.t + s.lift
     camera = Camera(pos=(2.4 * s.A, 1.15 * top, 3.3 * s.Bz), target=(0.0, 0.45 * top, 0.0))
     scene = Scene(name="Conformal-Cooled Core Insert", res=res, camera=camera, objects=objects, headless=True,
-                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False, rt_enabled=False)
+                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False)
     scene.show_bbox = False
     scene.show_floor = False
     scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
@@ -871,7 +871,7 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, **params) -
           f"{s.d:.1f} mm under the surface, pitch {s.pitch:.1f} mm")
     return Scene(name="Conformal-Cooled Core Insert", res=res, camera=camera,
                  build_volume=build_volume, theme="Classic", show_controls=show_controls,
-                 objects=objects, headless=headless, rt_enabled=False)
+                 objects=objects, headless=headless)
 
 
 def export_stl(path, step=0.4, **params):

@@ -430,9 +430,14 @@ if __name__ == "__main__":
     test_item_row_toggle_and_select()
     test_animation_is_time_based()
     test_camera_preset_views()
-    test_idle_panel_stops_drawing()
-    test_band_binning_matches_brute_force()
-    test_loading_screen_renders()
+    # These draw through WgpuOverlay, which needs a device.
+    from fluidform.ir import wgsl_run
+    for needs_device in (test_idle_panel_stops_drawing, test_band_binning_matches_brute_force,
+                         test_loading_screen_renders):
+        if wgsl_run.available():
+            needs_device()
+        else:
+            print(f"  [SKIP] {needs_device.__name__}: no wgpu adapter")
     print()
     if _failures:
         print(f"{len(_failures)} failure(s)")

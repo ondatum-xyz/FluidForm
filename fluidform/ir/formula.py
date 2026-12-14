@@ -51,6 +51,7 @@ name (:meth:`Formula.node_wgsl`). The definitions live in
 from __future__ import annotations
 
 import builtins
+import operator
 import re
 import sys
 import types
@@ -71,6 +72,10 @@ class NVec:
 
     def __init__(self, comps):
         self.c = tuple(comps)
+
+    def __getitem__(self, key):
+        raise TypeError("a formula's point is not indexed (p[:, 0]): its components are p.x, p.y, p.z, "
+                        "and p.xz, p.zyx ... give vectors")
 
     def __getattr__(self, name):
         if name and len(name) <= 4 and all(ch in _SWZ for ch in name):
@@ -154,10 +159,27 @@ def _vec_ty(k: int) -> str:
 class Sym:
     """A node of the traced expression graph (made by the vocabulary, never directly)."""
     __slots__ = ("op", "ty", "args", "extra", "__weakref__")
-    __array_ufunc__ = None
 
     def __init__(self, op, ty, args, extra):
         self.op, self.ty, self.args, self.extra = op, ty, args, extra
+
+    # -- NumPy on a traced value: arithmetic with a NumPy number works, anything else says what to use
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        op = _UFUNC_OPS.get(ufunc.__name__)
+        if op is not None and method == "__call__" and len(inputs) == 2 and not kwargs:
+            return op(*inputs) if inputs[0] is self else _UFUNC_REFLECTED[ufunc.__name__](self, inputs[0])
+        raise TraceError(f"np.{ufunc.__name__} was called on a traced value. A formula is written with the "
+                         f"functions of fluidform.formula (sin, max, length, select ...), which run on NumPy "
+                         f"and on the GPU; NumPy's own run on NumPy only.")
+
+    def __array__(self, *args, **kwargs):
+        raise TraceError("a NumPy function was called on a traced value. A formula is written with the "
+                         "functions of fluidform.formula (sin, max, length, select ...), which run on NumPy "
+                         "and on the GPU; NumPy's own run on NumPy only.")
+
+    def __getitem__(self, key):
+        raise TraceError("a traced point is not indexed (p[:, 0]): its components are p.x, p.y, p.z, "
+                         "and p.xz, p.zyx ... give vectors")
 
     # -- no Python control flow on traced values
     def __bool__(self):
@@ -224,13 +246,29 @@ def _const(v) -> Sym:
     return _mk("const", "f32", (), float(v))
 
 
+_UFUNC_OPS = {"add": operator.add, "subtract": operator.sub, "multiply": operator.mul, "true_divide": operator.truediv,
+              "divide": operator.truediv, "less": operator.lt, "less_equal": operator.le, "greater": operator.gt,
+              "greater_equal": operator.ge}
+#: the same with the traced value second: ``number (op) traced``
+_UFUNC_REFLECTED = {"add": lambda s, o: s.__radd__(o), "subtract": lambda s, o: s.__rsub__(o),
+                    "multiply": lambda s, o: s.__rmul__(o), "true_divide": lambda s, o: s.__rtruediv__(o),
+                    "divide": lambda s, o: s.__rtruediv__(o), "less": lambda s, o: s > o,
+                    "less_equal": lambda s, o: s >= o, "greater": lambda s, o: s < o,
+                    "greater_equal": lambda s, o: s <= o}
+
+
 def _lift(v) -> Sym:
     if isinstance(v, Sym):
         return v
-    if isinstance(v, NVec):
+    if isinstance(v, NVec):   # a vector of plain numbers (a static field, say): a constant
+        if len(v.c) in (2, 3, 4) and builtins.all(isinstance(x, (int, float, np.floating, np.integer)) for x in v.c):
+            return _mk("vec", f"vec{len(v.c)}", tuple(_const(x) for x in v.c), None)
         raise TraceError("a NumPy vector reached a traced formula")
     if isinstance(v, (int, float, np.floating, np.integer, bool, np.bool_)):
         return _const(v)
+    if isinstance(v, np.ndarray):
+        raise TraceError("a NumPy array reached a traced formula. Arrays have no place in the GPU's copy of "
+                         "the formula: use numbers, the parameters k[i] and the point p")
     raise TraceError(f"cannot trace a {type(v).__name__}: formulas use floats and the vocabulary only")
 
 
@@ -278,7 +316,7 @@ def _logic(op, a, b) -> Sym:
 #: builtin -> result type rule: "wide" (the widest argument), or a fixed type
 _CALL_TY = {"length": "f32", "dot": "f32", "cross": "vec3"}
 #: builtins whose scalar arguments must be splatted to the vector type in WGSL
-_SPLAT = {"min", "max", "clamp", "select", "atan2", "step", "pow"}
+_SPLAT = {"min", "max", "clamp", "select", "atan2", "step", "pow", "smoothstep"}
 
 
 def _call(name, *args) -> Sym:
@@ -333,6 +371,21 @@ min = _componentwise("min", np.minimum)
 max = _componentwise("max", np.maximum)
 clamp = _componentwise("clamp", np.clip)
 mix = _componentwise("mix", lambda a, b, t: a * (1.0 - t) + b * t)
+tan = _componentwise("tan", np.tan)
+asin = _componentwise("asin", np.arcsin)
+atan = _componentwise("atan", np.arctan)
+log = _componentwise("log", np.log)
+sign = _componentwise("sign", np.sign)
+pow = _componentwise("pow", np.power)
+step = _componentwise("step", lambda edge, x: np.where(np.asarray(x) >= edge, 1.0, 0.0))   # 1 where x >= edge
+
+
+def _np_smoothstep(lo, hi, x):
+    t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+smoothstep = _componentwise("smoothstep", _np_smoothstep)   # (low, high, x), as in WGSL
 
 
 def _c_round(x):
@@ -474,7 +527,9 @@ class Formula:
     ``kind`` is ``"leaf"``, ``"blend"``, ``"map"``, ``"map_scale"``, ``"unary"``
     or ``"helper"``. ``static`` is the node class's ``STATIC`` field names; when
     there are any, the formula is in static mode (traced per node, see
-    :meth:`node_wgsl`) and has no library function."""
+    :meth:`node_wgsl`) and has no library function. So is a formula with a
+    parameter wider than a vec4 (``per_node``): the parameter arrives as a tuple
+    of scalars (``k[0]`` ...), which a WGSL function could not take as one argument."""
 
     def __init__(self, fn, wgsl_name, kind, arg_types, node=None):
         self.fn, self.name, self.kind, self.node = fn, wgsl_name, kind, node
@@ -488,6 +543,8 @@ class Formula:
             self._sizes = sizes
             self._vec = tuple(s > 1 for s in sizes)
             self.static = tuple(node.STATIC)
+        #: traced per node (static mode): STATIC fields, or a parameter too wide for one WGSL argument
+        self.per_node = node is not None and (bool(self.static) or builtins.any(s not in _PARAM_TY for s in self._sizes))
         self._node_cache: dict[tuple, str] = {}
 
     def __call__(self, *args):
@@ -499,7 +556,10 @@ class Formula:
         out = []
         for name, is_vec in zip(self._params, self._vec):
             v = getattr(node, name)
-            out.append(NVec(float(x) for x in v) if is_vec else float(v))
+            if is_vec and len(v) not in _PARAM_TY:
+                out.append(tuple(float(x) for x in v))
+            else:
+                out.append(NVec(float(x) for x in v) if is_vec else float(v))
         return out
 
     def numpy_leaf(self, node, p):
@@ -538,7 +598,7 @@ class Formula:
     # -- WGSL
     def wgsl(self) -> str:
         """The library function (library mode only)."""
-        if self.static:
+        if self.per_node:
             raise TypeError(f"{self.name} is in static mode: it is traced per node (node_wgsl)")
         if self._wgsl is None:
             self._wgsl = emit_wgsl(self, self.arg_types)
@@ -560,7 +620,10 @@ class Formula:
         def body(p):
             args, slot = [], 0
             for size in self._sizes:
-                args.append(_mk("param", _PARAM_TY[size], (), (slot, size)))
+                if size in _PARAM_TY:
+                    args.append(_mk("param", _PARAM_TY[size], (), (slot, size)))
+                else:   # wider than a vec4: a tuple of scalars
+                    args.append(tuple(_mk("param", "f32", (), (slot + i, 1)) for i in range(size)))
                 slot += size
             return self._compose(p, args + list(statics),
                                  lambda i, q: _mk("child", "f32", (_lift(q),), i))
@@ -595,7 +658,7 @@ def node_formula(node_cls):
 def _register(f: Formula):
     if f.name in FUNCTIONS or builtins.any(g.name == f.name for g in STATIC_NODES.values()):
         raise ValueError(f"WGSL function {f.name} defined twice")
-    if f.static:
+    if f.per_node:
         STATIC_NODES[f.node] = f
     else:
         FUNCTIONS[f.name] = f
@@ -618,9 +681,9 @@ def _node_kind(kind, registry, lead, node_cls, wgsl_name):
             raise TypeError(f"{fn.__name__}: wants ({', '.join(want)})"
                             + (" (the static fields last, by those names)" if static else ""))
         tys = [(nm, ty) for nm, (_, ty) in zip(names, lead)]
-        tys += [(a, _PARAM_TY[s]) for a, (_, s) in zip(names[len(lead):len(lead) + n_par], node_cls.PARAMS)]
+        tys += [(a, _PARAM_TY.get(s)) for a, (_, s) in zip(names[len(lead):len(lead) + n_par], node_cls.PARAMS)]
         f = _register(Formula(fn, wgsl_name, kind, tys, node_cls))
-        if not f.static:
+        if not f.per_node:
             registry[node_cls] = f
         return f
     return deco
@@ -880,6 +943,43 @@ def _print_function(fname, sig, out, local_names, t, arg_names) -> str:
     body = [f"    let {name} = {expr(s, top=True)[0]};" for name, s in lets]
     body.append(f"    return {expr(out, top=True)[0]};")
     return f"fn {fname}({sig}) -> {_TY_WGSL[out.ty]} {{\n" + "\n".join(body) + "\n}\n"
+
+
+def custom_body(fn, n_params: int, n_inputs: int = 0) -> str:
+    """The WGSL body of an ``ir.Custom`` node, traced from ``fn(p, k, *inputs)``.
+
+    ``p`` is the point (a vec3), ``k`` a tuple of the ``n_params`` parameters
+    (``k[0]`` ...; printed as ``k[i]``, which the emitter reads from the
+    parameter buffer) and each input a function from a point to that input's
+    distance (printed as ``PFX_in0(q)`` ...). Other values ``fn`` reads (an
+    attribute of its object, say) are baked in as constants."""
+    def body(p):
+        k = tuple(_mk("arg", "f32", (), f"k[{i}]") for i in range(n_params))
+        ins = tuple((lambda q, i=i: _mk("fn", "f32", (_as_point(q),), f"PFX_in{i}")) for i in range(n_inputs))
+        return fn(p, k, *ins)
+    out, _, names, t, _ = trace(body, [("p", "vec3")], name_fns=(fn,))
+    if out.ty != "f32":
+        raise TraceError(f"a formula returns a distance (one number per point), not a {out.ty}")
+    text = _print_function("f", "", out, names, t, {"p", "b", "k"})
+    return text[text.index("{\n") + 2:text.rindex("}")].rstrip("\n")
+
+
+def _as_point(q) -> Sym:
+    q = _lift(q)
+    if q.ty != "vec3":
+        raise TraceError(f"an input shape is evaluated at a point (a vec3), not a {q.ty}")
+    return q
+
+
+def custom_numpy(fn):
+    """``fn(p, k, *inputs)`` as the NumPy function an ``ir.Custom`` calls:
+    ``(N, 3)`` points, the parameters and one ``(M, 3) -> (M,)`` function per input."""
+    def run(p, k, *inputs):
+        p = np.asarray(p, dtype=np.float64).reshape(-1, 3)
+        n_pts = len(p)
+        ins = tuple((lambda q, f=f: f(as_array(q, n_pts))) for f in inputs)
+        return as_array(fn(as_vec(p), tuple(float(x) for x in k), *ins), n_pts)
+    return run
 
 
 def wgsl_library() -> str:

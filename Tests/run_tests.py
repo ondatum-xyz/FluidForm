@@ -30,8 +30,18 @@ Usage
 
 Exit code
 ---------
-    0 — all suites passed
-    1 — one or more suites failed or timed out
+    0 — all suites passed (or skipped, unless --no-skips)
+    1 — one or more suites failed or timed out; with --no-skips, also when a
+        suite skipped itself or any of its checks
+
+Skips
+-----
+A suite that can't run here at all (no wgpu adapter, an optional package
+missing) exits with SKIP_EXIT (77) and is reported as SKIP, not PASS. A suite
+that runs but leaves some checks out prints a line starting "[SKIP]" for
+each; it is reported as PASS with the number of skipped checks beside it.
+--no-skips turns both into a failure, for the jobs where everything is meant
+to run (--allow-skip NAME exempts a suite).
 """
 
 from __future__ import annotations
@@ -54,13 +64,21 @@ from pathlib import Path
 #   gpu        -- runs on wgpu (WGSL) when there is an adapter and falls back
 #                 to NumPy without one; the self-hosted Metal job
 #                 (.github/workflows/gpu-metal.yml) runs these on the GPU
-#   needs_gpu  -- asserts on a real wgpu GPU adapter (Metal/Vulkan/D3D12);
-#                 per-PR CI (ci.yml) leaves these to the Metal job
-#   macos      -- uses macOS-only APIs
-#   timing     -- asserts on wall-clock budgets, too noisy on shared runners
-SUITE_TAGS = {"slow", "gpu", "needs_gpu", "macos", "timing"}
+#   needs_gpu  -- every check needs a real wgpu adapter (Metal/Vulkan/D3D12):
+#                 without one the suite exits SKIP_EXIT. The no-adapter job
+#                 (ci.yml, `no-gpu`) leaves these out
+SUITE_TAGS = {"slow", "gpu", "needs_gpu"}
+
+# Exit code of a suite that skipped itself entirely (automake's convention).
+SKIP_EXIT = 77
 
 SUITES: list[dict] = [
+    {
+        "name":    "run_tests_skips",
+        "file":    "test_run_tests_skips.py",
+        "desc":    "This runner's skip reporting: exit 77 is SKIP, \"[SKIP]\" lines are counted inside a passing suite, --no-skips fails on either and --allow-skip exempts a suite; every tag is a known one and every needs_gpu suite exits 77 without an adapter",
+        "timeout": 120,
+    },
     {
         "name":    "release",
         "file":    "test_release.py",
@@ -182,6 +200,7 @@ SUITES: list[dict] = [
         "file":    "test_wgsl_path.py",
         "desc":    "WGSL path tracer (WgslScene.path_trace): background, seeded random streams and 1/sqrt(n) noise, global illumination from bounces, no bias against the committed goldens of plain opaque scenes; the tone map is finite and in [0, 1]; the build plate and every theme through Scene.render_image (needs wgpu)",
         "timeout": 600,
+        "tags":    ["needs_gpu"],
     },
     {
         "name":    "volumetric_scattering",
@@ -195,7 +214,7 @@ SUITES: list[dict] = [
         "file":    "test_emissive_nee.py",
         "desc":    "Emissive objects as lights in the path tracer: the emitter rows (opaque, emissive, drawn, bounded; boxes and pick probabilities); the closed-form irradiance under a sphere lamp; unbiased against BSDF rays alone; under half their noise at 16 samples; the session follows set_tree and set_hidden (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "denoise",
@@ -216,6 +235,7 @@ SUITES: list[dict] = [
         "file":    "test_wgsl_march.py",
         "desc":    "WGSL sphere tracer on a roughened sphere and a close-up Box-Gyroid against a brute-force march: no ray steps through the surface, hits lie on it, no radial falloff (needs wgpu)",
         "timeout": 900,
+        "tags":    ["needs_gpu"],
     },
     {
         "name":    "wgsl_finishes",
@@ -234,7 +254,7 @@ SUITES: list[dict] = [
         "file":    "test_wgsl_thin_wall.py",
         "desc":    "Rays and light through thin walls on WGSL (#286): shadow rays converge on the lattice goldens, trace hits on an over-estimating field are refined onto the surface (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "low_res_mode",
@@ -248,14 +268,14 @@ SUITES: list[dict] = [
         "file":    "test_wgsl_grid.py",
         "desc":    "The scene's baked grid in the WGSL renderer: the grid leaf and both cache modes, the field vs the NumPy grid lookup, nearest-object materials and grid normals, path tracing vs the analytic scene, edits without a recompile, device limits (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "wgsl_editor",
         "file":    "test_wgsl_editor.py",
         "desc":    "The editor's view state in the WGSL renderer: slice and build-volume cuts, cut faces, the frame/floor/slice overlay, occlusion, the picked object's tint, from_scene.editor, oob_mode 0/1/2 on box and cylinder volumes (#285) (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "gpu_backends",
@@ -268,21 +288,21 @@ SUITES: list[dict] = [
         "file":    "test_wgsl_hdri.py",
         "desc":    "The HDRI environment in the WGSL renderer: the sky vs Scene.sample_hdri, path tracing with an HDRI, the session taking and dropping one (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "wgsl_refs",
         "file":    "test_wgsl_refs.py",
         "desc":    "Visibility and the reference objects' colours in the WGSL renderer: disabled objects and hidden references, the Gizmo's axis colours and a RefImage's texture (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "wgpu_overlay",
         "file":    "test_wgpu_overlay.py",
         "desc":    "The controls panel's layer rasterised on wgpu, re-raster only on change, clearing and resizing (needs wgpu)",
         "timeout": 300,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "fluid_numpy",
@@ -295,21 +315,21 @@ SUITES: list[dict] = [
         "file":    "test_wgsl_viewer.py",
         "desc":    "The Scene's wgpu window with a stand-in OS window: SceneSync edits, the presented frame vs the display (8-bit truncation) under the panel, orbit/wheel/panel-scroll/Escape input, Ctrl+click picking, resizing, the backend choice (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "wgsl_headless",
         "file":    "test_wgsl_headless.py",
         "desc":    "Headless scenes on the WGSL renderer: the backend choice, render() accumulating to render_image, a script's edits and res on the next frame, picking/show/start, a direct_sdf part refused at Scene build (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "light_env",
         "file":    "test_light_env.py",
         "desc":    "The backdrop and the light it casts are separate (issue #255): Classic's path-traced spheres don't wash out, light_env_scale leaves the visible backdrop alone, exposure scales radiance before the tonemap (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "custom_sdf",
@@ -330,7 +350,7 @@ SUITES: list[dict] = [
         "file":    "test_wgsl_printability.py",
         "desc":    "The Build tab's overhang and minimum-feature tints in the WGSL renderer: the plate isn't an overhang, per-pixel agreement with the NumPy overhang/feature masks, thin walls magenta and gaps cyan, unprinted objects untouched, the window following the toggle (needs wgpu)",
         "timeout": 600,
-        "tags":    ["gpu"],
+        "tags":    ["gpu", "needs_gpu"],
     },
     {
         "name":    "field_splat",
@@ -549,8 +569,8 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
-        "name":    "taichi_step5",
-        "file":    "test_taichi_step5.py",
+        "name":    "scene_queries",
+        "file":    "test_scene_queries.py",
         "desc":    "closest_point/surface_normal, chunked sampling, the grid bake and overhang_ramp on NumPy/WGSL (step 5 of the Taichi removal)",
         "timeout": 120,
     },
@@ -955,14 +975,16 @@ def _sweep_stale_temp(max_age_s: float = 3600.0) -> None:
 
 
 def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
-              verbose: bool, timeout: int | None) -> str:
+              verbose: bool, timeout: int | None) -> tuple[str, int]:
     """
-    Run one suite in a subprocess.  Returns 'pass', 'fail', or 'timeout'.
+    Run one suite in a subprocess.  Returns (status, skipped checks): status is
+    'pass', 'fail', 'timeout' or 'skip' (the suite exited SKIP_EXIT); the count
+    is the lines starting "[SKIP]" that a passing suite printed.
     """
     script = tests_dir / suite["file"]
     if not script.exists():
         print(f"  {SKIP_STR}  {suite['file']} — not found")
-        return "skip"
+        return "skip", 0
 
     env = os.environ.copy()
     pp  = env.get("PYTHONPATH", "")
@@ -983,21 +1005,39 @@ def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
     else:
         cmd = [sys.executable, str(script)]
 
+    # Output is always captured (the skip count is read from it); --verbose
+    # prints it once the suite ends.
     try:
         result = subprocess.run(
             cmd,
-            capture_output=not verbose,
+            capture_output=True,
             env=env,
             cwd=str(repo_root),
             timeout=t_max,
         )
-    except subprocess.TimeoutExpired:
-        return "timeout"
+    except subprocess.TimeoutExpired as e:
+        if verbose:
+            sys.stdout.write((e.stdout or b"").decode(errors="replace"))
+            sys.stderr.write((e.stderr or b"").decode(errors="replace"))
+        return "timeout", 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    out = (result.stdout or b"").decode(errors="replace")
+    if verbose:
+        sys.stdout.write(out)
+        sys.stderr.write((result.stderr or b"").decode(errors="replace"))
+        sys.stdout.flush()
+    skip_lines = [ln.strip() for ln in out.splitlines() if ln.lstrip().startswith("[SKIP]")]
+    n_skipped = len(skip_lines)
+
     if result.returncode == 0:
-        return "pass"
+        return "pass", n_skipped
+    elif result.returncode == SKIP_EXIT:
+        why = skip_lines[0] if skip_lines else ""
+        if why and not verbose:
+            print(f"    {why}")
+        return "skip", n_skipped
     else:
         if not verbose:
             # Show the last 40 lines of each stream on failure for context
@@ -1010,7 +1050,7 @@ def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
                 for ln in lines[-40:]:
                     print(f"    │ {ln}")
                 print("    └───────────────────────────────────────────")
-        return "fail"
+        return "fail", 0
 
 
 def main() -> int:
@@ -1052,6 +1092,18 @@ def main() -> int:
         default=[],
         metavar="TAG",
         help="Skip suites carrying TAG (repeatable). Tags: " + ", ".join(sorted(SUITE_TAGS)) + ".",
+    )
+    parser.add_argument(
+        "--no-skips",
+        action="store_true",
+        help="Fail if a suite skipped itself or any of its checks (for jobs where everything should run).",
+    )
+    parser.add_argument(
+        "--allow-skip",
+        action="append",
+        default=[],
+        metavar="SUITE",
+        help="With --no-skips: exact name of a suite that may skip (repeatable).",
     )
     parser.add_argument(
         "--shard",
@@ -1112,7 +1164,7 @@ def main() -> int:
     print("FluidForm Renderer Test Suite")
     print("=" * 62)
 
-    results: list[tuple[str, str, float]] = []   # (name, status, elapsed_s)
+    results: list[tuple[str, str, float, int]] = []   # (name, status, elapsed_s, skipped checks)
     _sweep_stale_temp()
 
     for suite in targets:
@@ -1120,13 +1172,14 @@ def main() -> int:
         print(f"\n{_col('1', label)}  {suite['desc']}")
 
         t0     = time.perf_counter()
-        status = run_suite(suite, tests_dir, repo_root, args.verbose, args.timeout)
+        status, n_skipped = run_suite(suite, tests_dir, repo_root, args.verbose, args.timeout)
         elapsed = time.perf_counter() - t0
 
-        results.append((suite["name"], status, elapsed))
+        results.append((suite["name"], status, elapsed, n_skipped))
 
         if status == "pass":
-            print(f"  {PASS_STR}  {elapsed:.1f}s")
+            note = f"  ({n_skipped} check{'s' if n_skipped != 1 else ''} skipped)" if n_skipped else ""
+            print(f"  {PASS_STR}  {elapsed:.1f}s{note}")
         elif status == "fail":
             print(f"  {FAIL_STR}  {elapsed:.1f}s")
             if args.fail_fast:
@@ -1141,19 +1194,24 @@ def main() -> int:
             print(f"  {SKIP_STR}")
 
     # ── Summary ──────────────────────────────────────────────────────────────
-    n_pass    = sum(1 for _, s, _ in results if s == "pass")
-    n_fail    = sum(1 for _, s, _ in results if s == "fail")
-    n_timeout = sum(1 for _, s, _ in results if s == "timeout")
-    n_skip    = sum(1 for _, s, _ in results if s == "skip")
+    n_pass    = sum(1 for _, s, _, _ in results if s == "pass")
+    n_fail    = sum(1 for _, s, _, _ in results if s == "fail")
+    n_timeout = sum(1 for _, s, _, _ in results if s == "timeout")
+    n_skip    = sum(1 for _, s, _, _ in results if s == "skip")
+    n_partial = sum(1 for _, s, _, k in results if s == "pass" and k)
+    n_checks  = sum(k for _, s, _, k in results if s == "pass")
 
     print()
     print("─" * 62)
     print(f"Results:  {n_pass} passed  |  {n_fail} failed  |  "
           f"{n_timeout} timed out  |  {n_skip} skipped")
+    if n_partial:
+        print(f"          {n_checks} check{'s' if n_checks != 1 else ''} skipped inside "
+              f"{n_partial} passing suite{'s' if n_partial != 1 else ''}")
     print()
     print(f"  {'Suite':<25}  {'Status':<10}  Elapsed")
     print(f"  {'─'*25}  {'─'*10}  ─────────")
-    for name, status, elapsed in results:
+    for name, status, elapsed, n_skipped in results:
         if status == "pass":
             status_col = PASS_STR
         elif status == "fail":
@@ -1162,10 +1220,22 @@ def main() -> int:
             status_col = TIME_STR
         else:
             status_col = SKIP_STR
-        print(f"  {name:<25}  {status_col:<10}  {elapsed:.1f}s")
+        note = f"  ({n_skipped} skipped)" if status == "pass" and n_skipped else ""
+        print(f"  {name:<25}  {status_col:<10}  {elapsed:.1f}s{note}")
     print("─" * 62)
 
-    return 0 if (n_fail == 0 and n_timeout == 0) else 1
+    ok = n_fail == 0 and n_timeout == 0
+    if args.no_skips:
+        unknown = sorted(set(args.allow_skip) - {s["name"] for s in SUITES})
+        if unknown:
+            print(f"--allow-skip: no such suite: {', '.join(unknown)}")
+            ok = False
+        skipped = [name for name, s, _, k in results
+                   if (s == "skip" or (s == "pass" and k)) and name not in args.allow_skip]
+        if skipped:
+            print(f"--no-skips: skipped here, in whole or in part: {', '.join(skipped)}")
+            ok = False
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

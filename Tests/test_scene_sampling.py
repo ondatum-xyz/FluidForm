@@ -250,7 +250,7 @@ def test_gpu_grid_union():
     except Exception:
         have_wgsl = False
     if not have_wgsl:
-        print("  (skipped: no wgpu adapter)")
+        print("  [SKIP] no wgpu adapter")
         return
     for kind in ("union", "subtraction", "disabled", "refs"):
         sc = make_scene(kind)

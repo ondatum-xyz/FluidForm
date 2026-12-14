@@ -2,7 +2,7 @@
 
 FluidForm has one renderer: a progressive path tracer written in WGSL and run through [wgpu](https://github.com/pygfx/wgpu-py). The window, `render()` and `render_image()` all use it. It has two looks: a cheap [low-resolution mode](#low-resolution-mode) (the default) for quick previews, and the full path-traced one.
 
-`Scene.set_render_tier()` and `Scene.sync_uniforms()` remain so that old scripts keep running. Both do nothing; `set_render_tier()` raises a `DeprecationWarning`. The `rt_enabled`, `cell_lists` and `verbose` arguments of `Scene` are accepted and ignored for the same reason.
+`Scene.set_render_tier()` and `Scene.sync_uniforms()` did nothing since 0.4.0 and are removed: delete the calls. The `rt_enabled` and `cell_lists` arguments of `Scene` are still accepted and ignored, with a `DeprecationWarning`, and will be removed; `verbose` is accepted and ignored.
 
 ## Requirements
 

@@ -213,8 +213,8 @@ def test_session(wgsl_run):
 if __name__ == "__main__":
     from fluidform.ir import wgsl_run
     if not wgsl_run.available():
-        print("wgpu not available: skipped")
-        sys.exit(0)
+        print("  [SKIP] wgpu unavailable")
+        sys.exit(77)   # run_tests.py reports SKIP
     test_rows(wgsl_run)
     test_irradiance(wgsl_run)
     test_unbiased(wgsl_run)

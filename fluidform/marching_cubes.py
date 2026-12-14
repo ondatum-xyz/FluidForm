@@ -153,25 +153,73 @@ SINGLE_MAX = 256
 BLOCK = 128
 
 
+#: A wall or gap under this many samples across is partly lost by the mesh
+#: (a sheet needs about 1.5 to keep its width).
+THIN_SAMPLES = 1.5
+#: Warn when more than this fraction of the grid's surface crossings bound one.
+THIN_WARN = 0.10
+
+
+def _thin_crossings(grid):
+    """(thin, crossings): how many of the grid's sign changes between
+    neighbouring samples bound a wall or a gap under `THIN_SAMPLES` samples
+    across, and how many there are. Along each axis a run of one or two
+    samples of one sign between samples of the other is measured from where
+    the field crosses zero on either side (linear between samples)."""
+    g = np.asarray(grid)
+    inside = g < 0
+    thin = crossings = 0
+    for axis in range(3):
+        a = np.moveaxis(g, axis, 0)
+        d = np.moveaxis(inside, axis, 0)
+        d = d[1:] != d[:-1]                        # d[i]: a crossing between samples i and i + 1
+        crossings += int(np.count_nonzero(d))
+        for run in (1, 2):                         # samples i + 1 .. i + run lie between two crossings
+            if len(d) <= run:
+                continue
+            ends = d[:-run] & d[run:]
+            if run == 2:
+                ends &= ~d[1:-1]
+            i = np.nonzero(ends)
+            if not len(i[0]):
+                continue
+            lo, first = np.abs(a[:-run - 1][i]), np.abs(a[1:len(a) - run][i])
+            last, hi = np.abs(a[run:-1][i]), np.abs(a[run + 1:][i])
+            across = (run - 1) + first / np.maximum(first + lo, 1e-30) + last / np.maximum(last + hi, 1e-30)
+            thin += 2 * int(np.count_nonzero(across < THIN_SAMPLES))
+    return thin, crossings
+
+
+def _warn_thin(counts, st):
+    thin, crossings = counts
+    if crossings and thin > THIN_WARN * crossings:
+        log.warning(f"[MarchingCubes] WARNING: about {round(100 * thin / crossings)}% of the surface is on walls or gaps "
+                    f"under {THIN_SAMPLES} samples across at this spacing ({st:.3g} mm), and the mesh loses part of "
+                    f"them. Sample finer: voxel={0.5 * st:.3g} or less.")
+
+
 def _trilinear(grid, origin, step):
     """``f(points)``: the grid's value at world points, trilinear (clamped to the grid)."""
     g = np.asarray(grid, np.float32)
     o = np.asarray(origin, np.float64)
     st = float(np.asarray(step, np.float64).ravel()[0])
     hi = np.array(g.shape) - 2
+    flat = g.ravel()
+    sy, sz = g.shape[1] * g.shape[2], g.shape[2]
 
     def f(pts):
         x = (np.asarray(pts, np.float64) - o) / st
         i = np.clip(np.floor(x).astype(np.int64), 0, hi)
         t = np.clip(x - i, 0.0, 1.0)
+        base = (i[:, 0] * g.shape[1] + i[:, 1]) * sz + i[:, 2]
         out = np.zeros(len(x))
         for dx in (0, 1):
             wx = t[:, 0] if dx else 1 - t[:, 0]
             for dy in (0, 1):
-                wy = t[:, 1] if dy else 1 - t[:, 1]
+                wxy = wx * (t[:, 1] if dy else 1 - t[:, 1])
                 for dz in (0, 1):
                     wz = t[:, 2] if dz else 1 - t[:, 2]
-                    out += wx * wy * wz * g[i[:, 0] + dx, i[:, 1] + dy, i[:, 2] + dz]
+                    out += wxy * wz * flat[base + (dx * sy + dy * sz + dz)]
         return out
     return f
 
@@ -200,6 +248,7 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
         grids = sample(origin, np.full(3, st, np.float32), shape)
         out = []
         for grid in grids:
+            _warn_thin(_thin_crossings(grid), st)
             mesh = _to_mesh(grid, origin.astype(np.float32), np.full(3, st, np.float32))
             if mesh is not None and tolerance:
                 mesh = _simplified(mesh, tolerance, grid, origin, st)
@@ -210,6 +259,7 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
     coarse = sample(origin, np.full(3, st * BLOCK, np.float32), tuple(int(n) + 1 for n in nb))
     reach = BLOCK * st * math.sqrt(3.0)
     pieces = [[] for _ in range(count)]            # (vertices, faces, keys) per field
+    thin = np.zeros((count, 2), np.int64)          # (thin, crossings) per field
     total = int(np.prod(nb))
     meshed = 0
     for bi, bj, bk in itertools.product(*(range(int(n)) for n in nb)):
@@ -224,6 +274,7 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
         for k, grid in enumerate(grids):
             if not near[k]:
                 continue
+            thin[k] += _thin_crossings(grid)
             # A value at or near zero puts vertices on or next to a sample, where
             # marching cubes makes several almost at one point (and the weld
             # below could join the wrong ones); push it a thousandth of a cell
@@ -249,6 +300,8 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
         if meshed % 20 == 0:
             log.info(f"[MarchingCubes] {meshed} blocks meshed (of up to {total})")
     log.info(f"[MarchingCubes] Meshed {meshed} of {total} blocks of {BLOCK} cells")
+    for counts in thin:
+        _warn_thin(counts, st)
 
     out = []
     for parts in pieces:

@@ -131,6 +131,10 @@ def test_r3_scene_box_holds_refs():
 
 def test_r4_ray_cast_hits_refline():
     print("\n[R4] ray_cast() hits the RefLine down its axis, misses when aimed away")
+    from fluidform.ir import wgsl_run
+    if not wgsl_run.available():
+        print("  [SKIP] R4: no wgpu adapter (ray_cast traces on the WGSL renderer)")
+        return
     # Line runs from (5,5,5) to (5,5,0) along -Z; aim straight down that axis.
     hit = _scene.ray_cast(origin=(5.0, 5.0, 10.0), direction=(0.0, 0.0, -1.0))
     _assert(hit["hit"], "ray_cast hits RefLine aimed down its axis", f"got {hit}")
@@ -141,6 +145,10 @@ def test_r4_ray_cast_hits_refline():
 
 def test_r5_headless_render_nonbackground():
     print("\n[R5] headless render produces non-background pixels")
+    from fluidform.ir import wgsl_run
+    if not wgsl_run.available():
+        print("  [SKIP] R5: no wgpu adapter (the renderer needs one)")
+        return
     _scene.render()
     pixels = _scene.frame_image()            # the WGSL renderer, headless
     diff = np.abs(pixels - pixels[0, 0])

@@ -229,14 +229,11 @@ Write a `CustomSDF`. It needs no change to the package:
 ```python
 import numpy as np
 from fluidform import CustomSDF, Scene
+from fluidform.formula import length, max, vec3
 
 
 class Lens(CustomSDF):
     """Two spheres of radius k[0] whose centres are k[1] apart, intersected."""
-    WGSL = """
-    let d1 = length(p - vec3<f32>(0.0, 0.0, k[1] * 0.5)) - k[0];
-    let d2 = length(p + vec3<f32>(0.0, 0.0, k[1] * 0.5)) - k[0];
-    return max(d1, d2);"""
 
     def __init__(self, radius, spacing, **kw):
         super().__init__(**kw)
@@ -245,11 +242,9 @@ class Lens(CustomSDF):
     def sdf_params(self):
         return (self.radius, self.spacing)
 
-    def sdf_numpy(self, p, k):
-        off = np.array([0.0, 0.0, k[1] * 0.5])
-        a = np.linalg.norm(p - off, axis=1) - k[0]
-        b = np.linalg.norm(p + off, axis=1) - k[0]
-        return np.maximum(a, b)
+    def sdf_formula(self, p, k):
+        off = vec3(0.0, 0.0, k[1] * 0.5)
+        return max(length(p - off) - k[0], length(p + off) - k[0])
 
     def sdf_bounds(self):
         r = self.radius
@@ -262,7 +257,7 @@ scene = Scene(objects=[lens])
 scene.start()
 ```
 
-In the WGSL body, `p` is the point in the object's own frame and `k` is the tuple from `sdf_params()`. The body is pasted into a function whose arguments are `p` and `b`, so do not declare a local called `b`. See [Custom SDFs](Custom-SDFs.md).
+`sdf_formula` is the shape's formula, written once with the functions of `fluidform.formula`. It runs on NumPy arrays for the CPU and is traced into WGSL for the GPU. `p` is the point in the object's own frame and `k` is the tuple from `sdf_params()`. A formula can also be given as a WGSL string plus a NumPy method. See [Custom SDFs](Custom-SDFs.md).
 
 ### Inside the library
 
@@ -272,12 +267,11 @@ A built-in primitive touches these places. `Torus` is a short one to copy; searc
 |---|---|---|
 | 1 | `fluidform/primitives.py` | The class. Store the constructor arguments as attributes and give `aabb_hint()`. |
 | 2 | `fluidform/ir/nodes.py` | A frozen dataclass node with its `PARAMS`. Export it from `fluidform/ir/__init__.py`. |
-| 3 | `fluidform/ir/numpy_eval.py` | The formula in NumPy, registered in `_EVAL`. |
-| 4 | `fluidform/ir/wgsl_emit.py` | The formula as a WGSL helper function, registered in `_PRIMITIVE`. |
-| 5 | `fluidform/ir/analysis.py` | The bounding box, and the Lipschitz constant if the formula is not an exact distance. |
-| 6 | `fluidform/ir/from_objects.py` | A line in `_builders()` that maps the class to the node. |
-| 7 | `fluidform/__init__.py` | The name in the export table. |
-| 8 | `fluidform/scene_io.py` | Optional. An entry in `_PRIMITIVE_ATTRS` and in the constructor table so that scene files and undo can hold it. |
-| 9 | `Tests/` | A test that compares NumPy with WGSL and checks the bounds. `Tests/test_sdf_ir_nodes.py` is the pattern. Register a new file in `SUITES`. |
+| 3 | `fluidform/ir/formulas.py` | The formula, once: a Python function decorated `@leaf(n.Torus, "ir_sd_torus")`, written with the names from `fluidform/ir/formula.py` (`length`, `max`, `select`, `vec2`, ...). |
+| 4 | `fluidform/ir/analysis.py` | The bounding box, and the Lipschitz constant if the formula is not an exact distance. |
+| 5 | `fluidform/ir/from_objects.py` | A line in `_builders()` that maps the class to the node. |
+| 6 | `fluidform/__init__.py` | The name in the export table. |
+| 7 | `fluidform/scene_io.py` | Optional. An entry in `_PRIMITIVE_ATTRS` and in the constructor table so that scene files and undo can hold it. |
+| 8 | `Tests/` | A case in `CASES` in `Tests/test_formula.py` (it fails until every formula has one), and a test of the bounds. `Tests/test_sdf_ir_nodes.py` is the pattern. Register a new file in `SUITES`. |
 
-Keep the NumPy and WGSL formulas line for line the same. The formula must never report a distance larger than the true one, or rays step through the surface.
+The one function in step 3 runs on NumPy arrays as the CPU evaluator and is traced into the WGSL function the GPU calls, so the two cannot drift apart. A branch on the point is `select(if_false, if_true, condition)`; a Python `if` on a point raises an error that says so. The formula must never report a distance larger than the true one, or rays step through the surface.

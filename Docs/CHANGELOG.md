@@ -23,6 +23,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
   whole point array (48 bytes a sample, 6 GB at 512³) before evaluating it in chunks. Each chunk now makes
   its own points. The values are the same to the last bit; peak memory for a 240³ sample fell from 1,055
   to 198 MiB.
+- **CI: pull requests no longer wait on the Windows software rasteriser.** The Direct3D 12 (WARP) job took
+  1 h 45 min to 2 h 20 min a run and timed a suite out at random; on a pull request it now stops after the
+  adapter and grid checks, and runs in full on pushes to `main`, weekly and on demand. The `advanced_renders`
+  suite, which checks how the six advanced examples stage their renders, built every example twice and
+  printed the manifold's fatigue report each time; it builds each once and skips the report (about half the
+  time; what is left is the manifold's routing).
 - **Threaded NumPy sampling without a GPU.** Large CPU evaluations (`sample_grid` and `sample_points` on
   NumPy, so the grid bake, meshing, printability and the voxeliser without an adapter; the detail bake;
   `GeometryObject.evaluate`; the production check's fallback) run in 256k-point chunks on a pool of
@@ -31,6 +37,30 @@ Most recent work at the top. Dates are approximate (derived from git log).
   on 2M points and on 256^3 grids of complex scenes, with lower peak memory, and bitwise the same result.
   Inputs under 512k points run as before. A scene holding a `CustomSDF` stays on one thread unless the class
   sets `THREAD_SAFE = True` (its `sdf_numpy` is user code that may keep state).
+- **Tests say when they did not run.** A suite that can do nothing without a wgpu adapter now exits 77 and
+  `Tests/run_tests.py` reports it as SKIP; a suite that leaves some checks out prints a `[SKIP]` line for each
+  and is reported as PASS with the count. Before, both counted as plain passes: with no adapter twelve suites
+  passed having checked nothing. `--no-skips` fails a run on either (`--allow-skip NAME` exempts a suite), and
+  the CI jobs that have an adapter use it. A new `no-gpu` job in `ci.yml` runs the per-PR suites with no
+  adapter, which no job did before; `FLUIDFORM_NO_GPU=1` hides the adapter on a machine that has one. Thirteen
+  suites are tagged `needs_gpu` (the tag was documented and passed to CI, but no suite carried it); the unused
+  `macos` and `timing` tags are gone.
+- **Fixed without a GPU adapter:** `Scene.precompile()` raised instead of doing nothing, which stopped the
+  whole STL/3MF export suite at its first call. Six suites that failed there now pass: `export`,
+  `issue99_grid_edit_export`, `issue89_references_render` and `controls_panel` (their render checks are
+  skipped and counted), `light_env` (its guard tested that wgpu imports, not that it finds an adapter) and
+  `coral_vent` (S7's NumPy branch asked for more surface samples than its 200,000 points can give).
+- **The heat exchanger is the same part on both backends.** Its closed-cell and island scans used 0.3 mm
+  spacing on NumPy and 0.2 / 0.25 mm on the GPU, so the plugs and erasers differed and the NumPy part kept two
+  islands that the suite's S9 check rejects. Both backends now scan at the finer spacing (the suite takes
+  about 3.5 min without an adapter).
+- **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
+  template (the same text), and models over a million vertices and triangles are deflated on a
+  thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
+  (`zipfile` can't take pre-compressed data). The file holds the same text, is the same size to
+  within a few hundred bytes, and small models give the same bytes as before. STL from
+  `MarchingCubes` is written in chunks on a few threads, byte for byte what trimesh wrote, without
+  trimesh's cache hashing the whole mesh first.
 - **Fixed: `PrintabilityAnalyser(resolution=)` was ignored.** Every value gave the same 64-cell grid. It now
   sets the grid (64 is still the default, so default results are unchanged; a value under 4 or not an integer
   raises). The analyser also samples the scene as rendered, so a part that was offset or shelled on the grid
@@ -72,13 +102,6 @@ Most recent work at the top. Dates are approximate (derived from git log).
   NumPy and ±1e-8 in the GPU's float32, and marching cubes cut the two differently (8,332 triangles apart on
   the micromixer at 0.1 mm). Such a sample now counts as outside on both, and the sample planes sit half a
   step off round coordinates.
-- **Faster mesh export.** 3MF: the model text is formatted with one `%` over a repeated row
-  template (the same text), and models over a million vertices and triangles are deflated on a
-  thread pool in blocks joined into one deflate stream, with the zip entry written by FluidForm
-  (`zipfile` can't take pre-compressed data). The file holds the same text, is the same size to
-  within a few hundred bytes, and small models give the same bytes as before. STL from
-  `MarchingCubes` is written in chunks on a few threads, byte for byte what trimesh wrote, without
-  trimesh's cache hashing the whole mesh first.
 - **Mesh simplification stops after a round that removes under 1%** (`mesh_simplify.simplify`,
   `min_fraction`, was 0.2%). Each round sweeps the whole mesh, so a lattice that barely simplifies at a
   fine tolerance spent most of its time on rounds that removed almost nothing: a 128³ gyroid lattice at
@@ -86,24 +109,66 @@ Most recent work at the top. Dates are approximate (derived from git log).
   4% more triangles. The tolerance guarantee is unchanged (stopping sooner only collapses fewer edges).
   `min_fraction=0.002`, or `with mesh_simplify.stopping(0.002):` round an export, gives the old meshes;
   build records keep the value (`simplify_min_fraction`), and records from before rebuild with 0.002.
+- **`analyse_lattice` is faster and uses less memory.** The strut and pore sizes come from one distance
+  transform per band of radius; each now runs block by block with a halo of the band's reach, on four
+  threads, so memory follows the block and not the grid. A gyroid at `resolution=256`: 168 s to 69 s and a
+  peak of 7.8 GiB to 3.0 GiB (128: 9.3 s to 4.0 s; its peak rises from 1.2 to 1.5 GiB). Every voxel's
+  thickness is what it was.
 - **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
   bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
   `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
   once per candidate direction. On a 256-cell gyroid and Schwarz P lattice the feature-size check goes
   from 60 s to 11 s, and a 50-direction orientation search from 5.4 s to 0.38 s on the CPU (2.6 s to
   1.1 s with a GPU). Results are bitwise identical.
+- **Docs: `ARCHITECTURE.md` and `ROADMAP.md` describe the code as it is.** The last third of
+  `ARCHITECTURE.md` described the pre-0.4 Taichi renderer and said the grid was the unconditional render path;
+  it is replaced by a short section on the baked SDF grid as it works now (off by default, what turns it on,
+  what a rebake discards, which objects are not baked). The physics section described `fluidform/physics/` as
+  planned; it lists the modules. An orphaned table is gone. `ROADMAP.md`'s two sparse-grid phases, which gave
+  a Taichi limitation as the reason not to build one, are replaced by one note with the measured reason.
 - **Optional `edt` extra.** `pip install "fluidform[edt]"` adds the `edt` package (LGPL-3.0-or-later,
   optional only) for the Euclidean distance transforms of `FeatureSizeChecker` and `analyse_lattice`
   (`fluidform/_edt.py`); without it scipy's run as before. With it the lattice feature-size check takes
   2.2 s. `analyse_lattice` gains about 10%: most of its time is the nearest-centre transform, which needs
   scipy's indices. On unit voxels (`analyse_lattice`) the distances are bitwise scipy's; on anisotropic
   voxels they are float32, within about 1e-7 relative.
+- **Mesh simplification is about a third faster, with the same meshes.** A round picks its collapses with one
+  minimum over each vertex's neighbours where it listed every candidate edge's ring, sorts once for the
+  tie-break, and reads the grid by flat index. A million-triangle gyroid at half a cell of tolerance: 13.0 s to
+  8.5 s; the output is bit for bit what it was. Each round can remove only about 15% of the mesh (collapses
+  made together must not touch), which NumPy cannot improve on: more speed needs a compiled kernel.
+- **The mesher warns when the grid is too coarse for the part's walls.** A wall or gap under about 1.5
+  samples across is partly lost by marching cubes. `mesh_scene` and the exporters now log a warning when
+  more than a tenth of the surface is on such walls, with a finer `voxel` to use.
+- **Docs: what an export `tolerance` does and does not bound.** It bounds distance to the sampled grid's
+  surface, not to the formula and not surface area. The manual gives measured area and volume changes
+  against a finer mesh (most of the "area growth" under simplification was the unsimplified coarse mesh
+  measuring thin walls low) and advises a quarter-cell tolerance where area matters.
 - **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
   (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
   being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
   was 1.6x lighter, under the 2x rule), `cold_plate` (a flat version of the heat exchanger's lattice),
   `mechanical_assembly`, `porous_implant` and `scan_to_casting`. `example_ct_vertebra.py` moves to
   `Examples/Features/` as the medical library's demo.
+- **A `CustomSDF` from one Python function.** Define `sdf_formula(self, p, k)` with the functions of the new
+  `fluidform.formula` module (`length`, `max`, `select`, `vec2` ...) and the one function is both forms of
+  the shape: it runs on NumPy arrays for the CPU and is traced into the WGSL the GPU runs, so the two can't
+  disagree. `p` is a vector (`p.x`, `p.xz`), `k` the `sdf_params()` tuple, and each `sdf_inputs()` shape an
+  extra argument (a function from a point to a distance). A choice on the point is `select(f, t, cond)`; a
+  Python `if` there, a NumPy function or `p[:, 0]` raises a `TraceError` that names the class and says what
+  to write. Values that are neither the point nor a parameter (an attribute, a loop count) are baked in, so
+  a Python loop over one unrolls and changing one recompiles. `WGSL` plus `sdf_numpy` still work and are
+  the way to write a loop whose count depends on the point. The manual's Custom SDFs page leads with the
+  new form. `Tests/test_custom_sdf.py` C10 and C11.
+- **Every closed-form SDF node has one definition.** The lattices (the TPMS family, `CurvilinearGyroid`,
+  `GridLattice`), the domain operators (`Twist`, `Shear`, `Bend`, `Tile`, the patterns, `Shell`), the gizmo,
+  the fractal manifold's tree and the value noise are now formulas in `fluidform/ir/formulas.py`: run on
+  NumPy they are the reference evaluator, traced they are the WGSL. About 700 lines of hand-written NumPy
+  and WGSL twins are gone. NumPy results are the same to the last bit, except `Shear` (it was a BLAS
+  `matmul`; now within 1.3e-13 relative), and rendered images are unchanged. NumPy evaluation is 2% faster
+  for lattices, 16% for the operators and about twice as fast for `FractalTree` and `Roughen`; a `Tile` on
+  one infinite axis is 17% slower (2 ms per two million points). Only the nodes that read buffers or loop
+  a run-time number of times keep hand-written rules.
 - **Domain libraries inside the package.** The top-level `fluidform` package is the geometry core;
   `fluidform.medical` and `fluidform.physics` are domain libraries beside it, listed in
   `fluidform/_libraries.py`. Core never imports a library: `import fluidform`, building, sampling and
@@ -116,6 +181,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
   0.5.0 import keeps working (`from fluidform import ScanObject`, `from fluidform.medical import ...`,
   `import fluidform.Physics`). The manual and the API reference group the two under "Libraries"; the
   hook and the rule are documented in Architecture.
+- **Removed: three no-ops kept for old scripts.** `fluidform.init()` (and `fluidform._runtime.ensure_init`),
+  `Scene.set_render_tier()` and `Scene.sync_uniforms()` did nothing since 0.4.0, and the first two warned that
+  they would go. Delete the calls.
+- **Deprecated: `Scene(rt_enabled=...)` and `Scene(cell_lists=...)`.** They have done nothing since 0.4.0 and
+  now raise a `DeprecationWarning` when passed; they will be removed. The examples no longer pass them.
+- The `taichi_step5` suite is named `scene_queries` (`Tests/test_scene_queries.py`): it tests scene queries
+  and the grid bake, and nothing of Taichi.
 
 ### Transparent backgrounds and a procedural studio
 
