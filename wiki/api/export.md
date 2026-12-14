@@ -4,6 +4,8 @@ Meshing, voxelising, printability checks and lattice metrology.
 
 ::: fluidform.marching_cubes.MarchingCubes
 
+::: fluidform.sampled_domain.SampledDomain
+
 ::: fluidform.voxelizer.SceneVoxeliser
 
 ::: fluidform.printability.PrintabilityAnalyser

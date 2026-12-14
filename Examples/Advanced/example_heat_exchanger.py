@@ -928,6 +928,7 @@ class HeatExchangerPart(CustomSDF):
     is scaled by a bound on its gradient), not exact distances."""
     LIPSCHITZ = 1.0
     EXACT = False
+    THREAD_SAFE = True      # sdf_numpy reads only its arguments and the part's fixed settings
 
     def __init__(self, part, d: Design, plugs=(), cutaway=False, section=False, **kw):
         kw.setdefault("name", _PART_NAMES[part])

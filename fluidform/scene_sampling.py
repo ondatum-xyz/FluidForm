@@ -96,7 +96,7 @@ def _grid_values(scene, pts):
 _CHUNK = 1 << 20
 
 
-def _evaluate_points(scene, trees, idx, pts, backend, with_ids, reach=None):
+def _evaluate_points(scene, trees, idx, pts, backend, with_ids, reach=None, rows=None):
     """(distance, ids) of the objects' union at ``pts`` (n, 3): float32 distances
     (1e10 with no objects) and, with ``with_ids``, the index in ``scene.objects`` of the
     object with the lowest value (-1 where none; None without ``with_ids``). ``reach``: an object with a finite
@@ -104,7 +104,10 @@ def _evaluate_points(scene, trees, idx, pts, backend, with_ids, reach=None):
     at the others: for points known to be nearer than ``reach`` to the union.
 
     On NumPy the points are evaluated in chunks on ``cpu_parallel``'s thread pool
-    (bitwise the same result), unless a tree holds user code that hasn't opted in."""
+    (bitwise the same result), unless a tree holds user code that hasn't opted in.
+
+    With ``rows``, ``pts`` is a ``range`` of point numbers and ``rows(r)`` makes the
+    points of a sub-range: each chunk builds its own, so the whole array never exists."""
     evaluate = None
     if backend == "wgsl" or (backend == "auto" and len(pts) >= _WGSL_MIN_SAMPLES):
         try:
@@ -122,13 +125,13 @@ def _evaluate_points(scene, trees, idx, pts, backend, with_ids, reach=None):
         from .ir import numpy_eval
         evaluate = lambda t, q: numpy_eval.evaluate(t, q)
         boxes = _boxes(trees, reach)       # once, not per chunk
-        run = lambda q: _union_at(trees, idx, q, evaluate, with_ids, reach, boxes)
+        run = lambda q: _union_at(trees, idx, q if rows is None else rows(q), evaluate, with_ids, reach, boxes)
         if not with_ids:                    # one output, so no ids array is joined
             d = cpu_parallel.map_rows(lambda q: run(q)[0], pts, cpu_parallel.thread_safe(trees),
                                       serial_chunk=_CHUNK)
             return d, None
         return cpu_parallel.map_rows(run, pts, cpu_parallel.thread_safe(trees), serial_chunk=_CHUNK)
-    return _union_at(trees, idx, pts, evaluate, with_ids, reach, _boxes(trees, reach))
+    return _union_at(trees, idx, pts if rows is None else rows(pts), evaluate, with_ids, reach, _boxes(trees, reach))
 
 
 def _boxes(trees, reach):
@@ -202,14 +205,12 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rend
     total = nx * ny * nz
     o = np.asarray(origin, np.float64)
     st = np.asarray(step, np.float64)
-    pts = None
 
-    def points():
-        nonlocal pts
-        if pts is None:
-            ijk = np.stack(np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nz), indexing="ij"), -1)
-            pts = o + ijk.reshape(-1, 3) * st
-        return pts
+    def rows(r):
+        """The grid points numbered ``r`` (a range; C order, as the result is reshaped)."""
+        i, rem = np.divmod(np.arange(r.start, r.stop), ny * nz)
+        j, k = np.divmod(rem, nz)
+        return o + np.stack([i, j, k], axis=1) * st
 
     if (with_ids or analytic) and trees:
         if _grid_on_gpu(backend, total):
@@ -219,8 +220,9 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rend
             if not with_ids:
                 ids = None
         else:
-            # Chunked inside: in parallel on NumPy, in _CHUNK-point pieces otherwise.
-            d, ids = _evaluate_points(scene, trees, idx, points(), backend, with_ids)
+            # Chunked inside (in parallel on NumPy, in _CHUNK-point pieces otherwise), and each
+            # chunk makes its own points: all of them at once are 48 bytes a sample, 6 GB at 512^3.
+            d, ids = _evaluate_points(scene, trees, idx, range(total), backend, with_ids, rows=rows)
         if not analytic:
             d[:] = 1e10      # only the ids were wanted
         elif beside is not None and with_ids:
@@ -232,7 +234,9 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rend
     if with_ids and ids is None:
         ids = np.full(total, -1, np.int32)
     if use_grid and cache:
-        d = np.minimum(d, _grid_values(scene, points()))
+        for lo in range(0, total, _CHUNK):
+            r = range(lo, min(lo + _CHUNK, total))
+            d[lo:r.stop] = np.minimum(d[lo:r.stop], _grid_values(scene, rows(r)))
     d = d.reshape(nx, ny, nz)
     return (d, ids.reshape(nx, ny, nz)) if with_ids else d
 

@@ -723,6 +723,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "sampled_domain",
+        "file":    "test_sampled_domain.py",
+        "desc":    "SampledDomain: its grid is the exporters' and sdf is sample_grid bit for bit; STL, 3MF and tessellated STEP through one domain sample once and write the same bytes; material groups and meshing blocks are reused; a changed scene, another scene or a different printed_only raises; NumPy sample_grid with points made chunk by chunk equals the whole array",
+        "timeout": 600,
+    },
+    {
         "name":    "issue310_build_record",
         "file":    "test_issue310_build_record.py",
         "desc":    "Issue #310: record=True on every export writes a build record (software and commit, settings, scene, file hashes, mesh stats); verify and rebuild match for STL, multi-material STL, analytic and tessellated STEP (FILE_NAME left out of STEP hashes); a changed file fails verify; a CustomSDF or grid edit makes it not rebuildable, named; record=path; the CLI exit codes; the geometry hash ignores the camera",

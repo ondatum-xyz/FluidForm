@@ -79,6 +79,8 @@ def _sampling_grid(scene, resolution, voxel=None):
 
 def _to_mesh(grid, origin, step):
     """Marching cubes at level 0, back in world space; None if no surface."""
+    if not grid.flags.writeable:      # a SampledDomain's kept samples; skimage wants a writable buffer
+        grid = grid.copy()
     try:
         verts, faces, normals, _ = measure.marching_cubes(grid, level=0.0)
     except ValueError:
@@ -356,18 +358,34 @@ def _material_groups(scene, objects) -> dict:
     return dict(groups)
 
 
-def _group_sampler(scene, groups):
+def _lattice(scene, resolution, voxel, printed_only, domain):
+    """``(origin, step, shape, sample_grid)`` for an export: the domain's grid
+    and kept samples when one is given, otherwise a fresh grid sampled directly.
+    ``sample_grid(origin, step, shape, **kw)`` is ``scene_sampling.sample_grid``
+    on ``scene``."""
+    if domain is None:
+        origin, step, shape = _sampling_grid(scene, resolution, voxel)
+        return origin, step, shape, lambda o, st, shp, **kw: scene_sampling.sample_grid(scene, o, st, shp, **kw)
+    if domain.scene is not scene:
+        raise ValueError("this SampledDomain was sampled from another scene")
+    if bool(printed_only) != domain.printed_only:
+        raise ValueError(f"printed_only={bool(printed_only)} here, but the SampledDomain was made with "
+                         f"printed_only={domain.printed_only}: they must agree")
+    return (*domain.lattice, domain.sample)
+
+
+def _group_sampler(scene, groups, sample_grid):
     """``sample(origin, step, shape)`` for multi-material meshing: each
     group's SDF, the union (minimum) of its objects'. With grid edits pending,
     each group gets the part of the edited grid nearer its objects than any
     other group's (the edits aren't per object, so they're shared out by
     distance: half the gap to the nearest other group's SDF is negative on
-    its side of the bisector)."""
+    its side of the bisector). ``sample_grid``: from ``_lattice``."""
     def sample(origin, step, shape):
-        fields = [scene_sampling.sample_grid(scene, origin, step, shape, only=set(ix)) for ix in groups.values()]
+        fields = [sample_grid(origin, step, shape, only=set(ix)) for ix in groups.values()]
         if not scene.has_grid_edits:
             return fields
-        edited = scene_sampling.sample_grid(scene, origin, step, shape, rendered=True)
+        edited = sample_grid(origin, step, shape, rendered=True)
         out = []
         for k, own in enumerate(fields):
             others = [g for n, g in enumerate(fields) if n != k]
@@ -385,7 +403,7 @@ class MarchingCubes:
         ```
     """
     @staticmethod
-    def mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None):
+    def mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None, domain=None):
         """The Scene's isosurface as a ``trimesh.Trimesh`` (outward normals),
         without writing a file; None if there is no surface in its bounds.
         Same sampling as export_sdf_to_stl, which writes this mesh.
@@ -394,16 +412,19 @@ class MarchingCubes:
         Grids over 256 cells along an axis are meshed in blocks (memory
         follows the block, and blocks no surface reaches are skipped).
         ``tolerance`` (mm) simplifies the mesh: edges collapse while the
-        surface stays within it of the sampled SDF (`mesh_simplify`)."""
+        surface stays within it of the sampled SDF (`mesh_simplify`).
+        ``domain`` (a ``SampledDomain`` of this scene) gives the grid and
+        keeps the samples, so several exports sample once; ``resolution``
+        and ``voxel`` are then the domain's."""
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape = _sampling_grid(scene, resolution, voxel)
-            sample = lambda o, st, shp: [scene_sampling.sample_grid(scene, o, st, shp, rendered=True)]  # noqa: E731
+            origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain)
+            sample = lambda o, st, shp: [sample_grid(o, st, shp, rendered=True)]  # noqa: E731
             return _mesh_fields(sample, 1, origin, step, shape, tolerance)[0]
 
     @staticmethod
     @renamed_argument("filename", "path")
     def export_sdf_to_stl(scene, path, resolution=128, printed_only=False, record=False,
-                          tolerance=None, voxel=None):
+                          tolerance=None, voxel=None, domain=None):
         """Extract an isosurface from the Scene's SDF and save to STL.
 
         Parameters
@@ -426,6 +447,11 @@ class MarchingCubes:
         voxel      : float — sample spacing in mm, instead of ``resolution``
                              (e.g. ``voxel=0.05`` for print resolution). Large
                              grids are meshed in blocks.
+        domain     : SampledDomain — a grid of this scene and the samples
+                             already taken on it (``fluidform.SampledDomain``).
+                             Exports given the same domain sample the scene
+                             once between them. ``resolution`` and ``voxel``
+                             are then the domain's.
 
         Returns
         -------
@@ -438,8 +464,10 @@ class MarchingCubes:
         exported: while any are pending the mesh comes from the baked grid,
         as rendered, rather than the objects (issue #99).
         """
+        if domain is not None:
+            resolution, voxel = domain.resolution, domain.voxel
         log.info(f"[MarchingCubes] Exporting '{path}' at resolution={resolution} …")
-        mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only, tolerance, voxel)
+        mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only, tolerance, voxel, domain)
         if mesh is None:
             log.warning("[MarchingCubes] Nothing exported: no isosurface found at level 0.0.")
             return None
@@ -457,7 +485,7 @@ class MarchingCubes:
     @staticmethod
     @renamed_argument("base_filename", "path")
     def export_multi_material_stl(scene, path, resolution=128, printed_only=False, record=False,
-                                  tolerance=None, voxel=None):
+                                  tolerance=None, voxel=None, domain=None):
         """Export one STL mesh per material in the scene.
 
         Each object's SDF is sampled individually and meshed separately,
@@ -496,11 +524,14 @@ class MarchingCubes:
             return []
 
         groups = _material_groups(scene, objects)
+        if domain is not None:
+            resolution, voxel = domain.resolution, domain.voxel
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape = _sampling_grid(scene, resolution, voxel)
+            origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain)
             log.info(f"[MarchingCubes] Multi-material export: {len(groups)} material group(s), "
                   f"resolution={resolution}")
-            meshes = _mesh_fields(_group_sampler(scene, groups), len(groups), origin, step, shape, tolerance)
+            meshes = _mesh_fields(_group_sampler(scene, groups, sample_grid), len(groups), origin, step, shape,
+                                  tolerance)
             written = []
             for mat_idx, (color_key, mesh) in enumerate(zip(groups, meshes)):
                 if mesh is None:
@@ -523,7 +554,7 @@ class MarchingCubes:
     @staticmethod
     @renamed_argument("filename", "path")
     def export_3mf(scene, path, resolution=128, printed_only=False, record=False,
-                   tolerance=None, voxel=None, z_up=True):
+                   tolerance=None, voxel=None, z_up=True, domain=None):
         """Export the scene as a 3MF file: one mesh object per material
         (objects sharing a colour, rounded to 2 dp, share one), each with its
         colour, in millimetres.
@@ -534,7 +565,7 @@ class MarchingCubes:
 
         Parameters
         ----------
-        scene, path, resolution, printed_only, tolerance, voxel :
+        scene, path, resolution, printed_only, tolerance, voxel, domain :
             as for ``export_sdf_to_stl`` (``path`` e.g. ``"part.3mf"``).
         record : bool or str — also write a build record: True for
                  ``<path>.build.json``, or a path.
@@ -552,9 +583,12 @@ class MarchingCubes:
             log.warning("[MarchingCubes] No objects to export.")
             return None
         groups = _material_groups(scene, objects)
+        if domain is not None:
+            resolution, voxel = domain.resolution, domain.voxel
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape = _sampling_grid(scene, resolution, voxel)
-            meshes = _mesh_fields(_group_sampler(scene, groups), len(groups), origin, step, shape, tolerance)
+            origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain)
+            meshes = _mesh_fields(_group_sampler(scene, groups, sample_grid), len(groups), origin, step, shape,
+                                  tolerance)
         parts = []
         for k, ((color, idx), mesh) in enumerate(zip(groups.items(), meshes)):
             if mesh is None:
