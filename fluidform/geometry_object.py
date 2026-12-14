@@ -327,11 +327,13 @@ class GeometryObject:
     def evaluate(self, points, backend: str = "numpy"):
         """Signed distance at each row of ``points`` (shape (N, 3)), through
         the IR on NumPy (float64) or, with
-        ``backend="wgsl"``, on the GPU through wgpu."""
+        ``backend="wgsl"``, on the GPU through wgpu. On NumPy a large ``points``
+        is evaluated in chunks on a few threads (``fluidform.cpu_parallel``), with
+        the same result bitwise."""
         tree = self.to_ir()
         if backend == "numpy":
-            from .ir import numpy_eval
-            return numpy_eval.evaluate(tree, points)
+            from . import cpu_parallel
+            return cpu_parallel.evaluate(tree, points)
         if backend == "wgsl":
             from .ir import wgsl_run
             return wgsl_run.compile(tree).evaluate(points)
