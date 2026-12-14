@@ -119,7 +119,7 @@ def _raw_grad(f, P, h=1e-3):
 def test_parity():
     print("\nS1  WGSL vs NumPy")
     if not WGSL:
-        print("  (no wgpu adapter: skipped)")
+        print("  [SKIP] no wgpu adapter")
         return
     P = LO - 3.0 + RNG.random((200_000, 3)) * (HI - LO + 6.0)
     a = M.evaluate(P, backend="numpy")

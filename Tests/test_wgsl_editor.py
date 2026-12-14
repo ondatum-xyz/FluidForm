@@ -423,7 +423,7 @@ if __name__ == "__main__":
             raise RuntimeError("no wgpu adapter")
     except Exception as e:
         print(f"  [SKIP] wgpu unavailable ({e})")
-        sys.exit(0)
+        sys.exit(77)   # run_tests.py reports SKIP
     from fluidform.ir import wgsl_scene as W
     test_cuts(wgsl_run, W)
     test_cut_hits(wgsl_run, W)

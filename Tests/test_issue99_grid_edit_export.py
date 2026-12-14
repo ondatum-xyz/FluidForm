@@ -243,6 +243,10 @@ def _ball_scene():
 
 def test_edits_reach_the_renderer():
     print("\n7 Grid edits are drawn, traced and kept by the renderer's own sync")
+    from fluidform.ir import wgsl_run
+    if not wgsl_run.available():
+        print("  [SKIP] 7: no wgpu adapter (the renderer needs one)")
+        return
     def frames(s):
         for _ in range(4):
             s.render()

@@ -435,7 +435,7 @@ def test_example():
             f"bone {r['v_bone']:.1f} cm3, core {100 * r['core_fraction']:.0f}%, model {100 * r['model_fraction']:.0f}%")
     cached = ex.cache_dir() / ex.SAMPLE["name"] / ".complete"
     if not cached.exists():
-        print(f"  skip  the CC0 sample (not in {ex.cache_dir()}; run the example once to fetch it)")
+        print(f"  [SKIP] the CC0 sample (not in {ex.cache_dir()}; run the example once to fetch it)")
         return
     vol = md.read_dicom(ex.sample_series()).crop(*ex.VERTEBRA_ROI)
     _assert(vol.shape == (148, 159, 15) and vol.units == "HU", "the sample's vertebra crop", repr(vol))

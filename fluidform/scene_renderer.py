@@ -2452,8 +2452,13 @@ class Scene:
 
     def precompile(self):
         """Compile the WGSL renderer's shaders now (behind the loading screen
-        in a window) rather than on the first frame. Does nothing once compiled.
+        in a window) rather than on the first frame. Does nothing once compiled,
+        or where there is no wgpu adapter (nothing to compile: geometry, export and
+        the checks run on NumPy there).
         """
+        from .ir import wgsl_run
+        if not wgsl_run.available():
+            return None
         if self._wgsl_view() is not None:
             return self._viewer.precompile()
 

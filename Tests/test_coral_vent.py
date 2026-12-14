@@ -449,7 +449,7 @@ def test_s6_function():
             f"{runs(z)} at z = {z:.2f}")
 
     if BACKEND != "wgsl":
-        print("  SKIP  S6 voxel connectivity needs the GPU (WGSL)")
+        print("  [SKIP] S6 voxel connectivity needs the GPU (WGSL)")
         return
     h = 0.3
     g, lo = _vent_grid(h)
@@ -526,7 +526,8 @@ def test_s7_printable():
     n = 1_500_000 if BACKEND == "wgsl" else 200_000
     surf, bad = _downward_faces(_union, lo, hi, n, rng)
     where = [tuple(np.round(p, 1)) for p in bad[:4]]
-    _assert(len(surf) > 20000 and len(bad) == 0,
+    # 200,000 NumPy samples leave about 14,700 on the surface; 1.5M on the GPU about 110,000.
+    _assert(len(surf) > (20000 if BACKEND == "wgsl" else 10000) and len(bad) == 0,
             "S7 every downward face of the printed solid is >= 45° from horizontal (sampled on the surface)",
             f"{len(bad)} of {len(surf)} surface points, e.g. {where}")
     # Self-check: a flat ceiling planted on the body is caught.
@@ -536,7 +537,7 @@ def test_s7_printable():
     _assert(len(bad2) > 50, "S7 the face check catches a planted flat ceiling", f"{len(bad2)} points")
 
     if BACKEND != "wgsl":
-        print("  SKIP  S7 the layer checks need the GPU (WGSL)")
+        print("  [SKIP] S7 the layer checks need the GPU (WGSL)")
         return
     h = 0.3
     g, glo = _vent_grid(h)

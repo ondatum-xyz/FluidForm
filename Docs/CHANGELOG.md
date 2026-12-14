@@ -6,6 +6,19 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Tests say when they did not run.** A suite that can do nothing without a wgpu adapter now exits 77 and
+  `Tests/run_tests.py` reports it as SKIP; a suite that leaves some checks out prints a `[SKIP]` line for each
+  and is reported as PASS with the count. Before, both counted as plain passes: with no adapter twelve suites
+  passed having checked nothing. `--no-skips` fails a run on either (`--allow-skip NAME` exempts a suite), and
+  the CI jobs that have an adapter use it. A new `no-gpu` job in `ci.yml` runs the per-PR suites with no
+  adapter, which no job did before; `FLUIDFORM_NO_GPU=1` hides the adapter on a machine that has one. Thirteen
+  suites are tagged `needs_gpu` (the tag was documented and passed to CI, but no suite carried it); the unused
+  `macos` and `timing` tags are gone.
+- **Fixed without a GPU adapter:** `Scene.precompile()` raised instead of doing nothing, which stopped the
+  whole STL/3MF export suite at its first call. Six suites that failed there now pass: `export`,
+  `issue99_grid_edit_export`, `issue89_references_render` and `controls_panel` (their render checks are
+  skipped and counted), `light_env` (its guard tested that wgpu imports, not that it finds an adapter) and
+  `coral_vent` (S7's NumPy branch asked for more surface samples than its 200,000 points can give).
 - **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
   bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
   `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
