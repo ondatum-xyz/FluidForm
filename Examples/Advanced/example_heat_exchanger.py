@@ -1530,7 +1530,7 @@ def build_heat_exchanger_scene(*, name="Gyroid Heat Exchanger", res=(1280, 720),
                                shape="box", self_supporting_angle_deg=45.0)
     camera = Camera(pos=(span * 1.12, d.y0 + span * 1.30, span * 2.08), target=(0.0, d.y0 - 10.0, 0.0))
     return Scene(name=name, res=res, camera=camera, build_volume=build_volume, theme=theme,
-                 show_controls=show_controls, objects=objects, rt_enabled=False, headless=headless)
+                 show_controls=show_controls, objects=objects, headless=headless)
 
 
 def render(path, quick=False):

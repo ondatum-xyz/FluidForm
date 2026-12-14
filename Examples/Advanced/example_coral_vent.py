@@ -988,7 +988,7 @@ def build_vent_scene(*, res=(1280, 720), show_controls=False, headless=False, th
     # as well as the lengthwise section below it.
     camera = Camera(pos=(0.95 * LENGTH, 1.35 * LENGTH, 1.5 * LENGTH), target=(0.0, 0.42 * LENGTH, 0.0))
     scene = Scene(name="Coral Injector", res=res, camera=camera, build_volume=build_volume, theme=theme,
-                  show_controls=show_controls, objects=objs, rt_enabled=False, headless=headless)
+                  show_controls=show_controls, objects=objs, headless=headless)
     if not sections:
         scene.slices[0].data = (0.0, 0.0, 1.0, section_z(sec))   # keep z <= the channel row
         scene.slices[0].state = 1
@@ -1021,7 +1021,7 @@ def render(path, quick=False, samples=None):
     c = (-cy * math.sin(a), cy * math.cos(a), 0.0)
     camera = Camera(pos=(c[0] + 0.64 * LENGTH, c[1] + 0.47 * LENGTH, 1.32 * LENGTH), target=c)
     scene = Scene(name="Coral Injector", res=res, camera=camera, objects=objs, headless=True,
-                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False, rt_enabled=False)
+                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False)
     scene.show_bbox = False
     scene.show_floor = False
     scene.slices[0].data = (0.0, 0.0, 1.0, section_z(sec))   # keep z <= the channel row

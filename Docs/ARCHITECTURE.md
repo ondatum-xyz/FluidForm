@@ -246,8 +246,7 @@ Scene.render() / show() / pick_object_at() / render_image()
 ```
 
 - One render mode: a progressive path tracer (a cheap preview while the camera moves). `Scene(rt_enabled=...)`
-  and `Scene(backend="wgsl")` are accepted for old scripts and ignored; `backend="taichi"` raises.
-  `set_render_tier` and `fluidform.init()` are deprecated no-ops that warn (removed in the next release).
+  is ignored and warns (to be removed); `Scene(backend="wgsl")` is accepted and ignored; `backend="taichi"` raises.
 - `Scene.render_image(samples, camera, seed, bounces)` path-traces to a float image on a headless scene; the
   same seed repeats the image. A window needs wgpu with an adapter, rendercanvas and glfw; a headless scene needs
   wgpu only when it renders (building, exporting and voxelising it need none).

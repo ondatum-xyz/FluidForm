@@ -1,22 +1,7 @@
-"""Runtime set-up: logging, and the deprecated Taichi initialisation.
-
-FluidForm's geometry no longer uses Taichi: :func:`init` and :func:`ensure_init`
-do nothing and stay importable for one release (0.4.x).
-"""
+"""Runtime set-up: logging."""
 import logging
-import warnings
 
 log = logging.getLogger("fluidform")
-
-
-def init(**kwargs):
-    """Deprecated: does nothing. FluidForm no longer uses Taichi."""
-    warnings.warn("FluidForm no longer uses Taichi; init() does nothing and will be removed",
-                  DeprecationWarning, stacklevel=2)
-
-
-def ensure_init():
-    """Deprecated no-op (FluidForm's geometry needs no runtime initialisation)."""
 
 
 def enable_console_logging(level=logging.INFO):

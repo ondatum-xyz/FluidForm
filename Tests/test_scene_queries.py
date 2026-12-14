@@ -1,5 +1,5 @@
 """
-test_taichi_step5.py — scene queries and the grid bake without Taichi kernels
+test_scene_queries.py — scene queries and the grid bake without Taichi kernels
 (step 5 of Docs/plans/after_0.2.0.md).
 
   1  ``closest_point`` / ``surface_normal`` on a scene of IR objects: the signed distance,
@@ -9,8 +9,8 @@ test_taichi_step5.py — scene queries and the grid bake without Taichi kernels
   4  ``overhang_ramp``: the three regions, and the weights, on NumPy
 
 Usage:
-    python Tests/test_taichi_step5.py
-    python -m pytest Tests/test_taichi_step5.py -v
+    python Tests/test_scene_queries.py
+    python -m pytest Tests/test_scene_queries.py -v
 """
 import os
 import sys

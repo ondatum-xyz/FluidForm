@@ -1153,7 +1153,7 @@ def _camera(d):
 def build_scene(*, res=(1280, 720), headless=False, show_controls=False):
     objs, d = build_objects()
     return Scene(name="Multilamination Micromixer", res=res, camera=_camera(d), objects=objs,
-                 show_controls=show_controls, rt_enabled=False, headless=headless)
+                 show_controls=show_controls, headless=headless)
 
 
 def render(path, quick=False):

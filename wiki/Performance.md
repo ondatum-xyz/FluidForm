@@ -106,7 +106,7 @@ The detail bake evaluates the objects at every fine sample of the near-surface c
 
 ### `cell_lists`
 
-`Scene(cell_lists=True)` is accepted and has no effect. It belonged to an earlier renderer. The per-tile and per-ray lists described above replace it and are always on.
+`Scene(cell_lists=True)` has no effect and raises a `DeprecationWarning`; it will be removed. It belonged to an earlier renderer. The per-tile and per-ray lists described above replace it and are always on.
 
 ## Resolution and samples
 

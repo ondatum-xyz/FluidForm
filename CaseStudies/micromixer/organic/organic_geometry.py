@@ -465,7 +465,7 @@ def build_scene(*, res=(1280, 720), headless=False, show_controls=False):
     cx = 0.5 * (x_lo + L)
     cam = Camera(pos=(cx - 2.0, 7.5, 9.0), target=(cx, 0.0, 0.0))
     return Scene(name="Organic Micromixer", res=res, camera=cam, objects=objs, show_controls=show_controls,
-                 rt_enabled=False, headless=headless)
+                 headless=headless)
 
 
 if __name__ == "__main__":
