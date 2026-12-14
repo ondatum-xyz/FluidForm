@@ -182,18 +182,20 @@ def simplify(vertices, faces, tolerance, distance=None, max_rounds=60, max_turn_
         n_off, n_val = _csr(np.concatenate([eu, ev]), np.concatenate([ev, eu]), n)
 
         # Independent set. Collapse A changes the triangles round its ends, whose
-        # corners are its ring (the ends' neighbours); two collapses can go ahead
-        # together when neither's ends lie in the other's ring. Luby's rule with
-        # the cost as priority, a few passes so the set is nearly maximal.
+        # corners are its ring (the ends and their neighbours); two collapses can go
+        # ahead together when neither's ends lie in the other's ring, which is to say
+        # no end of one is an end of the other or next to one. Luby's rule with the
+        # cost as priority, a few passes so the set is nearly maximal: a candidate
+        # wins a pass when it has the lowest priority of all those with an end at or
+        # next to its own ends, which takes one minimum over each vertex's
+        # neighbours and no list of every candidate's ring.
         # Ties (flat regions all cost 0) break in a seeded random order: by index
         # they'd form a gradient with almost no local minima.
         tie = np.random.default_rng(_round).permutation(len(cu))
         prio = np.empty(len(cu), np.int64)
-        prio[np.lexsort((tie, cost))] = np.arange(len(cu))
-        o_u, r_u = _gather(n_off, n_val, cu)
-        o_v, r_v = _gather(n_off, n_val, cv)
-        r_owner = np.concatenate([o_u, o_v, np.arange(len(cu)), np.arange(len(cu))])
-        ring = np.concatenate([r_u, r_v, cu, cv])
+        shuffled = np.empty(len(cu), np.int64)     # candidates in the order of their tie number
+        shuffled[tie] = np.arange(len(cu))
+        prio[shuffled[np.argsort(cost[shuffled], kind="stable")]] = np.arange(len(cu))   # by cost, then tie
         f_off, f_val = _csr(f.ravel(), np.repeat(np.arange(len(f)), 3), n)
 
         def valid(cu, cv, p):
@@ -229,43 +231,32 @@ def simplify(vertices, faces, tolerance, distance=None, max_rounds=60, max_turn_
                 good &= np.bincount(who[far], minlength=len(cu)) == 0
             return good
 
+        has_nbr = np.flatnonzero(n_off[1:] > n_off[:-1])
         live = np.ones(len(cu), bool)
         chosen = np.zeros(len(cu), bool)
-        used = np.zeros(n, bool)                   # in a chosen collapse's ring
-        ends_taken = np.zeros(n, bool)             # an end of a chosen collapse
-        in_ring = np.full(n, big)
-        as_end = np.full(n, big)
+        used = np.zeros(n, bool)                   # an end of a chosen collapse, or next to one
+        best = np.full(n, big)
         for _pass in range(8):
-            # A candidate drops out when a chosen collapse's ends are in its ring,
-            # or its own ends are in a chosen collapse's ring.
+            # A candidate drops out when one of its ends is in a chosen collapse's ring.
             if _pass:
-                blocked = np.bincount(r_owner[ends_taken[ring]], minlength=len(cu)) > 0
-                live &= ~blocked & ~used[cu] & ~used[cv]
-                keep = live[r_owner]
-                r_owner, ring = r_owner[keep], ring[keep]
+                live &= ~used[cu] & ~used[cv]
             lv = np.flatnonzero(live)
             if len(lv) == 0:
                 break
-            in_ring.fill(big)                      # lowest live candidate whose ring holds the vertex
-            np.minimum.at(in_ring, ring, prio[r_owner])
-            as_end.fill(big)                       # lowest live candidate with the vertex as an end
-            np.minimum.at(as_end, cu[lv], prio[lv])
-            np.minimum.at(as_end, cv[lv], prio[lv])
-            win = np.zeros(len(cu), bool)
-            win[lv] = (in_ring[cu[lv]] >= prio[lv]) & (in_ring[cv[lv]] >= prio[lv])
-            beaten = as_end[ring] < prio[r_owner]
-            win &= np.bincount(r_owner[beaten], minlength=len(cu)) == 0
-            w = np.flatnonzero(win)
+            best.fill(big)                         # lowest live candidate with the vertex as an end ...
+            np.minimum.at(best, cu[lv], prio[lv])
+            np.minimum.at(best, cv[lv], prio[lv])
+            near = best.copy()                     # ... or with a neighbour of the vertex as an end
+            near[has_nbr] = np.minimum(best[has_nbr], np.minimum.reduceat(best[n_val], n_off[has_nbr]))
+            w = lv[(near[cu[lv]] >= prio[lv]) & (near[cv[lv]] >= prio[lv])]
             if len(w) == 0:
                 break
             live[w] = False                        # tried: kept if valid, dropped if not
             w = w[valid(cu[w], cv[w], p[w])]
             chosen[w] = True
-            mark = np.zeros(len(cu), bool)
-            mark[w] = True
-            used[ring[mark[r_owner]]] = True
-            ends_taken[cu[w]] = True
-            ends_taken[cv[w]] = True
+            ends = np.concatenate([cu[w], cv[w]])
+            used[ends] = True
+            used[_gather(n_off, n_val, ends)[1]] = True
         g = np.flatnonzero(chosen)
         if len(g) == 0:
             break
