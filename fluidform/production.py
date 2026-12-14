@@ -224,16 +224,14 @@ def _quat_from_matrix(R):
 
 
 def _evaluate(tree, pts):
-    from .ir import numpy_eval, wgsl_run
+    from . import cpu_parallel
+    from .ir import wgsl_run
     if wgsl_run.available():
         try:
             return np.asarray(wgsl_run.compile(tree).evaluate(pts), np.float64)
         except Exception as e:   # a tree the GPU path can't take: NumPy is exact, only slower
             log.info(f"[FluidForm] production check on NumPy ({e})")
-    out = np.empty(len(pts))
-    for s in range(0, len(pts), 1 << 20):
-        out[s:s + (1 << 20)] = numpy_eval.evaluate(tree, pts[s:s + (1 << 20)])
-    return out
+    return np.asarray(cpu_parallel.evaluate(tree, pts), np.float64)
 
 
 def _regions(mask, kind, cell, report_pts, scale):
