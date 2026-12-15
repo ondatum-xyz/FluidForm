@@ -353,7 +353,7 @@ def main() -> int:
             print(f"  - {f}")
         return 1
     else:
-        print(f"All 9 tests passed.")
+        print("All 9 tests passed.")
         return 0
 
 

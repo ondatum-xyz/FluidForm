@@ -443,7 +443,7 @@ class Viewer:
         if cw is not None:
             cw._force = True
 
-    def _view_check(self, now, cam):
+    def _view_check(self, now):
         """Whether to compare the view (materials, lights, editor state; all plain Python
         state on the scene) this frame: at once after a panel edit, a key press, a pick or
         ``scene._view_dirty``, else every VIEW_POLL_S (a script's edits)."""
@@ -481,7 +481,7 @@ class Viewer:
             else:
                 cam._zoom(-wheel * WHEEL_ZOOM)
                 cam.is_moving = True
-        self.sync.update(**self._view_check(now, cam))
+        self.sync.update(**self._view_check(now))
         if sc.fluid_systems and not sc.fluid_paused and dt > 0:
             # Scene.render's step: dt clamped to 1/30 s against slow frames, times the speed
             step = min(dt, 1.0 / 30.0) * sc.fluid_speed

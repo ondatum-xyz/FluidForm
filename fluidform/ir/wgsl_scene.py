@@ -554,7 +554,7 @@ class SceneLayout:
 
 # --- WGSL ------------------------------------------------------------------
 
-def _chain_guard(chain, gi) -> list[str]:
+def _chain_guard(chain) -> list[str]:
     """Per-point guard for twists about different axes: carry the point and the
     step's radius through the stack, outermost first. Each twist stretches a
     ball of radius rho about q by at most (a + sqrt(a^2 + 4)) / 2, a = |k| (r + rho),
@@ -569,7 +569,7 @@ def _chain_guard(chain, gi) -> list[str]:
         q = ["r.x", "r.y", "r.z"]
         q[u] = f"cs * r.{a[u]} - sn * r.{a[v]}"
         q[v] = f"sn * r.{a[u]} + cs * r.{a[v]}"
-        out += [f"        {{",
+        out += ["        {",
                 f"            let c = vec3<f32>(P[b + {o + 1}u], P[b + {o + 2}u], P[b + {o + 3}u]);",
                 "            let r = q - c;",
                 f"            let w = abs(P[b + {o}u]) * (sqrt({r2}) + rho);",
@@ -607,7 +607,7 @@ def _group_fn(g: Group) -> str:
             "        d = outside;",
         ]
         if g.twist_point and not same_axis:
-            body += ["    } else {"] + _chain_guard(analysis.warp_chain(g.tree), g.n_params)
+            body += ["    } else {"] + _chain_guard(analysis.warp_chain(g.tree))
             body += ["    }"]
         elif g.twist_point:
             body += [

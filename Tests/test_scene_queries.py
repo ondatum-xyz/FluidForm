@@ -21,7 +21,7 @@ import numpy as np
 
 from fluidform import scene_sampling
 from fluidform.primitives import Box, Sphere
-from fluidform.scene_renderer import (OVERHANG_NEAR, OVERHANG_OK, OVERHANG_OVER, Scene,
+from fluidform.scene_renderer import (OVERHANG_OK, OVERHANG_OVER, Scene,
                                       overhang_ramp)
 
 PASS = "\033[32mPASS\033[0m"

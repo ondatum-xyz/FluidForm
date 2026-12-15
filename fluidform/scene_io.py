@@ -55,10 +55,6 @@ def _vec_to_list(v) -> list:
     return [float(x) for x in v]
 
 
-def _list_to_vec(lst: list) -> Vec:
-    return Vec(lst)
-
-
 def _extract_material(mat) -> Dict[str, Any]:
     """Serialise a Material to a plain dict."""
     return {

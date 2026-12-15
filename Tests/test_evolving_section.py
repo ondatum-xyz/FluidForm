@@ -77,7 +77,6 @@ Run:
     python Tests/test_evolving_section.py
 """
 
-import math
 import sys
 from pathlib import Path
 
@@ -88,7 +87,7 @@ sys.path.insert(0, str(ROOT / "Examples" / "Basic"))
 import numpy as np
 from scipy import ndimage
 
-from fluidform.evolving_section import (ChainSection, DiscSplittingSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
+from fluidform.evolving_section import (ChainSection, DiscSplittingSection, EvolvingSection, MazeSection, SectionStrip,
                                        SplittingSection, _BandMixin)
 import example_coral_cores as cc
 

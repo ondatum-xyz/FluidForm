@@ -47,7 +47,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from .fea import FEAResult, solve, voxelise, _distance
-from .loads import FixedSupport, Force, LoadCase, ScaledLoads, VoxelGrid, region_distance
+from .loads import LoadCase, ScaledLoads, VoxelGrid, region_distance
 from .materials import MechanicalMaterial, PLA
 
 log = logging.getLogger(__name__)

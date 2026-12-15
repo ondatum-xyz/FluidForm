@@ -49,8 +49,6 @@ _CACHED_FRACTION = 0.35
 # the step actually finishes — an estimate that runs long parks short of full.
 _STEP_CAP = 0.92
 
-TIMINGS_FILE = "fluidform_boot_timings.json"
-
 
 def _c8(c, a=1.0):
     return tuple(int(round(v * 255)) for v in c[:3]) + (int(round(a * 255)),)

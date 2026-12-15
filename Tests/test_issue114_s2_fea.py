@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
 
-from fluidform.physics import (PLA, SS316L, MechanicalMaterial, LoadCase, FixedSupport, Force, Pressure,
+from fluidform.physics import (PLA, SS316L, LoadCase, FixedSupport, Force, Pressure,
                                Gravity, VoxelGrid, analyse, solve)
 from fluidform.physics.fea import elasticity_matrix, hex_stiffness
 from fluidform.primitives import Box

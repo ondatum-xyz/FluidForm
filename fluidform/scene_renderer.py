@@ -9,13 +9,12 @@ import math as _math
 import warnings as _warnings
 
 from ._deprecation import renamed_argument as _renamed_argument
-from .geometry_object import Material, GeometryObject
 from .references import References, _srgb_to_linear
 from .assets.themes import themes
 from .point_cloud import PointCloud
 from .fluid_system import FluidSystem
+from .ir.nodes import FLUID_K
 from .undo_stack import UndoStack
-from .window_title import strip_fps_from_window_titles
 from . import __version__, grid_ops, scene_sampling
 from .grid_store import DETAIL_MAX_BYTES, GridStore
 from .scene_io import (
@@ -657,9 +656,6 @@ class Scene:
             enable_console_logging()
             log.info(_STARTUP_BANNER)
             _announce_version()
-            # GGUI would append the frame rate to the title; the controls
-            # panel already shows it (macOS only; elsewhere it stays).
-            strip_fps_from_window_titles()
         self._viewer = None
         self.backend = self._window_backend(backend)
         # a headless scene's viewer is made on its first render (_wgsl_view)
@@ -745,8 +741,6 @@ class Scene:
         self.active_theme_bbox = Vec(0.8, 0.8, 0.8)
         self.active_theme_slice_in = Vec(1.0, 0.5, 0.0)
         self.active_theme_slice_out = Vec(0.0, 0.5, 1.0)
-        self.active_theme_diffuse = Vec(1.0, 1.0, 1.0)
-        self.active_theme_specular = Vec(1.0, 1.0, 1.0)
 
         # --- Render Mode ---
         # 0 = Standard (cel-shaded, no compile delay)
@@ -833,32 +827,8 @@ class Scene:
         self.overhang_skip = np.zeros(0, np.int32)
 
 
-        # --- Ray Trace Accumulation ---
-        # Each pixel accumulates summed radiance across samples; divided at display time.
-        # Adaptive sampling: Welford online variance + tile-aggregated convergence mask.
-        # rt_m2[i,j]             — running M2 per RGB channel (Welford algorithm).
-        # rt_tile_converged[a,b] — 1 once every pixel in the NxN tile (a,b) has
-        #   settled. Aggregated to tile granularity (rather than per-pixel) so a
-        #   converged tile's pixels stay warp-aligned: a scattered per-pixel mask
-        #   still forces every GPU warp touching a noisy pixel to run the full
-        #   path-trace for its entire lane group, so per-pixel skipping saved
-        #   little real time. Whole tiles converging together let entire warps
-        #   exit early.
-        # rt_tile, _rt_tile_res and _rt_compiled are left from the Taichi
-        # renderer; the WGSL renderer (ir/progressive.py) doesn't read them.
-        self.rt_tile         = 8  # NxN block size for tile-aggregated convergence
-        self._rt_tile_res    = ((res[0] + self.rt_tile - 1) // self.rt_tile,
-                                 (res[1] + self.rt_tile - 1) // self.rt_tile)
-        # Global convergence tracking: rt_converged_count is bumped once per
-        # tile the first time it settles (see _rt_mark_converged), so
-        # checking "has the whole frame converged" is an O(1) scalar
-        # readback instead of a full tile-buffer scan. render() uses
-        # _rt_fully_converged to skip re-sampling/tonemapping work
-        # once nothing left to do would change the displayed image.
+        # --- Ray trace accumulation ---
         self._rt_frame_count = 0   # total samples accumulated (all strides combined)
-        self._rt_compiled    = False  # True after first render_raytrace_sample JIT compile
-        # Variance threshold below which a pixel is considered converged.
-        # Lower = more aggressive early-out; higher = fewer pixels skipped.
 
         # Real-time RT tunables (Apr 2026 perf package).
         # rt_max_bounces : path depth for the still-frame quality pass.  Lowered
@@ -2245,7 +2215,7 @@ class Scene:
         """FluidSystem particle box, inflated by the metaball smooth-union
         reach; a placeholder box with no particles."""
         n = int(obj.count)
-        inflate = float(obj.radius) + 0.35   # radius + smoothing k (0.35)
+        inflate = float(obj.radius) + FLUID_K   # radius + the smooth-union width
         if n > 0:
             pos = np.asarray(obj.positions[:n], np.float64)
             return tuple(pos.min(axis=0) - inflate), tuple(pos.max(axis=0) + inflate)
@@ -2380,8 +2350,6 @@ class Scene:
             self.active_theme_bbox = as_vec(t['bbox_color'], 3)
             self.active_theme_slice_in = as_vec(t['slice_in'], 3)
             self.active_theme_slice_out = as_vec(t['slice_out'], 3)
-            self.active_theme_diffuse = as_vec(t.get('diffuse', [1.0, 1.0, 1.0]), 3)
-            self.active_theme_specular = as_vec(t.get('specular', [1.0, 1.0, 1.0]), 3)
 
             # Skylight: theme-owned so it complements bg_color instead of
             # fighting it. Falls back to the constructor's cool-grey default

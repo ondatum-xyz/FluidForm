@@ -349,7 +349,7 @@ def _mesh_settings(tolerance, voxel) -> dict:
     return out
 
 
-def _material_groups(scene, objects) -> dict:
+def _material_groups(objects) -> dict:
     """Object indices grouped by colour (rounded to 2 dp), in first-seen order."""
     from collections import defaultdict
     groups = defaultdict(list)
@@ -523,7 +523,7 @@ class MarchingCubes:
             log.warning("[MarchingCubes] No objects to export.")
             return []
 
-        groups = _material_groups(scene, objects)
+        groups = _material_groups(objects)
         if domain is not None:
             resolution, voxel = domain.resolution, domain.voxel
         with scene.printed_only() if printed_only else contextlib.nullcontext():
@@ -582,7 +582,7 @@ class MarchingCubes:
         if not objects:
             log.warning("[MarchingCubes] No objects to export.")
             return None
-        groups = _material_groups(scene, objects)
+        groups = _material_groups(objects)
         if domain is not None:
             resolution, voxel = domain.resolution, domain.voxel
         with scene.printed_only() if printed_only else contextlib.nullcontext():

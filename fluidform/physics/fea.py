@@ -423,7 +423,7 @@ _MG_COARSE_SPLU = dict(permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0,
 class _Multigrid:
     """A geometric multigrid V-cycle, used as the conjugate-gradient preconditioner."""
 
-    def __init__(self, sysm: _System, grid: VoxelGrid, stiffness, fixed_nodes, nu):
+    def __init__(self, sysm: _System, grid: VoxelGrid, nu):
         self.levels = [_Level.__new__(_Level)]
         top = self.levels[0]
         top.sys, top.shape, top.node_shape, top.cell = sysm, grid.shape, grid.node_shape, grid.cell
@@ -546,7 +546,7 @@ def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, pr
         # conjugate gradients on the free dofs, preconditioned by a multigrid
         # V-cycle (a direct solve when the grid is too small to coarsen), or the diagonal
         if precondition == "multigrid":   # on a grid too small to coarsen: one direct solve
-            M = _Multigrid(sysm, grid, stiffness, loads.fixed, float(material.poisson_ratio))
+            M = _Multigrid(sysm, grid, float(material.poisson_ratio))
         else:
             M = lambda v: sysm.inv_diag * v      # noqa: E731
         r = f - sysm.apply(u)

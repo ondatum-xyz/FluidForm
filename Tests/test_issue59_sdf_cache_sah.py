@@ -26,7 +26,6 @@ Usage
     python -m pytest Tests/test_issue59_sdf_cache_sah.py -v
 """
 
-import math
 import random
 import sys
 import os
