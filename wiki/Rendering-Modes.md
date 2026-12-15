@@ -233,7 +233,7 @@ scene.set_studio_environment(softboxes=[Softbox(-45, 30, 50, 40, intensity=6.0),
 
 | Argument | Detail |
 |---|---|
-| `preset` | `"product"` (a large key, a strip fill, two rim strips and a top light; the default), `"dramatic"` (a key and a rim on a dark surround) or `"soft"` (broad and bright, almost shadowless). |
+| `preset` | `"product"` (a large key, a strip fill, two rim strips and a top light; the default), `"dramatic"` (a key and a rim on a dark surround) , `"soft"` (broad and bright, almost shadowless) or `"sweep"` (a white sweep: bright surroundings, for glass and clear resin). |
 | `rotation` | Turns the studio about +y, in degrees. |
 | `exposure` | Sets `scene.hdri_exposure`. |
 | `softboxes`, `ceiling`, `horizon`, `floor` | Replace the preset's softboxes and its gradient's radiance straight up, at the horizon and straight down. |
