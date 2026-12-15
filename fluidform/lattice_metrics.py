@@ -337,10 +337,7 @@ def _region_and_sdf(target, region, resolution, margin=0.0):
     else:
         axes = [origin[i] + np.arange(shape[i]) * cell for i in range(3)]
         pts = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
-        sdf = np.empty(len(pts), np.float64)
-        for i in range(0, len(pts), 1 << 20):
-            sdf[i:i + (1 << 20)] = target.evaluate(pts[i:i + (1 << 20)])
-        sdf = sdf.reshape(tuple(shape))
+        sdf = target.evaluate(pts).reshape(tuple(shape))
     return lo, hi, cell, np.asarray(sdf, np.float32), pad
 
 

@@ -630,18 +630,8 @@ def voxelise(parts, resolution: int = 96, cell: Optional[float] = None, padding:
 
 
 def _distance(obj, pts):
-    """Signed distance of ``obj`` at ``pts``: on the GPU when wgpu is there, else NumPy."""
-    from ..ir import numpy_eval, wgsl_run
-    tree = obj.to_ir()
-    if wgsl_run.available():
-        try:
-            return np.asarray(wgsl_run.compile(tree).evaluate(pts), np.float64)
-        except Exception as e:   # a tree the GPU path can't take: NumPy is exact, only slower
-            log.info(f"[FluidForm] voxelising on NumPy ({e})")
-    out = np.empty(len(pts))
-    for s in range(0, len(pts), 1 << 20):
-        out[s:s + (1 << 20)] = numpy_eval.evaluate(tree, pts[s:s + (1 << 20)])
-    return out
+    """Signed distance of ``obj`` at ``pts``, float64: on the GPU when wgpu is there, else NumPy."""
+    return np.asarray(obj.evaluate(pts, backend="auto"), np.float64)
 
 
 def analyse(parts, case, material: Optional[MechanicalMaterial] = None, resolution: int = 96,

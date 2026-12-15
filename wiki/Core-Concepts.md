@@ -250,6 +250,7 @@ print(part.sample((5.0, 0.0, 0.0)))      # one point: 2.0
 |---|---|
 | `obj.evaluate(points)` | `(N,)` array of distances for an `(N, 3)` array of points |
 | `obj.evaluate(points, backend="wgsl")` | The same, computed on the GPU through wgpu in single precision |
+| `obj.evaluate(points, backend="auto")` | On the GPU when there is an adapter, else on NumPy |
 | `obj.sample(p)` | A `float` for one point, or an array for an `(N, 3)` array |
 
 Some distances are exact and some are bounds. A sphere or a box returns the true distance. After a boolean, a warp or a blend, the value still has the right sign and is zero on the surface, but away from the surface it can differ from the true distance.

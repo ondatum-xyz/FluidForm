@@ -327,17 +327,12 @@ class GeometryObject:
     def evaluate(self, points, backend: str = "numpy"):
         """Signed distance at each row of ``points`` (shape (N, 3)), through
         the IR on NumPy (float64) or, with
-        ``backend="wgsl"``, on the GPU through wgpu. On NumPy a large ``points``
+        ``backend="wgsl"``, on the GPU through wgpu (float32). ``backend="auto"``
+        uses the GPU when there is an adapter and NumPy otherwise (or when the GPU
+        can't compile the shape). On NumPy a large ``points``
         is evaluated in chunks on a few threads (``fluidform.cpu_parallel``), with
         the same result bitwise."""
-        tree = self.to_ir()
-        if backend == "numpy":
-            from . import cpu_parallel
-            return cpu_parallel.evaluate(tree, points)
-        if backend == "wgsl":
-            from .ir import wgsl_run
-            return wgsl_run.compile(tree).evaluate(points)
-        raise ValueError(f"backend must be 'numpy' or 'wgsl', got {backend!r}")
+        return evaluate_tree(self.to_ir(), points, backend)
 
     def _ir_state(self):
         """(native, ops) for the SDF as composed right now: ``native`` is an
@@ -906,3 +901,22 @@ def _displace_frame(axis, angle_deg):
     t = math.radians(angle_deg)
     x, y = math.cos(t) * x + math.sin(t) * y, -math.sin(t) * x + math.cos(t) * y
     return np.stack([x, y, z])
+
+
+def evaluate_tree(tree, points, backend: str = "numpy"):
+    """``GeometryObject.evaluate`` for an IR tree: "numpy", "wgsl" or "auto"."""
+    if backend == "auto":
+        from .ir import wgsl_run
+        if wgsl_run.available():
+            try:
+                return wgsl_run.compile(tree).evaluate(points)
+            except Exception as e:   # a tree the GPU path can't take: NumPy is exact, only slower
+                log.info(f"[FluidForm] evaluating on NumPy ({e})")
+        backend = "numpy"
+    if backend == "numpy":
+        from . import cpu_parallel
+        return cpu_parallel.evaluate(tree, points)
+    if backend == "wgsl":
+        from .ir import wgsl_run
+        return wgsl_run.compile(tree).evaluate(points)
+    raise ValueError(f"backend must be 'numpy', 'wgsl' or 'auto', got {backend!r}")

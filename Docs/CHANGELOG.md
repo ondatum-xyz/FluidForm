@@ -6,6 +6,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`evaluate(points, backend="auto")`.** On the GPU when there is an adapter (and the shape compiles
+  there), else on NumPy. The FEA voxeliser, the production check and the advanced examples used their own
+  copies of that choice and now use this; the FEA voxeliser's NumPy fallback runs on the thread pool, with
+  the same distances bitwise.
 - **Example: a generative engine bracket** (`Examples/Advanced/example_generative_bracket.py`, suite
   `example_generative_bracket`). This is the Ti-6Al-4V bracket from GE's 2013 jet-engine bracket challenge:
   four 0.375 in bolts, a clevis for a 0.75 in pin, and the challenge's four load cases. It is

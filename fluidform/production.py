@@ -28,13 +28,11 @@ cells across the smallest limit, up to ``max_cells`` along each side.
 """
 from __future__ import annotations
 
-import logging
 import math
 from dataclasses import dataclass, field
 
 import numpy as np
 
-log = logging.getLogger(__name__)
 
 __all__ = ["ProductionReport", "Violation", "check_production", "optimise_for_production",
            "ProductionOptimisation", "Change", "TINTS"]
@@ -223,17 +221,6 @@ def _quat_from_matrix(R):
     return (float(x), float(y), float(z), float(w))
 
 
-def _evaluate(tree, pts):
-    from . import cpu_parallel
-    from .ir import wgsl_run
-    if wgsl_run.available():
-        try:
-            return np.asarray(wgsl_run.compile(tree).evaluate(pts), np.float64)
-        except Exception as e:   # a tree the GPU path can't take: NumPy is exact, only slower
-            log.info(f"[FluidForm] production check on NumPy ({e})")
-    return np.asarray(cpu_parallel.evaluate(tree, pts), np.float64)
-
-
 def _regions(mask, kind, report_pts, scale):
     """A Violation for ``mask`` (None when nothing big enough is left), and the mask
     without its specks."""
@@ -316,7 +303,8 @@ def _check_tree(tree, finish, cell=None, max_cells=160, name="the part", keep=Fa
     t = lo[None, :] + np.arange(n)[:, None] * h
     fpts = np.stack(np.meshgrid(t[:, 0], t[:, 1], t[:, 2], indexing="ij"), axis=-1)
     wpts = _apply(axes.T, fpts)
-    d = _evaluate(tree, wpts.reshape(-1, 3)).reshape(n, n, n)
+    from .geometry_object import evaluate_tree
+    d = np.asarray(evaluate_tree(tree, wpts.reshape(-1, 3), "auto"), np.float64).reshape(n, n, n)
     solid = d < 0.0
     if origin_from_part and solid.any():
         ks = np.nonzero(solid.any(axis=(0, 1)))[0]
