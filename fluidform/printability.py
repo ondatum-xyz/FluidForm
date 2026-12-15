@@ -214,7 +214,7 @@ class PrintabilityAnalyser:
         self._state = state
         self._angle = np.where(over, excess, f32(0.0)).astype(f32)
 
-    def _sample_sdf(self, scene, bd):
+    def _sample_sdf(self, scene):
         """The scene's SDF at the grid's cell centres, into ``self._sdf``: the
         field as rendered, which is the objects' union unless grid edits are
         pending (then the edited grid)."""
@@ -323,7 +323,7 @@ class PrintabilityAnalyser:
 
         scene = self._scene
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            self._sample_sdf(scene, bd)
+            self._sample_sdf(scene)
         return self._report(bd, drop_to_bed)
 
     def _report(self, bd, drop_to_bed: bool) -> PrintabilityReport:
@@ -441,7 +441,7 @@ class PrintabilityAnalyser:
         # and classify it for each candidate (as analyse(build_direction=bd,
         # drop_to_bed=True) would, without resampling).
         self._threshold = float(self._bv.self_supporting_angle)
-        self._sample_sdf(self._scene, best_dir)
+        self._sample_sdf(self._scene)
 
         print(f"  [PrintabilityAnalyser] Evaluating {n_candidates} build directions…")
         for idx, d in enumerate(directions):

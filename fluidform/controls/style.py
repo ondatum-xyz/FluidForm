@@ -37,7 +37,6 @@ CONTROL_HOT   = (1.0, 1.0, 1.0, 0.11)
 TRACK         = (1.0, 1.0, 1.0, 0.10)
 SEG_PILL      = (1.0, 1.0, 1.0, 0.13)
 FIELD_BG      = (0.0, 0.0, 0.0, 0.35)
-TOGGLE_OFF_KNOB = MUTED
 
 # --- Motion ---------------------------------------------------------------
 # Critically damped springs (anim.Spring). omega ~ 4.5 / settle-time, so

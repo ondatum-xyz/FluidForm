@@ -50,10 +50,6 @@ def readout(gui, text: str) -> None:
     gui.text(text, color=MUTED)
 
 
-def progress_bar(filled: int, total: int) -> str:
-    """Render a plain ASCII progress bar: ``[====     ]``."""
-    filled = max(0, min(filled, total))
-    return "[" + "=" * filled + " " * (total - filled) + "]"
 
 
 def cycle_button(gui, current_index: int, options: list, prefix: str = "") -> int:

@@ -155,7 +155,7 @@ def test_wgsl_matches_numpy():
     print("5  WGSL lowering = NumPy")
     from fluidform.ir import wgsl_run
     if not wgsl_run.available():
-        print(f"  [SKIP] no wgpu adapter")
+        print("  [SKIP] no wgpu adapter")
         return
     pts = RNG.uniform(-1.5, 1.5, (20_000, 3)).astype(np.float32)
     for t in TPMS:

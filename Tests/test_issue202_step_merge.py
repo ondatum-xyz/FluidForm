@@ -185,7 +185,7 @@ def test_parts():
             _assert("FACE_BOUND" in open(p1).read().replace("FACE_OUTER_BOUND", ""),
                     f"{name}: a face with a hole (FACE_BOUND)")
         if not HAVE_OCP:
-            print(f"  [SKIP] OpenCascade read-back (OCP not installed)")
+            print("  [SKIP] OpenCascade read-back (OCP not installed)")
             continue
         solids, nsh, nf, valid, vol = _occ(p1)
         _assert(solids == 1 and nsh == shells and valid and nf == f1,

@@ -27,7 +27,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fluidform.geometry_object import GeometryObject, Material
-from fluidform.primitives import Box, Sphere
+from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Camera, Scene
 from fluidform.vec import Vec
 

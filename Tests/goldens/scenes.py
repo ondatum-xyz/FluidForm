@@ -22,7 +22,6 @@ Scene callables must be idempotent and side-effect-free at module import
 time (they're called by the test driver, not here).
 """
 
-import math
 from pathlib import Path
 from typing import List, Tuple
 

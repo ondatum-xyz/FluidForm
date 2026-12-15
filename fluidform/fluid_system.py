@@ -5,10 +5,6 @@ from .point_cloud import Count
 # Half-width of the box update() keeps particles in (x and z).
 BOX_HALF = 20.0
 
-# The metaball field (ir.nodes.FluidSet): the smooth-union blend width and the far value.
-SMOOTH_K = 0.35
-BACKGROUND = 2.0
-
 
 class CellGrid:
     """The cells the metaball field bins particles into: ``grid_res`` cells of
@@ -19,7 +15,6 @@ class CellGrid:
         self.grid_res = tuple(int(x) for x in grid_res)
         self.grid_spacing = float(grid_spacing)
         self.origin = tuple(float(x) for x in origin)
-        self.num_cells = self.grid_res[0] * self.grid_res[1] * self.grid_res[2]
 
     def __repr__(self):
         return f"CellGrid({self.grid_res}, spacing {self.grid_spacing}, origin {self.origin})"

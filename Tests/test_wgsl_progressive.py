@@ -30,7 +30,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fluidform.ir import progressive
-from fluidform.ir.wgsl_scene import Environment, Light, Material
+from fluidform.ir.wgsl_scene import Light, Material
 
 _results = []
 

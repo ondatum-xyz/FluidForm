@@ -1053,7 +1053,6 @@ class FingeringSection:
                 for c in range(3):
                     dil = np.maximum(dil, pad[a:a + nc, b:b + nc, c:c + stations])
         self._spd = (1.5 * dil).astype(np.float32)
-        self.face_speed = float(1.5 * speed.max())
 
     def level_index(self, c: float) -> int:
         """Index of the baked level F / |∇F| = c (for EvolvingSection)."""

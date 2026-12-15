@@ -25,10 +25,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import numpy as np
 
 from fluidform.fluid_system import FluidSystem
-from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene, BuildVolume
 
 OUT_DIR = Path(__file__).parent / "test_outputs"
@@ -164,7 +162,7 @@ def test_i3_volume_within_tolerance():
     vol = abs(float(mesh.volume))
     rel_err = abs(vol - expected_vol) / expected_vol
     _assert(rel_err < 0.25,
-            f"Volume within 25% of analytic estimate",
+            "Volume within 25% of analytic estimate",
             f"vol={vol:.3f}  expected≈{expected_vol:.3f}  rel_err={rel_err:.1%}")
     print(f"    vol={vol:.3f}  expected≈{expected_vol:.3f}  "
           f"rel_err={rel_err:.1%}  watertight={mesh.is_watertight}")

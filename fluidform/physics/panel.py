@@ -60,7 +60,7 @@ def draw_structure(gui, r, state):
     if running:
         readout(gui, job.status())
     elif gui.button("Analyse"):
-        state["structure_msg"] = _start_structure(r, parts, _FEA_RES[int(state.get("structure_res", 1))], state)
+        state["structure_msg"] = _start_structure(parts, _FEA_RES[int(state.get("structure_res", 1))], state)
         _collect(r, parts, state)                  # inline (tests), or a job that failed at once
         results = getattr(r, "structure_results", None) or {}
         done = [results[id(o)] for o in parts if id(o) in results]
@@ -163,7 +163,7 @@ class _StructureJob:
         return f"Analysing: {part}iteration {it}, residual {res:.1e}" if it else "Analysing: starting"
 
 
-def _start_structure(r, parts, resolution, state):
+def _start_structure(parts, resolution, state):
     """Prepare and start an analysis; returns a message on failure, else None."""
     try:
         job = _StructureJob(parts, resolution)

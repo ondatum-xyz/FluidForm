@@ -34,7 +34,7 @@ _SPLIT = 4.0
 # NumPy
 # ---------------------------------------------------------------------------
 
-def _segment_tree(a, b, lo_off, hi_off):
+def _segment_tree(a, b, hi_off):
     """Groups of segments for :func:`bake_numpy`: the segments sorted along a
     Morton curve of their midpoints, then runs of 1, 2, 4, ... of them.
 
@@ -130,7 +130,7 @@ def bake_numpy(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off):
     bb = np.einsum("ij,ij->i", ba, ba)
     inv_bb = np.where(bb > 0.0, 1.0 / np.where(bb > 0.0, bb, 1.0), 0.0)
     box_lo, box_hi, diag, hi_max, rep, child, level, root, order, run_start, run_count = \
-        _segment_tree(a, b, lo_off, hi_off)
+        _segment_tree(a, b, hi_off)
     # Per segment and per node, a column at a time.
     SA, SB = _cols(a), _cols(ba)
     NA, NB = _cols(a[rep]), _cols(ba[rep])

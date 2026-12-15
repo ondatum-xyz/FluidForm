@@ -22,7 +22,6 @@ class UndoStack:
     """
 
     def __init__(self, max_depth: int = 32):
-        self._max_depth = max_depth
         self._stack     = deque(maxlen=max_depth)  # bounded; O(1) left-eviction
         self._index     = -1   # index of the currently active snapshot
 

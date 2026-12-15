@@ -234,7 +234,7 @@ def _evaluate(tree, pts):
     return np.asarray(cpu_parallel.evaluate(tree, pts), np.float64)
 
 
-def _regions(mask, kind, cell, report_pts, scale):
+def _regions(mask, kind, report_pts, scale):
     """A Violation for ``mask`` (None when nothing big enough is left), and the mask
     without its specks."""
     from scipy import ndimage as ndi
@@ -364,7 +364,7 @@ def _check_tree(tree, finish, cell=None, max_cells=160, name="the part", keep=Fa
     for kind in TINTS:
         if kind not in found:
             continue
-        v, mask = _regions(found[kind], kind, h, pts, h * h if kind == "overhang" else h ** 3)
+        v, mask = _regions(found[kind], kind, pts, h * h if kind == "overhang" else h ** 3)
         if v is not None:
             report.violations.append(v)
             report.masks[kind] = mask

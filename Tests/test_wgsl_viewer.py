@@ -396,7 +396,6 @@ def test_cloud():
 def test_render_image():
     print("V7 render_image")
     import tempfile
-    from fluidform import ir
     from test_sdf_ir_wgsl_scene import _first_hits, _rays
     objs = [Sphere(center=V(-1.0, 0.8, 0), radius=1.0), Box(center=V(1.4, 0.6, 0), bounds=V(0.8, 0.8, 0.8)),
             Box(center=V(0, -0.6, 0), bounds=V(4, 0.2, 4))]
@@ -428,7 +427,6 @@ def test_render_image():
 
 if __name__ == "__main__":
     try:
-        from fluidform import viewer
         from fluidform.ir import wgsl_run
         if not wgsl_run.available():
             raise RuntimeError("no wgpu adapter")

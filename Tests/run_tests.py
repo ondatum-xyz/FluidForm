@@ -899,12 +899,6 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
-        "name":    "window_title",
-        "file":    "test_window_title.py",
-        "desc":    "Issue #102: GGUI's frame rate stripped from the window and Dock titles (macOS GLFWWindow override), other titles untouched",
-        "timeout": 60,
-    },
-    {
         "name":    "public_api",
         "file":    "test_public_api.py",
         "desc":    "Release prep: top-level lazy API, deprecated CamelCase module aliases, fluidform.api alias, import works with Taichi blocked",
