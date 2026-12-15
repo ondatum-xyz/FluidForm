@@ -1661,12 +1661,7 @@ def export_stl(m: Manifold, path: str, step: float = 0.5, backend: str | None = 
     shape = np.ceil((hi - lo) / step).astype(int) + 1
     axes = [lo[a] + step * np.arange(shape[a]) for a in range(3)]
     P = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
-    if backend is None:
-        try:
-            from fluidform.ir import wgsl_run
-            backend = "wgsl" if wgsl_run.available() else "numpy"
-        except Exception:
-            backend = "numpy"
+    backend = backend or "auto"            # the GPU when there is an adapter
     d = np.concatenate([np.asarray(m.evaluate(P[i:i + 2_000_000], backend=backend), np.float32)
                         for i in range(0, len(P), 2_000_000)]).reshape(shape)
     d[np.abs(d) < 1e-6] = 1e-6       # a sample on a face is 0 on NumPy and +-1e-8 on the GPU: call both outside

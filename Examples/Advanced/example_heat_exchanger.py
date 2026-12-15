@@ -981,8 +981,7 @@ class HeatExchangerPart(CustomSDF):
 
 def _evaluate(obj, pts, backend=None):
     """World-frame evaluation, on the GPU when there's an adapter."""
-    if backend is None:
-        backend = _backend()
+    backend = backend or "auto"
     out = []
     for i in range(0, len(pts), 4_000_000):
         out.append(np.asarray(obj.evaluate(pts[i:i + 4_000_000], backend=backend), np.float32))
@@ -1007,20 +1006,6 @@ def sample_grid(obj, lo, n, h, backend=None, dtype=np.float32):
         pts[..., 2] = Z
         out[a:a + len(xs)] = _evaluate(obj, pts.reshape(-1, 3), backend).reshape(len(xs), n[1], n[2])
     return out
-
-
-_BACKEND = None
-
-
-def _backend():
-    global _BACKEND
-    if _BACKEND is None:
-        try:
-            from fluidform.ir import wgsl_run
-            _BACKEND = "wgsl" if wgsl_run.available() else "numpy"
-        except Exception:
-            _BACKEND = "numpy"
-    return _BACKEND
 
 
 def _seal_closed_cells(d: Design, h=0.2, rounds=3):

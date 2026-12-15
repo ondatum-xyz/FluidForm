@@ -1193,12 +1193,7 @@ def export_stl(path, step=0.1, backend=None):
     lo, hi = lo - 2.5 * step, hi + 2.5 * step
     shape = np.ceil((hi - lo) / step).astype(int) + 1
     axes = [lo[a] + step * np.arange(shape[a]) for a in range(3)]
-    if backend is None:
-        try:
-            from fluidform.ir import wgsl_run
-            backend = "wgsl" if wgsl_run.available() else "numpy"
-        except Exception:
-            backend = "numpy"
+    backend = backend or "auto"            # the GPU when there is an adapter
     vol = np.empty(shape, np.float32)
     for i in range(shape[0]):                                # a slice at a time: the grid is large at 0.1 mm
         P = np.stack(np.meshgrid([axes[0][i]], axes[1], axes[2], indexing="ij"), -1).reshape(-1, 3)

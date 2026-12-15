@@ -657,14 +657,6 @@ def topology(rerun=False, verbose=True) -> TopologyResult:
 TITANIUM = dict(color=(0.47, 0.45, 0.43), alpha=1.0, metallic=1.0, roughness=0.42, ior=1.5)
 
 
-def _backend():
-    try:
-        from fluidform.ir import wgsl_run
-        return "wgsl" if wgsl_run.available() else "numpy"
-    except Exception:
-        return "numpy"
-
-
 def topology_shape(topo=None):
     """The optimised density's 0.5 level set as a distance field (smoothed
     half a design voxel, which takes out the projection's voxel ripples)."""
@@ -688,10 +680,10 @@ def solid_volume(part, step=0.5):
     """mm^3, by sampling the part at ``step`` mm (voxel centres)."""
     lo, hi = map(np.asarray, part.sdf_bounds())
     axes = [np.arange(lo[a] + 0.5 * step, hi[a], step) for a in range(3)]
-    backend, inside = _backend(), 0
+    inside = 0
     for x in axes[0]:
         P = np.stack(np.meshgrid([x], axes[1], axes[2], indexing="ij"), -1).reshape(-1, 3)
-        inside += int((np.asarray(part.evaluate(P, backend=backend)) < 0.0).sum())
+        inside += int((np.asarray(part.evaluate(P, backend="auto")) < 0.0).sum())
     return inside * step ** 3
 
 
@@ -843,11 +835,10 @@ def export_stl(path, step=0.25, machined=False):
     lo, hi = lo - 2 * step, hi + 2 * step
     shape = np.ceil((hi - lo) / step).astype(int) + 1
     axes = [lo[a] + step * np.arange(shape[a]) for a in range(3)]
-    backend = _backend()
     vol = np.empty(shape, np.float32)
     for i in range(shape[0]):
         P = np.stack(np.meshgrid([axes[0][i]], axes[1], axes[2], indexing="ij"), -1).reshape(-1, 3)
-        vol[i] = np.asarray(printed.evaluate(P, backend=backend), np.float32).reshape(shape[1], shape[2])
+        vol[i] = np.asarray(printed.evaluate(P, backend="auto"), np.float32).reshape(shape[1], shape[2])
     verts, faces, _, _ = measure.marching_cubes(vol, 0.0, spacing=(step,) * 3)
     mesh = trimesh.Trimesh(verts + lo, faces[:, ::-1])
     mesh.export(path)

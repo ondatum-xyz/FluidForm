@@ -227,15 +227,6 @@ def _f(v):
     return f"({float(v)!r})"
 
 
-def _backend():
-    """'wgsl' when a GPU adapter is there, else 'numpy'."""
-    try:
-        from fluidform.ir import wgsl_run
-        return "wgsl" if wgsl_run.available() else "numpy"
-    except Exception:
-        return "numpy"
-
-
 # The inlet zone's formula, in WGSL; the NumPy twin is VentPart._lower_numpy.
 _MANIFOLD_WGSL = """
 // A hexagon: vertical sides, then flanks at SIDE_DEG up to a point above and below.
@@ -584,7 +575,7 @@ def manifold_blockage(cold: GeometryObject, radius: float, h: float = 0.4, steps
     ys = np.linspace(0.3, ZONE_TOP, steps)
     m = int(disc.sum())
     P = np.column_stack([np.tile(X[disc], steps), np.repeat(ys, m), np.tile(Z[disc], steps)])
-    free = (np.asarray(cold.evaluate(P, backend=_backend())) < 0.0).reshape(steps, m).sum(axis=1)
+    free = (np.asarray(cold.evaluate(P, backend="auto")) < 0.0).reshape(steps, m).sum(axis=1)
     share = 1.0 - free / total
     i = int(np.argmax(share))
     return float(share[i]), float(ys[i])
@@ -882,7 +873,7 @@ def air_side_dp(cold: GeometryObject, sec: TransitionSection, length=LENGTH, sta
     X, Z = np.meshgrid(xs, xs, indexing="ij")
     ys = np.linspace(1.0, length - 1.0, stations)
     P = np.column_stack([np.tile(X.ravel(), stations), np.repeat(ys, X.size), np.tile(Z.ravel(), stations)])
-    air = (np.asarray(cold.evaluate(P, backend=_backend())) < 0.0).reshape(stations, n, n)
+    air = (np.asarray(cold.evaluate(P, backend="auto")) < 0.0).reshape(stations, n, n)
     dp, last = 0.0, None
     for j in range(stations):
         a = air[j].sum() * h * h

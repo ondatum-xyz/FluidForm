@@ -58,6 +58,7 @@ import numpy as np
 from scipy import ndimage
 
 import example_heat_exchanger as hx
+from fluidform.ir import wgsl_run
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -82,7 +83,7 @@ D = hx.design()
 OBJS = hx.build_heat_exchanger_objects(cutaway=False, seal_closed_cells=True)
 HOT, COLD, HOUSING, WALL = OBJS
 PARTS = dict(hot=HOT, cold=COLD, housing=HOUSING, wall=WALL)
-WGSL = hx._backend() == "wgsl"
+WGSL = wgsl_run.available()
 RNG = np.random.default_rng(11)
 LO, HI = map(np.asarray, HOUSING.sdf_bounds())
 _GRID = {}
