@@ -71,6 +71,20 @@ class Volume:
         return f"Volume{self.shape}"
 
 
+def trilerp(corner, f):
+    """Trilinear blend of a cell's eight corner values at fractions ``f`` (n, 3).
+    ``corner(di, dj, dk)`` returns the values at corner offset (di, dj, dk), one per
+    row. Blends along x, then y, then z, each as ``a + (b - a) t``: the order and
+    form of the WGSL lookups, so a NumPy path that matches one stays matched."""
+    mix = lambda a, b, t: a + (b - a) * t
+    x, y, z = f[:, 0], f[:, 1], f[:, 2]
+    c00 = mix(corner(0, 0, 0), corner(1, 0, 0), x)
+    c10 = mix(corner(0, 1, 0), corner(1, 1, 0), x)
+    c01 = mix(corner(0, 0, 1), corner(1, 0, 1), x)
+    c11 = mix(corner(0, 1, 1), corner(1, 1, 1), x)
+    return mix(mix(c00, c10, y), mix(c01, c11, y), z)
+
+
 def sample_volume(arr, lo, hi, p):
     """``PointCloudField.sample`` on NumPy: the volume ``arr`` over ``lo..hi`` at each
     row of ``p``, smoothstep-trilinear between cell centres, zero past its edge."""
@@ -89,12 +103,7 @@ def sample_volume(arr, lo, hi, p):
         v[ok] = arr[i[ok], j[ok], k[ok]]
         return v
 
-    mix = lambda a, b, t: a + (b - a) * t
-    c00 = mix(fetch(0, 0, 0), fetch(1, 0, 0), f[:, 0])
-    c10 = mix(fetch(0, 1, 0), fetch(1, 1, 0), f[:, 0])
-    c01 = mix(fetch(0, 0, 1), fetch(1, 0, 1), f[:, 0])
-    c11 = mix(fetch(0, 1, 1), fetch(1, 1, 1), f[:, 0])
-    return mix(mix(c00, c10, f[:, 1]), mix(c01, c11, f[:, 1]), f[:, 2])
+    return trilerp(fetch, f)
 
 
 class Cloud:

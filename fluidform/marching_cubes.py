@@ -201,27 +201,17 @@ def _warn_thin(counts, st):
 
 def _trilinear(grid, origin, step):
     """``f(points)``: the grid's value at world points, trilinear (clamped to the grid)."""
+    from .ir.grids import trilerp
     g = np.asarray(grid, np.float32)
     o = np.asarray(origin, np.float64)
     st = float(np.asarray(step, np.float64).ravel()[0])
     hi = np.array(g.shape) - 2
-    flat = g.ravel()
-    sy, sz = g.shape[1] * g.shape[2], g.shape[2]
 
     def f(pts):
         x = (np.asarray(pts, np.float64) - o) / st
         i = np.clip(np.floor(x).astype(np.int64), 0, hi)
-        t = np.clip(x - i, 0.0, 1.0)
-        base = (i[:, 0] * g.shape[1] + i[:, 1]) * sz + i[:, 2]
-        out = np.zeros(len(x))
-        for dx in (0, 1):
-            wx = t[:, 0] if dx else 1 - t[:, 0]
-            for dy in (0, 1):
-                wxy = wx * (t[:, 1] if dy else 1 - t[:, 1])
-                for dz in (0, 1):
-                    wz = t[:, 2] if dz else 1 - t[:, 2]
-                    out += wxy * wz * flat[base + (dx * sy + dy * sz + dz)]
-        return out
+        a, b, c = i[:, 0], i[:, 1], i[:, 2]
+        return trilerp(lambda di, dj, dk: g[a + di, b + dj, c + dk].astype(np.float64), np.clip(x - i, 0.0, 1.0))
     return f
 
 

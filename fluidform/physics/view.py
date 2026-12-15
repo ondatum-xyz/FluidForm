@@ -72,17 +72,13 @@ def field_at(result, points, quantity: str = "von_mises") -> np.ndarray:
     g = result.grid
     q = (pts - g.origin) / g.cell - 0.5
     n = np.array(v.shape)
+    from ..ir.grids import trilerp
     i0 = np.clip(np.floor(q).astype(int), 0, np.maximum(n - 2, 0))
-    t = np.clip(q - i0, 0.0, 1.0)
-    out = np.zeros(len(pts))
-    for di in (0, 1):
-        for dj in (0, 1):
-            for dk in (0, 1):
-                w = ((t[:, 0] if di else 1 - t[:, 0]) * (t[:, 1] if dj else 1 - t[:, 1])
-                     * (t[:, 2] if dk else 1 - t[:, 2]))
-                ii = np.minimum(i0 + (di, dj, dk), n - 1)
-                out += w * v[ii[:, 0], ii[:, 1], ii[:, 2]]
-    return out
+
+    def corner(di, dj, dk):
+        ii = np.minimum(i0 + (di, dj, dk), n - 1)
+        return v[ii[:, 0], ii[:, 1], ii[:, 2]]
+    return trilerp(corner, np.clip(q - i0, 0.0, 1.0))
 
 
 def _vmax(result, quantity, vmax):
