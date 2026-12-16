@@ -61,4 +61,4 @@ The [README](https://github.com/ondatum-xyz/FluidForm#readme) is the overview. T
 
 ## Accuracy
 
-These pages describe version 0.5.0. Signatures and defaults were read from the source, and every Python snippet was run. Where a page and the code disagree, the code is right; please open an issue.
+These pages describe version 0.6.0. Signatures and defaults were read from the source, and every Python snippet was run. Where a page and the code disagree, the code is right; please open an issue.

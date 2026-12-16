@@ -246,11 +246,11 @@ Imported into a CAD package, the tube above is one solid of four exact faces (tw
 SceneVoxeliser(scene, resolution=128, padding=0.05)
 ```
 
-`voxelize()` samples the scene on a `resolution`³ grid and records which cells are solid and which object owns each one.
+`voxelise()` samples the scene on a `resolution`³ grid and records which cells are solid and which object owns each one.
 
 The grid covers the build volume when the scene has one, and the objects' bounding box otherwise, grown by `padding` (a fraction of the size). There are `resolution` cells along every axis, so cells are cubes only when the box is a cube.
 
-| Key of the `voxelize()` result | Value |
+| Key of the `voxelise()` result | Value |
 |---|---|
 | `solid` | Boolean array, shape `(N, N, N)`. |
 | `obj_ids` | Integer array: index of the owning object for each cell. |
@@ -261,7 +261,7 @@ The grid covers the build volume when the scene has one, and the objects' boundi
 
 | Method | Meaning |
 |---|---|
-| `voxelize()` | Run the sampling. Returns the dictionary above. The other methods raise `RuntimeError` until it has been called. |
+| `voxelise()` | Run the sampling. Returns the dictionary above. The other methods raise `RuntimeError` until it has been called. |
 | `to_numpy_rgba()` | An `(N, N, N, 4)` `uint8` array: colour, with alpha 255 in solid cells and 0 elsewhere. |
 | `to_csv(path)` | One row per solid cell: `x, y, z, r, g, b`. |
 | `to_slice_png(output_dir, axis='z', resolution=None, colormap='material')` | One PNG per layer along `axis` (`'x'`, `'y'` or `'z'`), written into `output_dir`. `resolution` is the image size in pixels and defaults to the grid resolution. `colormap` is `'material'` (object colours) or `'solid'` (white on black). Returns the list of files. Needs Pillow. |

@@ -131,6 +131,9 @@ def test_a6_renamed():
     (d_old, _), warned = _warned(lambda: an.optimize_orientation(n_candidates=6), "optimise_orientation()")
     _assert(not quiet and warned and np.allclose(d_new, d_old), "optimize_orientation() likewise")
 
+    _, quiet = _warned(lambda: fluidform.FeatureSizeChecker(scene(), min_feature_size=1.0, resolution=16).check())
+    _assert(not quiet, "FeatureSizeChecker doesn't use the old names itself")
+
     with tempfile.TemporaryDirectory() as d:
         sc = scene()
         _, quiet = _warned(lambda: MarchingCubes.export_sdf_to_stl(sc, path=f"{d}/a.stl", resolution=24))

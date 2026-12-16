@@ -45,7 +45,7 @@ class SceneVoxeliser:
         self.resolution = resolution
         self.padding = padding
 
-        # Numpy results populated by voxelize()
+        # Numpy results populated by voxelise()
         self.solid = None       # (N,N,N) bool
         self.obj_ids = None     # (N,N,N) int32
         self.colors = None      # (N,N,N,3) float32 RGB [0-1]
@@ -156,7 +156,7 @@ class SceneVoxeliser:
     def to_numpy_rgba(self) -> np.ndarray:
         """Return (N,N,N,4) uint8 array (RGBA, A=255 for solid, 0 for empty)."""
         if self.solid is None:
-            raise RuntimeError("Call voxelize() first")
+            raise RuntimeError("Call voxelise() first")
         N = self.resolution
         rgba = np.zeros((N, N, N, 4), dtype=np.uint8)
         rgba[..., :3] = (np.clip(self.colors, 0.0, 1.0) * 255).astype(np.uint8)
@@ -192,7 +192,7 @@ class SceneVoxeliser:
         import os
 
         if self.solid is None:
-            raise RuntimeError("Call voxelize() first")
+            raise RuntimeError("Call voxelise() first")
 
         os.makedirs(output_dir, exist_ok=True)
         N = self.resolution
@@ -241,7 +241,7 @@ class SceneVoxeliser:
     def to_csv(self, path: str):
         """Write solid voxels as ``x,y,z,r,g,b`` CSV (world-space centres)."""
         if self.solid is None:
-            raise RuntimeError("Call voxelize() first")
+            raise RuntimeError("Call voxelise() first")
         idxs = np.argwhere(self.solid)  # (M, 3)
         centres = self.gmin + (idxs + 0.5) * self.cell
         cols = self.colors[self.solid]   # (M, 3)
@@ -261,7 +261,7 @@ class SceneVoxeliser:
         viewer (``open_viewer``) and returns it as a ``PIL.Image``; None when
         no voxel is solid."""
         if self.solid is None:
-            raise RuntimeError("Call voxelize() first")
+            raise RuntimeError("Call voxelise() first")
         img = self.render_preview(angle, elevation, size)
         if img is None:
             log.warning("[Voxelizer] No solid voxels to display.")
