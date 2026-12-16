@@ -31,20 +31,9 @@ import numpy as np
 
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures = 0
 TOL = 0.1  # mm; voxels are ~0.05 mm here
-
-
-def _assert(cond, label, detail=""):
-    global _failures
-    if cond:
-        print(f"  {PASS} {label}")
-    else:
-        _failures += 1
-        print(f"  {FAIL} {label}  {detail}")
 
 
 def _cube_scene(name):
@@ -130,5 +119,4 @@ if __name__ == "__main__":
     test_intersect()
     test_union_grows()
     test_union_after_edit()
-    print(f"\n{'All passed' if _failures == 0 else f'{_failures} failure(s)'}")
-    sys.exit(1 if _failures else 0)
+    sys.exit(finish())

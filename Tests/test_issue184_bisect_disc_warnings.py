@@ -33,20 +33,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
 from fluidform import evolving_section as es
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def test_bisect_disc_no_warnings():
@@ -96,14 +83,7 @@ def main() -> int:
     test_bisect_disc_no_warnings()
     test_projection_matches_matmul()
     test_disc_section_builds_clean()
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    print("All tests passed.")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

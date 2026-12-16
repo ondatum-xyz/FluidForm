@@ -57,28 +57,8 @@ import numpy as np
 from scipy import ndimage
 
 import example_midsole as em
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}" + (f"  ({detail})" if detail else ""))
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
-
-def _wgsl_available():
-    try:
-        from fluidform.ir import wgsl_run
-        return wgsl_run.available()
-    except Exception:
-        return False
-
+from fluidform.ir import wgsl_run
+from Tests._checks import _assert, finish
 
 SOLE = em.build_midsole()
 K = np.asarray(SOLE.sdf_params(), np.float64)
@@ -106,7 +86,7 @@ def test_parity():
     print("\nS1  WGSL vs NumPy")
     cut = em.build_midsole(cut=True)
     _assert(cut.WGSL == SOLE.WGSL, "the cut is a live parameter (same WGSL)")
-    if not _wgsl_available():
+    if not wgsl_run.available():
         print("  [SKIP] no wgpu adapter")
         return
     for sole in (SOLE, cut):
@@ -500,8 +480,4 @@ if __name__ == "__main__":
               test_bounds, test_skins_and_sides, test_footprint, test_heel_cup_and_arch, test_rocker,
               test_cut, test_compare, test_docstring, test_pressure_csv, test_render_setup):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

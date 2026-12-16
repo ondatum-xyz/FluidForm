@@ -34,20 +34,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Scene
 from fluidform.controls import slicing_tab, render_tab
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def _make_scene() -> Scene:
@@ -191,15 +178,7 @@ def main() -> int:
     test_render_tab_sdf_cache_toggle_marks_dirty()
     test_render_tab_idle_frame_does_not_mark_dirty()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    else:
-        print("All tests passed.")
-        return 0
+    return finish()
 
 
 if __name__ == "__main__":

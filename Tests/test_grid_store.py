@@ -44,14 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fluidform.grid_store import GridStore, bake_detail
 from fluidform.ir import wgsl_run
 from fluidform.scene_sampling import grid_values
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
-
+from Tests._checks import check, finish
 
 N = 32
 LO, HI = np.array([-1.0, -0.5, -2.0]), np.array([1.5, 1.0, 0.5])
@@ -391,6 +384,4 @@ if __name__ == "__main__":
     test_wgsl_detail()
     test_scene_detail()
     test_interpolant()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

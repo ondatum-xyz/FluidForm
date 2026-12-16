@@ -42,21 +42,7 @@ import numpy as np
 
 from fluidform.infills import Gyroid, SchwarzD, SchwarzP
 from fluidform.primitives import Box
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
+from Tests._checks import _assert, finish
 
 _N = 4000
 _HALF = 9.0  # sample cube half-extent; the Box container matches it
@@ -67,7 +53,6 @@ _rng = np.random.default_rng(0)
 # Keep samples 0.25 inside the box so the Box ∩ lattice case isn't
 # classifying points on the container's own boundary.
 _PTS = _rng.uniform(-_HALF + 0.25, _HALF - 0.25, size=(_N, 3)).astype(np.float32)
-
 
 
 def _gpu(obj):
@@ -130,14 +115,7 @@ def main() -> int:
     test_main_slot()
     test_aux_slot()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    print("All tests passed.")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

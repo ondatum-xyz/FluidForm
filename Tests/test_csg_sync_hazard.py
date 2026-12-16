@@ -24,21 +24,7 @@ import numpy as np
 from fluidform import scene_sampling
 from fluidform.primitives import Sphere, Box
 from fluidform.scene_renderer import Scene
-
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def test_deep_chain_composition_does_not_raise():
@@ -159,14 +145,7 @@ def main():
     test_composed_operand_renders_whole()
     test_single_op_object_syncs_fine()
 
-    print()
-    if _failures:
-        print(f"{FAIL} {len(_failures)} failure(s):")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    print(f"{PASS} all tests passed")
-    sys.exit(0)
+    sys.exit(finish())
 
 
 if __name__ == "__main__":

@@ -48,7 +48,7 @@ from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene
 from fluidform.voxelizer import SceneVoxeliser
 import logging
-
+from Tests._checks import _assert, finish
 
 # FluidForm reports through logging; route it to whatever sys.stdout is at
 # emit time so the redirect_stdout captures below see it.
@@ -65,21 +65,9 @@ class _StdoutHandler(logging.StreamHandler):
 logging.getLogger("fluidform").addHandler(_StdoutHandler())
 logging.getLogger("fluidform").setLevel(logging.INFO)
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures = 0
 _TMP = tempfile.mkdtemp()
 atexit.register(shutil.rmtree, _TMP, ignore_errors=True)   # the STEP export alone is ~200 MB
 RES = 64  # export samples along the longest side
-
-
-def _assert(cond, label, detail=""):
-    global _failures
-    if cond:
-        print(f"  {PASS} {label}")
-    else:
-        _failures += 1
-        print(f"  {FAIL} {label}  {detail}")
 
 
 def _close(value, want, rel):
@@ -285,8 +273,7 @@ def main() -> int:
     test_printed_only()
     test_step_default_path()
     test_edits_reach_the_renderer()
-    print(f"\n{'All passed' if _failures == 0 else f'{_failures} failed'}")
-    return 1 if _failures else 0
+    return finish()
 
 
 if __name__ == "__main__":

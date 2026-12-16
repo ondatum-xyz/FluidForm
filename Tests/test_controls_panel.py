@@ -32,20 +32,7 @@ from fluidform.controls.canvas import DrawList, bin_bands, BAND_H
 from fluidform.controls.panel import Input, Panel
 from fluidform.controls.text import Fonts, TextAtlas
 from fluidform.controls import loading
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures = []
-
-
-def _assert(cond, name, detail=""):
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
+from Tests._checks import _assert, finish
 
 _FONTS = Fonts(1.0)
 RES = (1280, 720)
@@ -438,8 +425,4 @@ if __name__ == "__main__":
             needs_device()
         else:
             print(f"  [SKIP] {needs_device.__name__}: no wgpu adapter")
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("All controls panel tests passed.")
+    sys.exit(finish())

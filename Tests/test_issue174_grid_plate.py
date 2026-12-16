@@ -44,20 +44,7 @@ import numpy as np
 from fluidform.marching_cubes import MarchingCubes
 from fluidform.primitives import Box
 from fluidform.scene_renderer import BuildVolume, Scene
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def _column(s, x, z, ys):
@@ -144,14 +131,7 @@ def main() -> int:
     test_fillet_then_shell_on_plate()
     test_offset_on_plate()
     test_shell_stl_closed()
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    print("All tests passed.")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

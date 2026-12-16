@@ -40,18 +40,9 @@ import numpy as np  # noqa: E402
 
 from fluidform import Sphere  # noqa: E402
 from fluidform import openfoam as of  # noqa: E402
+from Tests._checks import _assert, finish
 
-PASS, FAIL = "PASS", "FAIL"
-_failures = []
 TMP = Path(tempfile.mkdtemp(prefix="openfoam_"))
-
-
-def _assert(cond, label, detail=""):
-    if cond:
-        print(f"  {PASS}  {label}" + (f"  ({detail})" if detail else ""))
-    else:
-        print(f"  {FAIL}  {label}" + (f"  ({detail})" if detail else ""))
-        _failures.append(label)
 
 
 def _stl_vertices(path):
@@ -284,8 +275,4 @@ def test_run_case():
 if __name__ == "__main__":
     for t in (test_flow_export, test_cht_export, test_readers, test_heat_exchanger, test_run_case):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

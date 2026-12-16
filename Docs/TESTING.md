@@ -23,6 +23,9 @@ python Tests/run_tests.py --verbose
 New suites must be registered in `Tests/run_tests.py` (`SUITES` list) to appear in `run_tests.py`.
 They can always be run directly: `python Tests/test_<name>.py`.
 
+A suite calls `check(name, ok, detail)` from `Tests/_checks.py` for each thing it tests and ends with
+`sys.exit(finish())`. A failed check doesn't stop the suite, and it fails the test under plain `pytest` too.
+
 ---
 
 ## No runtime initialisation

@@ -29,22 +29,10 @@ import numpy as np
 from fluidform.fluid_system import FluidSystem
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene, BuildVolume
+from Tests._checks import _assert, finish
 
 OUT_DIR = Path(__file__).parent / "test_outputs"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _make_fluid_scene(cam_pos=(0, 10, 40), cam_target=(0, 5, 0)):
@@ -203,12 +191,4 @@ if __name__ == "__main__":
     test_h4_box_follows_physics_step()
     test_h5_visibility_pass_hits_fluid()
 
-    print()
-    if _failures:
-        print(f"FAILED  {len(_failures)} test(s):")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    else:
-        print("All Phase 11 fluid SDF tests passed.")
-        sys.exit(0)
+    sys.exit(finish())

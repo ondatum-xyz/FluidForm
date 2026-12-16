@@ -56,19 +56,10 @@ from fluidform.mesh_simplify import simplify  # noqa: E402
 from fluidform.primitives import RoundCone  # noqa: E402
 from fluidform.step_writer import step_unsupported_reason, write_scene_step  # noqa: E402
 from fluidform.threemf import read_3mf  # noqa: E402
+from Tests._checks import _assert, finish
 
-PASS, FAIL = "PASS", "FAIL"
-_failures = []
 TMP = Path(tempfile.mkdtemp(prefix="lattice_export_"))
 warnings.simplefilter("ignore", RuntimeWarning)
-
-
-def _assert(cond, label, detail=""):
-    if cond:
-        print(f"  {PASS}  {label}" + (f"  ({detail})" if detail else ""))
-    else:
-        _failures.append(label)
-        print(f"  {FAIL}  {label}" + (f": {detail}" if detail else ""))
 
 
 def _lattice_part():
@@ -345,8 +336,4 @@ if __name__ == "__main__":
     for t in (test_sphere, test_box_gyroid, test_blocks, test_voxel, test_3mf, test_analytic, test_mixed,
               test_records, test_stopping, test_rounds, test_thin_walls):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

@@ -31,20 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # StepWriter has no Taichi dependency — can be imported directly
 from fluidform.step_writer import write_scene_step, SUPPORTED_PRIMITIVES
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
 NOTE = "\033[33mNOTE\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _note(name: str, detail: str = "") -> None:
@@ -232,12 +221,4 @@ if __name__ == "__main__":
     test_j6_unsupported_skipped()
     test_j7_cadquery_investigation()
 
-    print()
-    if _failures:
-        print(f"FAILED  {len(_failures)} test(s):")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    else:
-        print("All Phase 13 STEP export tests passed.")
-        sys.exit(0)
+    sys.exit(finish())

@@ -30,14 +30,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
-
+from Tests._checks import check, finish
 
 CAM, TGT = np.array([0.0, 2.0, -5.0]), np.array([0.0, -0.3, 0.0])
 RES = (96, 64)
@@ -302,6 +295,4 @@ if __name__ == "__main__":
         test_quality(wgsl_run)
         test_live(wgsl_run)
         test_viewer()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

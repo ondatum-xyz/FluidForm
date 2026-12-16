@@ -36,15 +36,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fluidform import Box, Cylinder, FDMFinish, MachinedFinish, PowderBedFinish, ResinFinish, Scene, Sphere
 from fluidform.finishes import finish_from_dict
 from fluidform.ir import analysis, numpy_eval
+from Tests._checks import check, finish
 
-_results = []
 RNG = np.random.default_rng(2210)
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    detail = str(detail)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def bad_part(x=0.0):
@@ -260,6 +254,4 @@ if __name__ == "__main__":
     test_scene()
     test_records()
     test_optimise()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

@@ -28,23 +28,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fluidform.fluid_system import FluidSystem
 from fluidform.scene_renderer import Scene, BuildVolume
+from Tests._checks import _assert, finish
 
 OUT_DIR = Path(__file__).parent / "test_outputs"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
 NOTE = "\033[33mNOTE\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _note(name: str, detail: str = "") -> None:
@@ -217,12 +206,4 @@ if __name__ == "__main__":
     test_i3_volume_within_tolerance()
     test_i4_stl_file_written()
 
-    print()
-    if _failures:
-        print(f"FAILED  {len(_failures)} test(s):")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    else:
-        print("All Phase 12 fluid export tests passed.")
-        sys.exit(0)
+    sys.exit(finish())

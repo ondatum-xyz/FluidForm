@@ -53,19 +53,7 @@ from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.controls import (build_tab, field_tab, lighting_tab, material_tab, object_tab,
                                 reference_tab, render_tab, slicing_tab)
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 class FakeGui:
@@ -481,11 +469,4 @@ if __name__ == "__main__":
     test_p11_analyse()
     test_p12_export()
     test_p13_bounces()
-    print()
-    if _failures:
-        print(f"FAILED  {len(_failures)} test(s):")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    print("All issue #98 printability control tests passed.")
-    sys.exit(0)
+    sys.exit(finish())

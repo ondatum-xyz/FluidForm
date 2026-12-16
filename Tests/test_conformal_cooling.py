@@ -60,30 +60,10 @@ from scipy import ndimage
 
 import example_conformal_cooling as E
 from fluidform.custom_sdf import CustomSDF
+from fluidform.ir import wgsl_run
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}" + (f"  ({detail})" if detail else ""))
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
-
-def _wgsl_available():
-    try:
-        from fluidform.ir import wgsl_run
-        return wgsl_run.available()
-    except Exception:
-        return False
-
-
-WGSL = _wgsl_available()
+WGSL = wgsl_run.available()
 BACKEND = "wgsl" if WGSL else "numpy"
 RNG = np.random.default_rng(7)
 
@@ -504,8 +484,4 @@ if __name__ == "__main__":
     for t in (test_parity, test_circuit, test_fits, test_interfaces, test_overhang, test_islands,
               test_pockets_and_walls, test_against_drilled, test_map, test_cuts_and_moulding, test_lipschitz):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

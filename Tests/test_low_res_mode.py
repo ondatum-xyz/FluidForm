@@ -29,22 +29,10 @@ import numpy as np
 from fluidform.geometry_object import Material
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
+from Tests._checks import _assert, finish
 
 W, H = 120, 90
 CAM = ((-1.5, 0.0, 22.0), (-1.5, 0.0, 0.0))
-
-
-def _assert(cond, name, detail=""):
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _wgpu():
@@ -261,12 +249,7 @@ def main() -> int:
         test_window_path(sc)
     else:
         print("\n  [SKIP] no wgpu adapter: L2-L6 skipped")
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        return 1
-    print("all passed")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

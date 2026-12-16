@@ -23,19 +23,7 @@ from fluidform import scene_sampling
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import (OVERHANG_OK, OVERHANG_OVER, Scene,
                                       overhang_ramp)
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def _scene() -> Scene:
@@ -108,15 +96,9 @@ def test_overhang_ramp():
     _assert(np.allclose(overhang_ramp(1, theta)[0, :3], OVERHANG_OK, atol=1e-6), "n = 1 does not divide by zero")
 
 
-def test_all():
+if __name__ == "__main__":
     test_closest_point_and_normal()
     test_chunked_sampling()
     test_bake_from_ir()
     test_overhang_ramp()
-    assert not _failures, _failures
-
-
-if __name__ == "__main__":
-    test_all()
-    print("\nFAILED" if _failures else "\nAll passed")
-    sys.exit(1 if _failures else 0)
+    sys.exit(finish())

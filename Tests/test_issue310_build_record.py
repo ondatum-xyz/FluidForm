@@ -38,18 +38,9 @@ import numpy as np  # noqa: E402
 
 from fluidform import Box, Camera, CustomSDF, Gyroid, MarchingCubes, Scene, Sphere  # noqa: E402
 from fluidform import build_record as br  # noqa: E402
+from Tests._checks import _assert, finish
 
-PASS, FAIL = "PASS", "FAIL"
-_failures = []
 TMP = Path(tempfile.mkdtemp(prefix="build_record_"))
-
-
-def _assert(cond, label, detail=""):
-    if cond:
-        print(f"  {PASS}  {label}" + (f"  ({detail})" if detail else ""))
-    else:
-        _failures.append(label)
-        print(f"  {FAIL}  {label}" + (f": {detail}" if detail else ""))
 
 
 def _scene(**kw):
@@ -212,8 +203,4 @@ if __name__ == "__main__":
     for t in (test_stl, test_tampered, test_multi, test_step, test_not_rebuildable, test_switch,
               test_printed_only, test_cli, test_geometry_hash):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

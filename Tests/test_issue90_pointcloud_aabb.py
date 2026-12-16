@@ -37,21 +37,7 @@ import numpy as np
 
 from fluidform.scene_renderer import Scene
 from fluidform.point_cloud import PointCloud
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
+from Tests._checks import _assert, finish
 
 # Far from the origin -- the double-count bug is invisible near (0,0,0)
 # (adding center twice barely moves a box already near the origin), so the
@@ -128,15 +114,7 @@ def main() -> int:
     test_load_from_numpy_bounds_are_local()
     test_add_points_gpu_path_bounds_are_local()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    else:
-        print("All tests passed.")
-        return 0
+    return finish()
 
 
 if __name__ == "__main__":

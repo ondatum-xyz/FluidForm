@@ -43,19 +43,7 @@ sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
 import numpy as np
 
 from fluidform.fractal_manifold import FractalManifold, FractalTreeSpec, PlanarFractal
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def _eval_sdf(objs, pts) -> np.ndarray:
@@ -281,11 +269,4 @@ if __name__ == "__main__":
     test_p2_pitch_paths_murray()
     test_p3_blend()
     test_p4_dense_refused()
-    print()
-    if _failures:
-        print(f"FAILED  {len(_failures)} test(s):")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    print("All FractalManifold and PlanarFractal tests passed.")
-    sys.exit(0)
+    sys.exit(finish())

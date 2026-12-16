@@ -17,18 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 
 from fluidform.primitives import Box
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list = []
-
-
-def _assert(cond, name, detail=""):
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        print(f"  {FAIL}  {name}" + (f": {detail}" if detail else ""))
-        _failures.append(name)
+from Tests._checks import _assert, finish
 
 
 def _sampler(obj):
@@ -138,8 +127,4 @@ if __name__ == "__main__":
     test_continuity_and_lipschitz()
     test_pivots_about_object_center()
     test_zero_curvature_is_identity()
-    print()
-    if _failures:
-        print(f"FAILED {len(_failures)}: {_failures}")
-        sys.exit(1)
-    print("All bend tests passed.")
+    sys.exit(finish())

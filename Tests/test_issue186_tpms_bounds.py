@@ -41,23 +41,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import numpy as np
 
 from fluidform.ir import formula, formulas, nodes as n, numpy_eval
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
+from Tests._checks import _assert, finish
 
 TPMS = (n.Gyroid, n.GyroidShell, n.SchwarzP, n.SchwarzD, n.Lidinoid, n.Neovius, n.FischerKoch, n.SplitP)
 RNG = np.random.default_rng(186)
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _grad_norm(f, P, h=1e-5):
@@ -171,11 +158,7 @@ def main() -> int:
     test_lipschitz_pairs()
     test_march()
     test_wgsl_matches_numpy()
-    if _failures:
-        print(f"\n{len(_failures)} failure(s)")
-        return 1
-    print("\nall passed")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

@@ -38,19 +38,7 @@ from fluidform.physics import (
     VoxelGrid, LoadCase, FixedSupport, Force, Pressure, Gravity,
 )
 from fluidform.primitives import Box, Sphere
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures = 0
-
-
-def _assert(cond, label, detail=""):
-    global _failures
-    if cond:
-        print(f"  {PASS} {label}")
-    else:
-        _failures += 1
-        print(f"  {FAIL} {label}  {detail}")
+from Tests._checks import _assert, finish
 
 
 def test_materials():
@@ -201,5 +189,4 @@ if __name__ == "__main__":
     test_pressure()
     test_gravity()
     test_end_to_end()
-    print(f"\n{'All passed' if _failures == 0 else f'{_failures} failure(s)'}")
-    sys.exit(1 if _failures else 0)
+    sys.exit(finish())

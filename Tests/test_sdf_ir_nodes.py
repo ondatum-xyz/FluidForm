@@ -35,14 +35,9 @@ import fluidform as ff
 from fluidform import infills as I
 from fluidform import primitives as P
 from fluidform.ir import analysis, nodes as n, numpy_eval
+from Tests._checks import check, finish
 
 RNG = np.random.default_rng(31)
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def V(*a):
@@ -368,6 +363,4 @@ if __name__ == "__main__":
     test_routing(objs)
     test_wgsl(objs)
     test_deep_chain_utilities()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

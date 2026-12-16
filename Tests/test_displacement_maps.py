@@ -41,14 +41,7 @@ from fluidform import Box, Cylinder, Sphere
 from fluidform import textures as tx
 from fluidform.ir import analysis, numpy_eval
 from fluidform.scene_renderer import Scene
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    detail = str(detail)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def f(obj, pts):
@@ -309,6 +302,4 @@ if __name__ == "__main__":
     test_cylindrical()
     test_bounds_io_export()
     test_gpu()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

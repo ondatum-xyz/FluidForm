@@ -37,14 +37,7 @@ from fluidform import ir
 from fluidform.ir import numpy_eval
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import BuildVolume, Scene
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
-
+from Tests._checks import check, finish
 
 V = lambda *a: Vec([float(x) for x in a])
 CAM, TGT = (22.0, 14.0, -26.0), (0.0, 0.0, 0.0)
@@ -430,6 +423,4 @@ if __name__ == "__main__":
     test_pick(wgsl_run, W)
     test_from_scene(W)
     test_oob_modes(wgsl_run, W)
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

@@ -36,22 +36,11 @@ from fluidform.vec import as_vec
 
 import numpy as np
 from fluidform.primitives import Octahedron, Pipe, Pyramid
+from fluidform.ir import wgsl_run
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
 TOL = 2e-4
 N = 4000
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 # ── brute-force ground truth ───────────────────────────────────────────────
@@ -133,14 +122,6 @@ CASES = [
 ]
 
 
-def _wgsl_available() -> bool:
-    try:
-        from fluidform.ir import wgsl_run
-        return wgsl_run.available()
-    except Exception:
-        return False
-
-
 def test_exact():
     # macOS Accelerate's matmul raises spurious FP warnings on finite
     # inputs (see #184); the ground truth below is checked, not trusted.
@@ -151,7 +132,7 @@ def test_exact():
         pts = rng.uniform(-extent, extent, (N, 3)).astype(np.float32)
         want = truth(pts.astype(np.float64))
         paths = [("evaluate()", obj.evaluate(pts.astype(np.float64)))]
-        if _wgsl_available():   # the GPU path the renderer marches
+        if wgsl_run.available():   # the GPU path the renderer marches
             paths.append(("evaluate(wgsl)", obj.evaluate(pts.astype(np.float64), backend="wgsl")))
         for path, got in paths:
             err = np.abs(got - want)
@@ -166,14 +147,7 @@ def test_exact():
 
 def main() -> int:
     test_exact()
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    print("All tests passed.")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

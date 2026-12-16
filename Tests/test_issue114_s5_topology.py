@@ -41,14 +41,7 @@ import numpy as np
 from fluidform.physics import PLA, LoadCase, FixedSupport, Force, Gravity, analyse, solve, voxelise
 from fluidform.physics.topology import TopologyProblem, optimise_topology
 from fluidform.primitives import Box, Sphere
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    detail = str(detail)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def cantilever(half=(20.0, 10.0, 1.0)):
@@ -333,6 +326,4 @@ if __name__ == "__main__":
     test_gravity()
     test_multiple_cases()
     test_clean_ups()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

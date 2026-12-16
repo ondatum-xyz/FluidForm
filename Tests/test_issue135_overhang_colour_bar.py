@@ -43,19 +43,7 @@ from fluidform.controls.anim import Animator
 from fluidform.controls.canvas import K_LINE, K_RAMP
 from fluidform.controls.panel import Input, Panel
 from fluidform.controls.text import Fonts, TextAtlas
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures = 0
-
-
-def _assert(cond, label, detail=""):
-    global _failures
-    if cond:
-        print(f"  {PASS} {label}")
-    else:
-        _failures += 1
-        print(f"  {FAIL} {label}  {detail}")
+from Tests._checks import _assert, finish
 
 
 def _near(a, b, tol=1e-4):
@@ -231,8 +219,7 @@ def main() -> int:
     scene = test_overlay_matches_ramp()
     test_panel_bar(scene)
     test_no_colour_copy()
-    print(f"\n{'All passed' if _failures == 0 else f'{_failures} failed'}")
-    return 1 if _failures else 0
+    return finish()
 
 
 if __name__ == "__main__":

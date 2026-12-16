@@ -52,20 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
+from Tests._checks import _assert, finish
 
 # ── (a) slice_sdf_density now tracks scene-size-aware nominal ────────────────
 
@@ -178,15 +165,7 @@ def main() -> int:
     test_near_zero_gradient_is_clamped()
     test_slice_sdf_overlay_renders_without_error()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    else:
-        print("All tests passed.")
-        return 0
+    return finish()
 
 
 if __name__ == "__main__":

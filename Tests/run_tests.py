@@ -100,7 +100,7 @@ SUITES: list[dict] = [
     {
         "name":    "sdf_primitives",
         "file":    "test_sdf_primitives.py",
-        "desc":    "Pure-Python SDF sign/distance correctness for all primitive types",
+        "desc":    "The library's primitives, two lattices and the hard booleans at points worked out by hand (NumPy)",
         "timeout": 60,
     },
     {

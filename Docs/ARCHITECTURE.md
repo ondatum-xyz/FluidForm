@@ -341,7 +341,7 @@ See **`Docs/TESTING.md`** for how to run suites; `python3 Tests/run_tests.py --l
 ```
 Tests/
 ├── run_tests.py                        # CLI runner — subprocess per suite with timeout
-├── test_sdf_primitives.py              # SDF value correctness for all 28+ primitive types
+├── test_sdf_primitives.py              # the primitives at points worked out by hand
 ├── test_scene_sdf.py                   # BVH vs linear scan; CSG composition
 ├── test_sdf_ir_*.py / test_wgsl_*.py   # the IR, its NumPy/WGSL backends, the WGSL renderer
 ├── test_ray_cast.py                    # Scene.ray_cast on the WGSL scene

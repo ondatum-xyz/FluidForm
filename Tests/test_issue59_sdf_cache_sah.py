@@ -36,21 +36,7 @@ from fluidform.primitives import Box, Sphere, Cylinder
 import numpy as np
 
 from fluidform.scene_renderer import Scene
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
+from Tests._checks import _assert, finish
 
 # ---------------------------------------------------------------------------
 # Section A — sdf_cache preference persistence
@@ -137,12 +123,7 @@ def main() -> int:
     test_a_sdf_cache_persistence()
     test_b_require_grid_pins_pref()
     test_c_scene_box()
-    print()
-    if _failures:
-        print(f"{len(_failures)} FAILURE(S)")
-        return 1
-    print("ALL PASS")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

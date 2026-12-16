@@ -26,19 +26,7 @@ import numpy as np
 
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def _wgpu() -> bool:
@@ -134,11 +122,7 @@ def main() -> int:
     test_same_with_the_grid_baked()
     print()
     print("─" * 60)
-    print(f"Results: {len(_failures)} failures")
-    for f in _failures:
-        print(f"  • {f}")
-    print("─" * 60)
-    return 1 if _failures else 0
+    return finish()
 
 
 if __name__ == "__main__":

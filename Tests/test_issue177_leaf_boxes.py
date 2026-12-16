@@ -42,22 +42,10 @@ import numpy as np
 from fluidform import primitives as P
 from fluidform.ir import analysis, numpy_eval
 from fluidform.scene_renderer import Scene
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
 Q45 = (0.0, math.sin(math.pi / 8), 0.0, math.cos(math.pi / 8))       # 45 deg about y
 QX30 = (math.sin(math.pi / 12), 0.0, 0.0, math.cos(math.pi / 12))     # 30 deg about x
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _leaf(obj):
@@ -132,11 +120,7 @@ def test_boxes():
 
 def main() -> int:
     test_boxes()
-    if _failures:
-        print(f"\n{len(_failures)} failure(s)")
-        return 1
-    print("\nall passed")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

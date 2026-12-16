@@ -19,16 +19,11 @@ from fluidform.vec import as_vec
 from fluidform.geometry_object import Material
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Camera, Scene
+from Tests._checks import check, finish
 
-_results = []
 V = lambda *a: as_vec([float(x) for x in a])
 RES = (160, 90)
 COPPER = (0.95, 0.64, 0.54)
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def _wgpu():
@@ -116,6 +111,4 @@ if __name__ == "__main__":
     test_light_env()
     test_exposure()
     test_rows()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

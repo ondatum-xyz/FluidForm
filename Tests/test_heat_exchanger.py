@@ -59,24 +59,12 @@ from scipy import ndimage
 
 import example_heat_exchanger as hx
 from fluidform.ir import wgsl_run
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
+from Tests._checks import _assert, finish
 
 MIN_WALL = 0.4      # mm: the printable minimum wall (AlSi10Mg, 0.4 mm beam)
 H_SCAN = 0.25       # mm: the layer scan's voxel (and the void count's)
 MAX_TIP = 2         # voxels: a layer patch this small may start in the air
 OVERHANG = 45.0     # deg from horizontal
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}" + (f"  ({detail})" if detail else ""))
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 D = hx.design()
@@ -453,8 +441,4 @@ if __name__ == "__main__":
               test_housing_overhang, test_layers, test_thermal, test_lipschitz, test_interfaces,
               test_bounds):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())
