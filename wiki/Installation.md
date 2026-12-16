@@ -67,11 +67,10 @@ To use an unreleased commit or tag without keeping a clone:
 pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@main"
 ```
 
-Four optional extras exist:
+Three optional extras exist:
 
 - `pip install "fluidform[denoise]"` adds `pyoidn` (Intel Open Image Denoise, about 50 MB) for [denoised renders](Rendering-Modes.md#denoising).
 - `pip install "fluidform[medical]"` adds `pydicom` and `nibabel` for compressed DICOM and NIfTI-2 scans ([Medical Imaging](Medical-Imaging.md)); the built-in readers cover uncompressed DICOM and NIfTI-1.
-- `pip install "fluidform[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing in this manual needs it.
 - `pip install "fluidform[edt]"` adds `edt` for faster distance transforms, which speeds up the [minimum feature size check](Printability.md#minimum-feature-size) and [lattice metrology](Infills-and-Lattices.md#measuring-a-lattice) on large grids. Lattice metrology gives identical results with it; the feature size check's distances agree to about seven significant figures. `edt` is licensed LGPL-3.0-or-later, unlike FluidForm (Apache-2.0); it is only ever an optional extra.
 
 ## Verify the install

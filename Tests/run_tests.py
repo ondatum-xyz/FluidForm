@@ -374,32 +374,14 @@ SUITES: list[dict] = [
     {
         "name":    "sdf_ir_fluid",
         "file":    "test_sdf_ir_fluid.py",
-        "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the reference formula (quirks included) on NumPy/WGSL/Slang, refresh without recompile",
+        "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the reference formula (quirks included) on NumPy/WGSL, refresh without recompile",
         "timeout": 600,
-    },
-    {
-        "name":    "sdf_ir_slang",
-        "file":    "test_sdf_ir_slang.py",
-        "desc":    "SDF IR Slang backend: WGSL-to-Slang translation, every kind of IR tree compiled by slangpy (Metal) and evaluated against NumPy, point-cloud refresh (skips without slangpy and a target compiler)",
-        "timeout": 1200,
     },
     {
         "name":    "direct_sdf_guide",
         "file":    "test_direct_sdf_guide.py",
-        "desc":    "Docs/DIRECT_SDF_TO_IR.md run: a user direct_sdf class raises a TypeError naming CustomSDF (to_ir, Scene, replace_objects, CSG operand, operators, an .SDF set on an object); the composed and CustomSDF washers agree; subclass rules; the composition on WGSL/Slang",
+        "desc":    "Docs/DIRECT_SDF_TO_IR.md run: a user direct_sdf class raises a TypeError naming CustomSDF (to_ir, Scene, replace_objects, CSG operand, operators, an .SDF set on an object); the composed and CustomSDF washers agree; subclass rules; the composition on WGSL",
         "timeout": 300,
-    },
-    {
-        "name":    "sdf_ir_slang_targets",
-        "file":    "test_sdf_ir_slang_targets.py",
-        "desc":    "SDF IR Slang on every target: every IR tree and every scene kernel compiled to HLSL, GLSL, SPIR-V, CUDA, C++, Metal and WGSL with the compiler bundled in slangpy (no device; compile only)",
-        "timeout": 900,
-    },
-    {
-        "name":    "sdf_ir_slang_scene",
-        "file":    "test_sdf_ir_slang_scene.py",
-        "desc":    "SDF IR Slang scene tracer: SlangScene vs WgslScene on the field, primary rays (lists, BVH walk, relaxed), shading, shadows, glass and live edits (skips without slangpy and wgpu)",
-        "timeout": 1200,
     },
     {
         "name":    "sdf_ir_wgsl",

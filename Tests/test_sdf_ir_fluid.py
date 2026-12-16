@@ -11,7 +11,7 @@ SDF IR: `FluidSystem` as a `FluidSet` node over its live particles.
       distance minus the radius, B = spacing - radius), so it overshoots the
       distance to its own surface by at most k; sublevel sets lie inside `bounds`; Lipschitz
       unproven
-  F4  WGSL and Slang (need wgpu / slangpy): the emitted code against the
+  F4  WGSL (needs wgpu): the emitted code against the
       reference; a refresh after the particles move takes effect without a
       recompile, in a program and in a scene
   F5  the IR's cell lists (``grids.Particles.packed``, what the GPU reads):
@@ -268,25 +268,6 @@ def test_wgsl(wgsl_run):
     return s, (cam, tgt)
 
 
-def test_slang(scene, view):
-    print("F4 Slang")
-    from fluidform.ir import slang_run
-    f = fluid(150, radius=0.3)
-    tree = f.to_ir()
-    pts = sample()
-    prog = slang_run.compile(tree)
-    want = numpy_eval.evaluate(tree, pts)
-    err = np.abs(prog.evaluate(pts) - want)
-    check("Slang matches the reference (>= 99.9% within 5e-4)", float((err < TOL).mean()) >= 0.999,
-          f"max {err.max():.1e}, {(err >= TOL).sum()} of {len(pts)} off")
-    s = slang_run.SlangScene([tree, ir.Box((1.0, 1.0, 1.0)).at((8.0, 14.5, 8.0))])
-    from fluidform.ir import wgsl_run
-    w = wgsl_run.WgslScene([tree, ir.Box((1.0, 1.0, 1.0)).at((8.0, 14.5, 8.0))])
-    a, b = w.trace(view[0], view[1], (48, 32), t_max=64.0), s.trace(view[0], view[1], (48, 32), t_max=64.0)
-    check("a Slang scene traces the same hits as WGSL", float((a[1] == b[1]).mean()) > 0.999,
-          f"{(a[1] == b[1]).mean():.4f}")
-
-
 if __name__ == "__main__":
     test_routing()
     test_analysis()
@@ -298,17 +279,9 @@ if __name__ == "__main__":
     except Exception:
         have_wgsl = False
     if have_wgsl:
-        scene, view = test_wgsl(wgsl_run)
-        try:
-            from fluidform.ir import slang_run
-            if slang_run.available():
-                test_slang(scene, view)
-            else:
-                print("  [SKIP] Slang: no working slangpy device")
-        except ImportError:
-            print("  [SKIP] Slang: slangpy is not installed")
+        test_wgsl(wgsl_run)
     else:
-        print("  [SKIP] WGSL and Slang: no wgpu adapter")
+        print("  [SKIP] WGSL: no wgpu adapter")
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

@@ -6,6 +6,8 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Removed: the Slang backend.** `fluidform.ir.slang_emit`, `fluidform.ir.slang_run` and the `slang` extra
+  (`slangpy`) are gone. Nothing in the library used them: shapes evaluate on NumPy and WGSL, as before.
 - **`evaluate(points, backend="auto")`.** On the GPU when there is an adapter (and the shape compiles
   there), else on NumPy. The FEA voxeliser, the production check and the advanced examples used their own
   copies of that choice and now use this; the FEA voxeliser's NumPy fallback runs on the thread pool, with

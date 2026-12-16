@@ -112,7 +112,6 @@ the lookup where core uses it.
 | `wgsl_run.py` | The wgpu device, `WgslScene` and `PathSession` (the progressive renderer). |
 | `progressive.py` | The accumulation schedule and the frame budget. |
 | `bake.py`, `grids.py`, `sections.py`, `scene_field.py` | Baked tables: distance grids, section profiles, the scene field. |
-| `slang_emit.py`, `slang_run.py` | An optional Slang backend. |
 
 ## From object to pixels
 

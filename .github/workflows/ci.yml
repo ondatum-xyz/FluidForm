@@ -34,15 +34,12 @@ env:
   # Too slow per PR (weekly.yml runs these).
   SKIP_TAGS: --exclude-tag slow
   # Nothing may skip where there is an adapter, except for a package no job
-  # here installs: slangpy (the three Slang suites and one check of
-  # sdf_ir_fluid; weekly.yml installs it), MkDocs (docs_site's build; docs.yml runs it), Open Image
+  # here installs: MkDocs (docs_site's build; docs.yml runs it), Open Image
   # Denoise (denoise; gpu-metal.yml installs it), OpenCascade
   # (issue202_step_merge's read-back) and the CT sample issue312_medical
   # downloads only when its example is run.
   NO_SKIPS: >-
-    --no-skips --allow-skip sdf_ir_slang --allow-skip sdf_ir_slang_scene
-    --allow-skip sdf_ir_slang_targets --allow-skip sdf_ir_fluid
-    --allow-skip docs_site --allow-skip denoise
+    --no-skips --allow-skip docs_site --allow-skip denoise
     --allow-skip issue202_step_merge --allow-skip issue312_medical
 
 jobs:

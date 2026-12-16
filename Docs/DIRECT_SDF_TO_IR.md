@@ -1,7 +1,7 @@
 # Writing your own shape: from `direct_sdf` classes to the IR
 
 FluidForm describes every library shape as a tree of IR nodes (see
-[SDF_IR.md](SDF_IR.md)), which runs on NumPy, WGSL and Slang. Before 0.4 you
+[SDF_IR.md](SDF_IR.md)), which runs on NumPy and WGSL. Before 0.4 you
 could write a class with its own Taichi `SDF(self, p)` method (a `direct_sdf`
 class), or set an `.SDF` function on an object. FluidForm no longer uses Taichi,
 so such a shape has no form it can evaluate. It raises
@@ -60,7 +60,7 @@ def washer(outer, inner, height, center=(0.0, 0.0, 0.0)):
 
 `washer(...)` is a `Subtract` of two `Cylinder` nodes (hard edge with `k=0`) with
 the same field as the class had (the test compares it with the `CustomSDF` washer
-below to 1e-6); it evaluates on NumPy, WGSL and Slang and has bounds. A factory function like this
+below to 1e-6); it evaluates on NumPy and WGSL and has bounds. A factory function like this
 is also how to hand a composed shape around: it returns an ordinary library
 object, so everything that takes one (scenes, voxelisation, export) takes it.
 
@@ -146,7 +146,7 @@ fn PFX_cyl(q: vec3<f32>, r: f32, hh: f32) -> f32 {
 `PFX_` in `WGSL` and `HELPERS` becomes a prefix unique to the object, so two shapes' helpers
 never clash. Set `EXACT = True` only when the field is the true distance outside the solid:
 then a smooth union or offset still gets a bounding box. Keep `LIPSCHITZ` honest or leave it
-`None`. A `CustomSDF` has no Slang form yet (WGSL and NumPy only).
+`None`.
 
 Two things the renderer relies on, as for any shape:
 
@@ -204,10 +204,7 @@ lines for a closed-form shape; `Slab` and `Torus` are good ones to copy):
    `_EVAL[n.MyNode] = lambda node, p: ...` and a branch in `_emit` that
    appends the node's `fn name(p: vec3<f32>, b: u32) -> f32` text, reading
    parameters with `_p(o + i)`, and returns `(name, o + n_params)`. Shared
-   arithmetic can still be a `@helper` formula called from both. The Slang
-   backend is a translation of the WGSL text, so it needs nothing of its own;
-   if the WGSL uses something new, add the rewrite to `slang_emit.translate`
-   and run `Tests/test_sdf_ir_slang_targets.py`.
+   arithmetic can still be a `@helper` formula called from both.
 4. **`ir/analysis.py`**: `bounds` (a box containing `{d <= level}`, or `None`)
    and `lipschitz` (an upper bound on the gradient, or the `native` value when
    unproven). An unproven rule is allowed; a wrong one is not. Say in a comment
@@ -216,8 +213,7 @@ lines for a closed-form shape; `Slab` and `Torus` are good ones to copy):
    class tables `_known` reads, keyed by the class).
 6. **Tests**: copy `Tests/test_sdf_ir_nodes.py`'s pattern (the node against the
    reference formula on NumPy and WGSL; sampled sublevel sets inside `bounds`;
-   sampled gradients under `lipschitz`), and `Tests/test_sdf_ir_slang.py` for
-   Slang.
+   sampled gradients under `lipschitz`).
 
 Data that changes (points, particles, a baked grid) goes in an identity-hashed
 holder like `grids.Cloud` or `grids.Particles` listed under `STATIC`, packed after
