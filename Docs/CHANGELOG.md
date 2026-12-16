@@ -19,6 +19,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
   776 g) and 1.42-2.27x stiffer in every case (1.21-2.02x on 1.5 mm voxels), and both brackets are under
   min(F_ty, F_tu / 1.5). The interfaces and load directions are representative and documented as such. The
   optimisation (about 5 minutes) is cached as an `.npz` in `~/.cache/fluidform`.
+- **Flow and thermal validation (#308).** `fluidform.openfoam` writes OpenFOAM v2312 cases from SDFs:
+  `export_flow_case` (laminar `simpleFoam`, the solid snapped out of a `blockMesh` box, temperature as a passive
+  scalar from isothermal walls) and `export_cht_case` (counterflow `chtMultiRegionSimpleFoam`: two fluids and
+  the wall between them, regions zoned by `snappyHexMesh` and split with coupled interfaces), each with
+  `Allrun`, function objects for pressure, bulk temperature, wall temperature and heat flux, and
+  `fluidform_case.json`. `run_case` runs one in the `opencfd/openfoam-default` Docker image;
+  `read_flow_results` / `read_cht_results` read pressure drop, NTU, h, UA = q / LMTD back. The heat exchanger
+  example gains `--openfoam DIR [--run]` and `--cfd-report DIR`; on a section of its core (0.125 mm wall cells), CFD
+  gives a UA 29% above the porous-medium model's and a pressure drop 36-46% above it, with a mesh study across three meshes (manual page Flow and Thermal Validation; reference results in
+  `Examples/Advanced/cfd_reference`). Suite `issue308_openfoam`.
 - **Topology optimisation over several load cases.** `optimise_topology` and `TopologyProblem` take a list
   of `LoadCase`s and optional `weights`. The objective is the weighted sum of the compliances, and the
   history records each case's compliance. The new `case_weights` gives 1 / each case's compliance on the

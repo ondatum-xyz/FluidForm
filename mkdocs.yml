@@ -82,6 +82,7 @@ nav:
       - Printability.md
       - Fields-and-Point-Clouds.md
       - Fluid-Simulation.md
+      - Flow-and-Thermal-Validation.md
       - Scene-Files.md
   - Libraries:
       - Medical-Imaging.md

@@ -1,0 +1,46 @@
+{
+  "kind": "flow",
+  "axis": 0,
+  "box": [
+    [
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      31.0,
+      14.0,
+      14.0
+    ]
+  ],
+  "velocity": 0.027357996026791037,
+  "fluid": {
+    "name": "water",
+    "rho": 992.2,
+    "mu": 0.000653,
+    "k": 0.631,
+    "cp": 4179.0
+  },
+  "cell": 0.5,
+  "refine": 2,
+  "sides": "slip",
+  "planes": [
+    8.5,
+    22.5
+  ],
+  "location": [
+    1.5015375,
+    1.5027125,
+    1.5038875
+  ],
+  "stl_triangles": 81920,
+  "notes": {
+    "example": "example_heat_exchanger",
+    "cell": 7.0,
+    "level": 0.32,
+    "section": [
+      5.0,
+      26.0
+    ]
+  }
+}
