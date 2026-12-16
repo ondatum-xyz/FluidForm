@@ -7,6 +7,11 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
 
 ## Unreleased
 
+- **Optional compiled simplifier.** With the `fluidform-core` package installed (not on PyPI), exports with
+  `tolerance=` simplify with its kernel: the same checks on every collapse, cheapest edge first instead of in rounds.
+  On a gyroid lattice a whole STL export took 1.4 s instead of 11.2 s at 128 and 6.5 s instead of 51.7 s at 256. The
+  meshes differ from the Python simplifier's, so build records name which one made them. Without the package, inside
+  `mesh_simplify.stopping`, with `FLUIDFORM_CORE=0`, or when `simplify` is given a `distance`, nothing changes.
 - **Removed: the Slang backend.** `fluidform.ir.slang_emit`, `fluidform.ir.slang_run` and the `slang` extra
   (`slangpy`) are gone. Nothing in the library used them: shapes evaluate on NumPy and WGSL, as before.
 - **`evaluate(points, backend="auto")`.** On the GPU when there is an adapter (and the shape compiles

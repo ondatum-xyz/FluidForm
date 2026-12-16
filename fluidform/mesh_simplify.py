@@ -37,14 +37,20 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import os
 
 import numpy as np
+
+try:
+    import fluidform_core as _core                  # optional: compiled kernels (``simplify_grid``)
+except ImportError:
+    _core = None
 
 #: Default ``min_fraction``: stop after a round that collapses under 1% of the
 #: vertices. Before this default it was 0.002 (pass that for the old meshes).
 MIN_FRACTION = 0.01
 
-_min_fraction = contextvars.ContextVar("fluidform_simplify_min_fraction", default=MIN_FRACTION)
+_min_fraction = contextvars.ContextVar("fluidform_simplify_min_fraction", default=None)
 
 
 @contextlib.contextmanager
@@ -52,7 +58,10 @@ def stopping(min_fraction):
     """Within the block, `simplify` calls that don't pass ``min_fraction``
     use this one: for the export paths (``tolerance=``), which call
     `simplify` themselves. ``stopping(0.002)`` gives the meshes from before
-    the 1% default; build records rebuild with the value they were made with."""
+    the 1% default; build records rebuild with the value they were made with.
+
+    Rounds belong to the Python simplifier, so inside the block `simplify_grid`
+    uses it even where the compiled one is installed."""
     token = _min_fraction.set(float(min_fraction))
     try:
         yield
@@ -62,7 +71,36 @@ def stopping(min_fraction):
 
 def current_min_fraction() -> float:
     """The ``min_fraction`` a `simplify` call without one uses here."""
-    return _min_fraction.get()
+    value = _min_fraction.get()
+    return MIN_FRACTION if value is None else value
+
+
+def grid_simplifier():
+    """What `simplify_grid` runs here: ``"fluidform-core <version>"`` for the
+    compiled kernel, None for the Python one (the package isn't installed,
+    ``FLUIDFORM_CORE=0`` is set, or a `stopping` block is open)."""
+    if _core is None or os.environ.get("FLUIDFORM_CORE") == "0" or _min_fraction.get() is not None:
+        return None
+    return f"fluidform-core {_core.__version__}"
+
+
+def simplify_grid(vertices, faces, tolerance, grid, origin, step):
+    """`simplify` a mesh against the sampled grid it was cut from (read by plain
+    trilinear interpolation; cubic cells of side ``step``).
+
+    With the optional ``fluidform-core`` package its compiled kernel runs: the
+    same checks on every collapse, but the cheapest edge first instead of in
+    rounds, about ten times faster. The meshes differ, because the order does.
+
+    Returns:
+        (vertices, faces, kept), as `simplify`.
+    """
+    if grid_simplifier() is None:
+        from .marching_cubes import _trilinear
+        return simplify(vertices, faces, tolerance, distance=_trilinear(grid, origin, step))
+    return _core.simplify_mesh(np.ascontiguousarray(vertices, np.float64), np.ascontiguousarray(faces, np.int64),
+                               float(tolerance), np.ascontiguousarray(grid, np.float32),
+                               tuple(float(x) for x in origin), float(step))
 
 
 def _gather(offsets, data, keys):
@@ -141,7 +179,7 @@ def simplify(vertices, faces, tolerance, distance=None, max_rounds=60, max_turn_
     if len(f) == 0 or tolerance <= 0:
         return v, f, np.arange(n)
     if min_fraction is None:
-        min_fraction = _min_fraction.get()
+        min_fraction = current_min_fraction()
     q = _quadrics(v, f)
     planes = np.bincount(f.ravel(), minlength=n).astype(np.float64)   # planes each quadric holds
     alive = np.ones(n, bool)

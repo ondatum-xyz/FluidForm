@@ -217,8 +217,8 @@ def _trilinear(grid, origin, step):
 
 def _simplified(mesh, tolerance, grid, origin, step):
     """``mesh`` simplified to ``tolerance`` against the grid's surface."""
-    from .mesh_simplify import simplify
-    v, f, _ = simplify(mesh.vertices, mesh.faces, tolerance, distance=_trilinear(grid, origin, step))
+    from .mesh_simplify import simplify_grid
+    v, f, _ = simplify_grid(mesh.vertices, mesh.faces, tolerance, grid, origin, step)
     return trimesh.Trimesh(vertices=v, faces=f, process=False)
 
 
@@ -284,8 +284,8 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
             g = local + lo
             world = origin + g * st
             if tolerance:
-                from .mesh_simplify import simplify
-                world, faces, kept = simplify(world, faces, tolerance, distance=_trilinear(grid, b_origin, st))
+                from .mesh_simplify import simplify_grid
+                world, faces, kept = simplify_grid(world, faces, tolerance, grid, b_origin, st)
                 g, seam = g[kept], seam[kept]          # seam vertices never move
             pieces[k].append((world, np.asarray(faces, np.int64), g, seam, len(pieces[k])))
         if meshed % 20 == 0:
@@ -326,14 +326,19 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
 
 def _mesh_settings(tolerance, voxel) -> dict:
     """The meshing settings a build record keeps, when they're set (records
-    from before #309 stay as they were). With a tolerance, also where
-    simplification stops (`mesh_simplify.stopping`), so the record rebuilds
-    the same mesh if the default changes."""
+    from before #309 stay as they were). With a tolerance, also what
+    simplified it: the compiled kernel and its version, or where the Python
+    one stops (`mesh_simplify.stopping`), so the record rebuilds the same mesh
+    on a machine with the other, or if the default changes."""
     out = {}
     if tolerance:
-        from .mesh_simplify import current_min_fraction
+        from .mesh_simplify import current_min_fraction, grid_simplifier
         out["tolerance"] = float(tolerance)
-        out["simplify_min_fraction"] = current_min_fraction()
+        core = grid_simplifier()
+        if core:
+            out["simplifier"] = core
+        else:
+            out["simplify_min_fraction"] = current_min_fraction()
     if voxel:
         out["voxel"] = float(voxel)
     return out

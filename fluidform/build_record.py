@@ -247,7 +247,13 @@ def verify(record_or_path, directory=None) -> CheckResult:
 
 
 def _export(scene, export: dict, directory: Path) -> list:
-    from .mesh_simplify import stopping
+    from .mesh_simplify import grid_simplifier, stopping
+    made_with = export.get("simplifier")
+    if made_with:
+        if grid_simplifier() != made_with:
+            raise ValueError(f"this record's mesh was simplified by {made_with}; here it is "
+                             f"{grid_simplifier() or 'the Python simplifier'}, which gives a different mesh")
+        return _export_files(scene, export, directory)
     # Records with a tolerance from before simplify_min_fraction was kept were
     # made with 0.002, the default then.
     with stopping(export.get("simplify_min_fraction", 0.002)):
