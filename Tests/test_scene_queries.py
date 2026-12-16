@@ -1,6 +1,5 @@
 """
-test_scene_queries.py — scene queries and the grid bake without Taichi kernels
-(step 5 of Docs/plans/after_0.2.0.md).
+test_scene_queries.py — scene queries and the grid bake
 
   1  ``closest_point`` / ``surface_normal`` on a scene of IR objects: the signed distance,
      the owning object, the surface point and the normal match the analytic shapes

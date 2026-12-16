@@ -1,8 +1,8 @@
 """
 Tests/test_wgsl_grid.py
 =======================
-The scene's baked grid in the WGSL renderer (Docs/plans/baked_grid_wgsl.md,
-step 2): ``WgslScene(trees, grid=scene_grid(scene), grid_store=scene.grid_store)``.
+The scene's baked grid in the WGSL renderer:
+``WgslScene(trees, grid=scene_grid(scene), grid_store=scene.grid_store)``.
 
   W1  layout: the grid is object len(trees); grid-only marches the grid alone,
       the analytic layer marches it with every object; the objects' own tree

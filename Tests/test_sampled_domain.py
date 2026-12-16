@@ -1,4 +1,4 @@
-"""SampledDomain (step 4 of Docs/plans/next_steps.md): one sampling of a scene
+"""SampledDomain: one sampling of a scene
 that several exports read, and the CPU grid sampler's chunked points.
 
   D1  the domain's grid is the exporters' own; ``sdf`` is ``sample_grid(rendered=True)``

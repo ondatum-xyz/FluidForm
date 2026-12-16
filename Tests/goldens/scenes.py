@@ -16,7 +16,6 @@ Each entry is a SceneSpec with a zero-arg `build` callable that returns
 * Warps                 — twist & shear (SDF IR step guard, shear bounds)
 * Baked grid            — grid edits (offset, shell, fillet, booleans) and the
                           sdf_cache, as the WGSL renderer draws them too
-                          (Docs/plans/baked_grid_wgsl.md)
 
 Scene callables must be idempotent and side-effect-free at module import
 time (they're called by the test driver, not here).
@@ -382,8 +381,7 @@ def _grid_with_mesh() -> Tuple[list, Vec3]:
     """A mesh is not bakeable, so it is marched beside the grid, which holds
     the box alone: the offset shrinks the box and leaves the mesh as it was.
     (Until the grid held only the bakeable objects, the march took
-    min(grid, every object) and the box as built hid the offset:
-    Docs/plans/baked_grid_wgsl.md, risk 2.)"""
+    min(grid, every object) and the box as built hid the offset.)"""
     from fluidform.mesh_object import MeshObject
     from fluidform.primitives import Box
     box = Box(center=[-2.0, 0, 0], bounds=[2.0, 2.0, 2.0], **_mat(color=(0.3, 0.7, 0.35)))

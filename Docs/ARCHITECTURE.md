@@ -421,7 +421,7 @@ Things to know:
   are not cubes for a box that is not a cube. `Scene.grid_detail = f` adds a detail layer
   (`grid_store.bake_detail`): in the cells the surface crosses, bricks of samples at 1/f of the pitch,
   for memory that grows with the surface's area. A grid edit drops the layer.
-- **The grid is dense.** A sparse grid is not built; see `ROADMAP.md`, Phase 9, for when it would be.
+- **The grid is dense.** A sparse grid is not built; see `ROADMAP.md` for when it would be.
 - **Queries.** `Scene.ray_cast` traces the scene on the GPU; `closest_point` and `surface_normal`
   evaluate the formulas on NumPy.
 

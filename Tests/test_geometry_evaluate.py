@@ -1,8 +1,8 @@
 """
 Tests/test_geometry_evaluate.py
 ===============================
-`GeometryObject.evaluate(points)`: the way to sample an object's SDF
-(stage 1 of Docs/plans/taichi_removal.md). It goes through the IR on NumPy
+`GeometryObject.evaluate(points)`: the way to sample an object's SDF.
+It goes through the IR on NumPy
 or WGSL, and must agree with the closed-form distances written out here
 (the Taichi `.SDF` oracle this used to compare with is gone).
 

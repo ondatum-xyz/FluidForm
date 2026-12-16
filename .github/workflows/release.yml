@@ -22,7 +22,7 @@ name: Release
 # Every action is pinned to a full commit SHA (the version is in the comment
 # beside it): a moved tag can't change the code that holds the OIDC token.
 #
-# One-off setup by the owner (Docs/RELEASE_ROADMAP.md, Phase 5): on pypi.org
+# One-off setup by the owner (Docs/RELEASING.md): on pypi.org
 # and test.pypi.org add a pending trusted publisher for project "fluidform",
 # owner "ondatum-xyz", repository "FluidForm", workflow "release.yml",
 # environment "pypi" (test.pypi.org: "testpypi"); in the repository's

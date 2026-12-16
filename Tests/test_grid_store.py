@@ -2,7 +2,7 @@
 Tests/test_grid_store.py
 ========================
 `grid_store.GridStore`: the scene's baked grid on the CPU, and the WGSL
-renderer's grid sampler (Docs/plans/baked_grid_wgsl.md, step 1).
+renderer's grid sampler.
 
   S1  the array is zeros before the first bake; a bake (set) replaces it
   S2  every set counts a version; a wrong shape is refused

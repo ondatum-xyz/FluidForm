@@ -1,4 +1,4 @@
-"""Voxel-grid edit operations without Taichi (stage 2 of Docs/plans/taichi_removal.md).
+"""Voxel-grid edit operations.
 
 The Scene's baked SDF grid (offset, shell, smoothen, fillet, the booleans and
 the spatial filters) used to be edited by Taichi kernels. These work on the

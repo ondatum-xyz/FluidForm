@@ -1,6 +1,7 @@
 # FluidForm — Changelog
 
-Most recent work at the top. Dates are approximate (derived from git log).
+Most recent work at the top. Dates are approximate (derived from git log). The plans that older entries cite
+(`Docs/plans/`, `Docs/RELEASE_ROADMAP.md` and the roadmap's phases) are in the repository as of `v0.5.0`.
 
 ---
 
@@ -1889,7 +1890,7 @@ propulsion analysis it carried is gone.
   its existing refraction and transparency. Regression tests cover both
   tiers and material changes without another Direct compilation. The paired
   Metal benchmark now measures **61.64 → 26.97 ms** at 960×540 (56% less
-  frame time); see [Direct glass performance](archive/DIRECT_GLASS_PERFORMANCE.md).
+  frame time); see `Docs/archive/DIRECT_GLASS_PERFORMANCE.md` (in git history).
 
 - **New `TransitionSection` and example `Advanced/example_coral_vent.py`: a
   round coral core becomes a rectangular one.** A vent adapter: one channel

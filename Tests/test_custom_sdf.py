@@ -1,5 +1,5 @@
 """CustomSDF and the ``Custom`` IR node: a user shape written as WGSL plus
-NumPy, with no Taichi (step 6 of Docs/plans/after_0.2.0.md).
+NumPy.
 
   C1  the NumPy and WGSL forms agree, and match the composed (library) shape
   C2  parameters are live: changing one changes the field, not the compiled structure

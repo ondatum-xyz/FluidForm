@@ -1,4 +1,4 @@
-"""The scene's baked SDF grid, held on the CPU (Docs/plans/baked_grid_wgsl.md).
+"""The scene's baked SDF grid, held on the CPU.
 
 The grid edits (``grid_ops``) work on NumPy arrays, and the WGSL renderer needs
 the grid in a wgpu buffer, so :class:`GridStore` keeps the NumPy array:
