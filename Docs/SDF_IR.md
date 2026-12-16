@@ -1,8 +1,7 @@
 # SDF IR (prototype, phases 1–4)
 
 > **Status (0.4.0).** The IR is now the only way FluidForm evaluates a shape:
-> NumPy (`numpy_eval`) on the CPU and WGSL on the GPU, with Slang as an
-> optional backend. Taichi, the `taichi_lower` backend and the `Native` node
+> NumPy (`numpy_eval`) on the CPU and WGSL on the GPU. Taichi, the `taichi_lower` backend and the `Native` node
 > were removed in 0.4.0, and a user `direct_sdf` class raises `DirectSDFError`
 > (write it as a `CustomSDF`). The phase sections below are the design record
 > and keep their original measurements; where they compare against "Taichi" or
@@ -17,7 +16,7 @@ phase 3 makes the renderer use it (see
 [Phase 3](#phase-3-the-renderer-uses-the-ir)); phase 4 emits WGSL and runs
 it without Taichi (see [Phase 4](#phase-4-a-second-backend-wgsl)). The
 sections after Phase 4 add nodes until every library operator and object has
-one (a user `direct_sdf` class stays `Native`), and a Slang backend.
+one (a user `direct_sdf` class stays `Native`).
 
 ## Why
 
@@ -95,7 +94,7 @@ Nodes:
   `Transform`).
 - `Custom(wgsl, fn, params, helpers, bounds, lipschitz, exact)`: a user shape as WGSL text plus a NumPy
   function, with live `params` (`k[i]` in the WGSL), written through `CustomSDF`
-  (`Docs/DIRECT_SDF_TO_IR.md`). NumPy and WGSL only; the Slang backend refuses it.
+  (`Docs/DIRECT_SDF_TO_IR.md`). NumPy and WGSL.
 - (Removed in 0.4.0: `Native`, an opaque Taichi function for a user
   `direct_sdf` class, which ran on the Taichi backend only.)
 
@@ -108,7 +107,6 @@ Nodes:
 | `taichi_lower.py` | (Removed in 0.4.0.) Lowered a tree to a Taichi function and batch kernel. |
 | `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, one slot layout shared with every backend; no wgpu import. A node with a formula gets a call of its generated function (or its own traced function, when it has `STATIC` fields); the buffer readers above have hand-written rules. |
 | `sections.py`, `grids.py` | The data some nodes carry: a section generator's tables (`SectionSpec`), baked grids (`Grid`) and changing point lists (`Cloud`), each compared by identity and packed after the parameter slots. |
-| `slang_emit.py`, `slang_run.py` | Slang from the WGSL text (one set of rules), a runner for single trees and `SlangScene`, the scene tracer on slangpy (Metal). See [A Slang backend](#a-slang-backend). |
 | `wgsl_run.py` | Needs `wgpu` (a core dependency): `WgslProgram.evaluate(points)` for one tree, and `WgslScene` (many trees: `evaluate`, `trace`, `render` with shadows and glass). |
 | `analysis.py` | `bounds(tree, level=0)`: a conservative AABB of `{SDF <= level}`, or `None` if unbounded. `lipschitz(tree)`: an upper bound on \|∇SDF\| within those bounds. |
 
@@ -1190,7 +1188,7 @@ of points, joined by the exponential smooth minimum (`k = radius / 2`).
 
 `FluidSystem` is a `FluidSet` node over a `grids.Particles` holder (its `pos`,
 `num_particles` and cell grid, read when needed: a physics step is an edit, not
-a recompile, and WGSL/Slang `refresh` repack them). The node is the library's
+a recompile, and WGSL `refresh` repacks them). The node is the library's
 field, because the point is that every backend agrees with `FluidSystem.SDF`:
 
 - It starts at `min(2.0, margin - radius)`, `margin` being the distance from
@@ -1235,7 +1233,7 @@ field, because the point is that every backend agrees with `FluidSystem.SDF`:
   with the particles. Outside the box the scene sees the box distance rather
   than the far value, which is the better bound.
 - Taichi reads the system's own cell lists, so `grid.build` (what `update`
-  calls) must have run; NumPy, WGSL and Slang bin the positions themselves
+  calls) must have run; NumPy and WGSL bin the positions themselves
   (`Particles.packed`: counts, resolution, spacing, origin, cell starts, sorted
   positions, fixed size).
   The default 64^3 grid is 262,145 cell starts, about 1 MB in the parameter
@@ -1243,7 +1241,7 @@ field, because the point is that every backend agrees with `FluidSystem.SDF`:
 - `Tests/test_sdf_ir_fluid.py` checks the node against the class SDF, the
   Taichi lowering and edits, the bound lemma, sampled sublevel sets, a sphere
   trace against the tunnelling bound, the cell grid on parallel threads, and
-  WGSL and Slang (field, refresh, a scene with the fluid as a culled leaf).
+  WGSL (field, refresh, a scene with the fluid as a culled leaf).
 
 ## The reference objects
 
@@ -1267,66 +1265,6 @@ almost no new nodes:
   surface only (never negative) and jumps at its base plane, as in the
   library, so no Lipschitz constant is claimed; its sublevel sets are inside
   the hint box grown by the level.
-
-## A Slang backend
-
-`slang_emit.py` emits a tree as Slang, which compiles to Metal, CUDA, HLSL,
-SPIR-V and more; `slang_run.py` compiles and runs it through the optional
-`slangpy` package: `SlangProgram` evaluates one tree (like `WgslProgram`) and
-`SlangScene` is the scene tracer (like `WgslScene`).
-
-- **One set of rules.** Rather than a third copy of every node's formula, the
-  Slang is a translation of the WGSL `wgsl_emit` already produces. Everything
-  the emitter writes comes from a small vocabulary (`fn`, `let`/`var`,
-  `select`, `vecN<T>`, scalar casts, a few builtins that Slang names
-  differently, one `array<f32, N>` and one struct), and `translate` rewrites it
-  with a few regexes and a paren-matching pass for `select`. A new node needs
-  its WGSL rule and nothing else. `var x: array<T, N>` becomes
-  `T x[N] = {}` because WGSL zeroes it and Slang does not (Slang warned about
-  the read-before-write it could not prove).
-- **Reserved words.** `half`, `line`, `point`, `sample` and friends are types
-  or keywords in HLSL-family languages, so the translator renames a list of
-  them (`half` -> `half_`) before it rewrites anything.
-- **The kernel.** The data layout is the WGSL one (PARAMs, then grid, table and
-  point data in one `StructuredBuffer<float>`), so `pack_grids` and
-  `refresh` are shared. Metal cannot call `GetDimensions` in a compute
-  kernel, so the point count comes from a one-element buffer, and the entry
-  point is not called `main` (Slang renames it, and the CPU target then
-  fails).
-- **Verified on Metal**, which needs Apple's Metal Toolchain
-  (`xcodebuild -downloadComponent MetalToolchain`): `Tests/test_sdf_ir_slang.py`
-  evaluates 116 trees (every primitive and lattice, the grid-backed ones, the
-  domain operators, all six section generators and strips, fractals, point
-  clouds, the reference objects) and each matches NumPy to the tolerance the
-  WGSL suites use (the hash-noise roughen cases at their 98.5% fraction). The
-  slangpy CPU device crashes and its wgpu device does not start here.
-- **Every other target, compile only.** Only Metal (and a CPU device) come up
-  as slangpy devices on this Mac, but the Slang compiler library bundled with
-  slangpy emits every target, and `Tests/_slang_targets.py` drives it through
-  `ctypes` (its legacy C API) with no device. `Tests/test_sdf_ir_slang_targets.py`
-  compiles all 117 trees and all 9 scene kernel variants (field, trace with
-  leaf lists and relaxed stepping, tile builder, shading with shadows and
-  glass) to HLSL, GLSL, SPIR-V, CUDA, C++, Metal and WGSL: all accepted. That
-  shows Slang's front and back ends take the code, and its bundled glslang
-  builds the SPIR-V. It does not show dxc, nvcc or a Vulkan/CUDA driver builds
-  it, nor that it computes the right values there: Metal is the only target
-  run.
-- **The scene tracer** is the same translation applied to `wgsl_scene.emit_scene`.
-  `translate_scene` adds what the scene kernels use beyond a tree's
-  vocabulary: the `var<storage>` bindings become global `StructuredBuffer`s
-  (the host sets them by name), the entry point a `[numthreads]` kernel
-  (`traceMain`, `shadeMain`, `tilesMain`, `evalMain`), `loop {}` a
-  `while (true)`, `ptr<function, array<T, N>>` an `inout T a[N]`, and `select`
-  becomes Slang's `select(c, t, f)`. There are no atomics or workgroup memory
-  in the WGSL, so nothing else was needed. `slang_run.SlangScene` subclasses
-  `WgslScene` and replaces only the buffer, pipeline and dispatch methods, so
-  the layout, BVH, tile lists, materials, `trace`, `render` and `refresh` are
-  the same code. Because there is one source, `Tests/test_sdf_ir_slang_scene.py`
-  checks the Slang against the WGSL scene: scene field, primary rays (leaf
-  lists, BVH walk, not ray-aware, relaxed), shaded images, hard shadows, glass,
-  and edits without a recompile. On Metal they agree (same hits and depths;
-  images within a few 1e-3, glass to float rounding). The Slang `Node` struct
-  has the WGSL byte layout (two `float3` and two `int`, 32 bytes).
 
 ## Not yet covered
 

@@ -10,7 +10,7 @@ have the same field; a subclass keeps its IR form unless it overrides `SDF`.
   G2  subclass without / with an SDF override
   G3  the refusal: to_ir(), Scene(objects=...), replace_objects, a CSG operand,
       an operator on top, an .SDF set on an object
-  G4  the backends: the composition runs on WGSL (and Slang)
+  G4  the backends: the composition runs on WGSL
 
 Run standalone:
     python Tests/test_direct_sdf_guide.py
@@ -200,13 +200,6 @@ def test_backends():
     pts = RNG.uniform(-3, 3, (2000, 3))
     err = np.abs(wgsl_run.compile(tc).evaluate(pts) - numpy_eval.evaluate(tc, pts)).max()
     check("the composition evaluates on WGSL", err < 5e-4, f"{err:.1e}")
-    try:
-        from fluidform.ir import slang_run
-        if slang_run.available():
-            err = np.abs(slang_run.compile(tc).evaluate(pts) - numpy_eval.evaluate(tc, pts)).max()
-            check("and on Slang", err < 5e-4, f"{err:.1e}")
-    except ImportError:
-        print("  [SKIP] Slang: slangpy is not installed")
 
 
 if __name__ == "__main__":

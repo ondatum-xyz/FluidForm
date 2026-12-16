@@ -479,7 +479,6 @@ print(type(row.to_ir()).__name__, type(block.to_ir()).__name__)              # P
 
 ## Limits
 
-- A `CustomSDF` has WGSL and NumPy forms only. It has no form for the optional Slang backend.
 - `sdf_formula` covers formulas that are one expression of the point, the parameters and the inputs. It has no loop with a count that depends on the point, no early exit and no access to your own data buffers; write those as WGSL and NumPy.
 - Classes written for versions before 0.4 that define a Taichi `SDF(self, p)` method, or that set an `.SDF` function on an object, can no longer be evaluated. They raise `DirectSDFError` (a `TypeError`) when they enter a scene, when they are used as a boolean operand, or when `to_ir()` is called. Rewrite them as a `CustomSDF`.
 - A subclass of a library shape that only adds methods or defaults (and does not replace the formula) needs none of this: it keeps the library shape's own formula.
