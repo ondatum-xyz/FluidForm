@@ -1,8 +1,11 @@
 [package]
 name = "ff-mesh"
-description = "Mesh kernels: tolerance-bounded simplification against a sampled grid"
+description = "Mesh kernels: marching cubes, tolerance-bounded simplification, STL"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+rayon = "=1.12.0"

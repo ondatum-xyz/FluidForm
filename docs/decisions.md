@@ -38,4 +38,4 @@ more because it removes more triangles.
 
 The tolerance bounds distance, and nothing in the rules bounds angle. Limiting the turn per collapse to 15 degrees brought
 it to +2.1%, at 3.5 times the triangles (measured with the 1e-2 weight). The rules are unchanged. A caller who needs area
-should use a tolerance of a tenth of a voxel (+0.5%).
+should use a tolerance of a tenth of a voxel (+0.5 to +1.0%).
