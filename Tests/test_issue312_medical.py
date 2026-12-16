@@ -48,19 +48,12 @@ import numpy as np  # noqa: E402
 import fluidform  # noqa: E402
 from fluidform import medical as md  # noqa: E402
 from _dicom_writer import write_slice  # noqa: E402
+from Tests._checks import _assert, finish
 
-PASS, FAIL = "PASS", "FAIL"
-_failures = []
 TMP = Path(tempfile.mkdtemp(prefix="medical_"))
 
 C, R = np.array([5.0, -3.0, 10.0]), 20.0          # the phantom sphere, LPS mm
 SP, N, O = np.array([0.8, 0.8, 1.25]), np.array([64, 64, 48]), np.array([-20.0, -28.0, -20.0])
-
-
-def _assert(cond, label, detail=""):
-    print(f"  {PASS if cond else FAIL}  {label}" + (f"  ({detail})" if detail else ""))
-    if not cond:
-        _failures.append(label)
 
 
 def _raises(fn, exc, text=""):
@@ -447,8 +440,4 @@ def test_example():
 if __name__ == "__main__":
     for t in (test_nifti, test_dicom, test_optional_readers, test_volume, test_sdf, test_library, test_example):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

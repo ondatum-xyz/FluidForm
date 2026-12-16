@@ -21,14 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fluidform.vec import as_vec
-
-_failures = []
-
-
-def _assert(cond, name, detail=""):
-    print(f"  {'PASS' if cond else 'FAIL'}  {name}" + (f"  {detail}" if detail and not cond else ""))
-    if not cond:
-        _failures.append(name)
+from Tests._checks import _assert, finish
 
 
 def test_a1_lazy_import():
@@ -164,7 +157,4 @@ if __name__ == "__main__":
     for t in (test_a1_lazy_import, test_a2_all_names, test_a3_legacy_modules,
               test_a4_api_alias, test_a5_no_taichi, test_a6_renamed):
         t()
-    if _failures:
-        print(f"{len(_failures)} failed")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

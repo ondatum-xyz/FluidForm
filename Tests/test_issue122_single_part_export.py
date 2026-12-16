@@ -33,19 +33,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from fluidform.marching_cubes import MarchingCubes, _sampling_grid
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond, name, detail=""):
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def _span(origin, step, shape):
@@ -89,8 +77,4 @@ def test_sphere_beside_far_box_volume():
 if __name__ == "__main__":
     test_grid_follows_enabled_objects()
     test_sphere_beside_far_box_volume()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

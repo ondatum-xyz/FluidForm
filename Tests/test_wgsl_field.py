@@ -38,15 +38,10 @@ from fluidform.ir import nodes as n, numpy_eval, scene_field
 from fluidform.point_cloud import PointCloud
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene
+from Tests._checks import check, finish
 
-_results = []
 RNG = np.random.default_rng(0)
 V = lambda *a: [float(x) for x in a]
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def _wgpu():
@@ -253,13 +248,11 @@ def test_sampling():
 if __name__ == "__main__":
     if "--only" in sys.argv:
         globals()[sys.argv[-1]]()
-        sys.exit(_results.count(False) > 0)
+        sys.exit(finish())
     test_nodes()
     test_state()
     test_render()
     test_window()
     test_volume()
     test_sampling()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

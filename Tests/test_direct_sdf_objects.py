@@ -44,20 +44,7 @@ from fluidform import CustomSDF
 from fluidform.primitives import Primitives, Sphere
 from fluidform.scene_io import load_scene, save_scene
 from fluidform.scene_renderer import BuildVolume, Scene, _is_grid_backed
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
+from Tests._checks import _assert, finish
 
 # ---------------------------------------------------------------------------
 # Test fixture: a minimal third-party direct-SDF primitive.
@@ -243,12 +230,4 @@ if __name__ == "__main__":
     test_n3_describe_returns_info()
     test_n4_scene_io_name_roundtrip()
 
-    print()
-    if _failures:
-        print(f"FAILED  {len(_failures)} test(s):")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    else:
-        print("All direct_sdf + identity tests passed.")
-        sys.exit(0)
+    sys.exit(finish())

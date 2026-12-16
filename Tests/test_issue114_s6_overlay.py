@@ -37,14 +37,7 @@ from fluidform.ir import from_scene
 from fluidform.physics import PLA, FixedSupport, Force, LoadCase, analyse, clear_stress, field_at, show_stress, stress_ramp
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    detail = str(detail)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def cantilever():
@@ -222,6 +215,4 @@ if __name__ == "__main__":
     test_show()
     test_build_tab()
     test_render()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

@@ -90,19 +90,7 @@ from scipy import ndimage
 from fluidform.evolving_section import (ChainSection, DiscSplittingSection, EvolvingSection, MazeSection, SectionStrip,
                                        SplittingSection, _BandMixin)
 import example_coral_cores as cc
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def _sdf(objs, pts) -> np.ndarray:
@@ -626,11 +614,4 @@ if __name__ == "__main__":
     test_s9_strip_slices()
     test_s10_unbaked_face()
     test_s11_reports()
-    print()
-    if _failures:
-        print(f"FAILED  {len(_failures)} test(s):")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    print("All EvolvingSection tests passed.")
-    sys.exit(0)
+    sys.exit(finish())

@@ -28,14 +28,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fluidform import ir
 from fluidform.ir import numpy_eval
 from test_sdf_ir_wgsl_scene import _first_hits, _rays
+from Tests._checks import check, finish
 
-_results = []
 MAX_STEPS = 512
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def _against_march(d, truth, tol=0.05):
@@ -140,6 +135,4 @@ if __name__ == "__main__":
     test_roughened(wgsl_run)
     test_plain(wgsl_run)
     test_gyroid(wgsl_run)
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

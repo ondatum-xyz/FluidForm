@@ -39,14 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fluidform.vec import Vec
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
-
+from Tests._checks import check, finish
 
 V = lambda *a: Vec([float(x) for x in a])
 RES = (160, 120)
@@ -445,6 +438,4 @@ if __name__ == "__main__":
     test_backend()
     test_render_image()
     test_cloud()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

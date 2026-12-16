@@ -51,7 +51,7 @@ from fluidform.vec import as_vec
 from fluidform.primitives import Box, Sphere, Cylinder, Torus, HexPrism, Octahedron
 from fluidform.step_writer import write_scene_step, step_unsupported_reason
 import logging
-
+from Tests._checks import _assert, finish
 
 # FluidForm reports through logging; route it to whatever sys.stdout is at
 # emit time so the redirect_stdout captures below see it.
@@ -67,19 +67,6 @@ class _StdoutHandler(logging.StreamHandler):
 
 logging.getLogger("fluidform").addHandler(_StdoutHandler())
 logging.getLogger("fluidform").setLevel(logging.INFO)
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def V(*a):
@@ -278,15 +265,7 @@ def main() -> int:
     test_orientation_and_cylinder_axis()
     test_grid_edits_warned()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    else:
-        print("All tests passed.")
-        return 0
+    return finish()
 
 
 if __name__ == "__main__":

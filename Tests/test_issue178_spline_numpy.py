@@ -46,23 +46,10 @@ import numpy as np
 from fluidform import primitives, segment_bake
 from fluidform.primitives import Box, LineSegments, Sphere, Spline, Sweep, _capsule_dist
 from fluidform.vec import as_vec
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
+from Tests._checks import _assert, finish
 
 GRID_RES = 24
 N_SAMPLES = 4096
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _brute_tube(obj, pts):
@@ -375,14 +362,7 @@ def main() -> int:
     test_dense_numpy_bake()
     test_sweep_bake()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    print("All tests passed.")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

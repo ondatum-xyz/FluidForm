@@ -24,14 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fluidform.controls.anim import Animator
 from fluidform.controls.context import UIContext
 from fluidform.controls.panel import Input, Panel
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
-
+from Tests._checks import check, finish
 
 RES = (640, 480)
 
@@ -111,6 +104,4 @@ if __name__ == "__main__":
         sys.exit(77)   # run_tests.py reports SKIP
     test_raster(dev)
     test_updates(dev)
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

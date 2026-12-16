@@ -56,20 +56,7 @@ from fluidform.geometry_object import Material
 from fluidform.marching_cubes import MarchingCubes
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def test_sphere_volume_tight_tolerance_no_build_volume():
@@ -161,15 +148,7 @@ def main() -> int:
     test_sphere_volume_tight_tolerance_no_build_volume()
     test_multi_material_bounds_proportional_to_geometry()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    else:
-        print("All tests passed.")
-        return 0
+    return finish()
 
 
 if __name__ == "__main__":

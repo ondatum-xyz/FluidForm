@@ -34,13 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tests"))
 
 import ci_release  # noqa: E402
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def _jobs(text):
@@ -176,6 +170,4 @@ if __name__ == "__main__":
     test_workflow()
     test_readme()
     test_setup_cfg()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

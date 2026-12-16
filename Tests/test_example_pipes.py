@@ -33,19 +33,7 @@ sys.path.insert(0, os.path.join(ROOT, "Examples", "Basic"))
 import numpy as np
 
 import example_pipes as E
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures = 0
-
-
-def _assert(cond, label, detail=""):
-    global _failures
-    if cond:
-        print(f"  {PASS} {label}")
-    else:
-        _failures += 1
-        print(f"  {FAIL} {label}  {detail}")
+from Tests._checks import _assert, finish
 
 
 def sdf(obj, pts):
@@ -149,9 +137,4 @@ if __name__ == "__main__":
     test_3_branch()
     test_4_network()
     test_5_build_time()
-    print()
-    if _failures:
-        print(f"FAILED  {_failures} check(s)")
-        sys.exit(1)
-    print("All pipes example tests passed.")
-    sys.exit(0)
+    sys.exit(finish())

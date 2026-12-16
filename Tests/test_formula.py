@@ -35,14 +35,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fluidform.ir import formula as F
 from fluidform.ir import formulas, nodes as n, numpy_eval, wgsl_emit
+from Tests._checks import check, finish
 
 RNG = np.random.default_rng(17)
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def raises(fn, exc, text=""):
@@ -481,6 +476,4 @@ if __name__ == "__main__":
     test_numpy_vs_wgsl()
     test_snapshot()
     test_static_and_kinds()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

@@ -31,31 +31,11 @@ from fluidform.primitives import (
     Spline, Sweep, LineSegments, RevolutionSolid, Polyhedron,
 )
 from fluidform.scene_renderer import Scene
+from Tests._checks import _assert, finish
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-WARN = "\033[33mWARN\033[0m"
-
-_failures: list[str] = []
-_warnings: list[str] = []
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
-def _warn(name: str, detail: str = "") -> None:
-    msg = f"{name}: {detail}" if detail else name
-    print(f"  {WARN}  {msg}")
-    _warnings.append(msg)
-
 
 def _make_scene(objects: list) -> Scene:
     """Return a minimal headless Scene for the given object list."""
@@ -287,18 +267,15 @@ print(f"RESULT inside={d[0]:.4f} outside={d[1]:.4f} id={ids[0]}")
 """
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     mesh_path = os.path.join(os.path.dirname(__file__), "_tmp_test_sphere.stl")
-    try:
-        proc = subprocess.run([sys.executable, "-c", script % (repo_root, mesh_path)],
-                              capture_output=True, text=True, timeout=120)
-        line = next((l for l in proc.stdout.splitlines() if l.startswith("RESULT")), None)
-        if proc.returncode != 0 or line is None:
-            _warn("MeshObject subprocess check failed", f"exit={proc.returncode} stderr_tail={proc.stderr[-500:]}")
-        else:
-            vals = dict(kv.split("=") for kv in line.split()[1:])
-            _assert(float(vals["inside"]) < 0.0 < float(vals["outside"]) and vals["id"] == "0",
-                    "MeshObject evaluates to real geometry in a Scene", line)
-    except Exception as e:
-        _warn("MeshObject case skipped", f"{type(e).__name__}: {e}")
+    proc = subprocess.run([sys.executable, "-c", script % (repo_root, mesh_path)],
+                          capture_output=True, text=True, timeout=120)
+    line = next((l for l in proc.stdout.splitlines() if l.startswith("RESULT")), None)
+    _assert(proc.returncode == 0 and line is not None, "the MeshObject process ran",
+            f"exit={proc.returncode} {proc.stderr[-500:]}")
+    if line is not None:
+        vals = dict(kv.split("=") for kv in line.split()[1:])
+        _assert(float(vals["inside"]) < 0.0 < float(vals["outside"]) and vals["id"] == "0",
+                "MeshObject evaluates to real geometry in a Scene", line)
 
 
 def test_pyramid_sdf_far_field_sign():
@@ -352,21 +329,7 @@ def main() -> int:
     test_every_primitive_is_real_geometry()
     test_pyramid_sdf_far_field_sign()
 
-    print()
-    print("─" * 60)
-    n_fail = len(_failures)
-    n_warn = len(_warnings)
-    print(f"Results: {n_fail} failures  |  {n_warn} warnings")
-    if _failures:
-        print("Failed:")
-        for f in _failures:
-            print(f"  • {f}")
-    if _warnings:
-        print("Warnings (known bugs / missing features):")
-        for w in _warnings:
-            print(f"  • {w}")
-    print("─" * 60)
-    return 1 if n_fail > 0 else 0
+    return finish()
 
 
 if __name__ == "__main__":

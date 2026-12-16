@@ -27,13 +27,7 @@ import scipy.ndimage as ndi
 
 from fluidform import mesh_object as mo
 from fluidform.ir import wgsl_run
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def grid(path, res, wgsl):
@@ -102,6 +96,4 @@ def test_edt():
 if __name__ == "__main__":
     test_backends()
     test_edt()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

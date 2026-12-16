@@ -24,19 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import numpy as np
 
 from fluidform.scene_renderer import Scene
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond, name, detail=""):
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        print(f"  {FAIL}  {name}  {detail}")
-        _failures.append(name)
-
+from Tests._checks import _assert, finish
 
 _scene = None
 
@@ -101,8 +89,4 @@ if __name__ == "__main__":
     test_8bit()
     test_16bit()
     test_float()
-    print()
-    if _failures:
-        print(f"{len(_failures)} FAILED")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

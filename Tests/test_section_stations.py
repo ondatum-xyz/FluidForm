@@ -36,13 +36,7 @@ sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
 import example_coral_cores as cc          # noqa: E402
 import example_coral_vent as cv           # noqa: E402
 from fluidform.ir import sections as S    # noqa: E402
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def _old_disc(gen, p, s):
@@ -186,9 +180,7 @@ def main() -> int:
     secs = _sections()
     test_station_path(secs)
     test_no_warnings(secs)
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    return 1 if failed else 0
+    return finish()
 
 
 if __name__ == "__main__":

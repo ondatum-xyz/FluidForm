@@ -34,20 +34,9 @@ import numpy as np
 from fluidform.controls import loading
 from fluidform.controls.loading import BootSequence, TimingStore
 from fluidform.controls.text import Fonts
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures = 0
 _FONTS = Fonts(1.0)
-
-
-def _assert(cond, label, detail=""):
-    global _failures
-    if cond:
-        print(f"  {PASS} {label}")
-    else:
-        _failures += 1
-        print(f"  {FAIL} {label}  {detail}")
 
 
 class _Clock:
@@ -154,5 +143,4 @@ if __name__ == "__main__":
     test_progress_moves_within_a_step()
     test_recorded_timings()
     test_frames_render()
-    print(f"\n{'All passed' if _failures == 0 else f'{_failures} failure(s)'}")
-    sys.exit(1 if _failures else 0)
+    sys.exit(finish())

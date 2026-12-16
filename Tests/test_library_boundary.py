@@ -44,24 +44,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
 from fluidform import _libraries  # noqa: E402
+from Tests._checks import _assert, finish
 
 PKG = os.path.join(ROOT, "fluidform")
 LIBS = _libraries.LIBRARIES
 # The one core module allowed to import a library, and only inside a function.
 HOOK = os.path.join("fluidform", "extensions.py")
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _run(code: str):
@@ -320,8 +308,4 @@ def test_hook():
 if __name__ == "__main__":
     for t in (test_core_loads_no_library, test_static, test_names, test_hook):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failed")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

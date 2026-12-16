@@ -29,14 +29,9 @@ from fluidform.geometry_object import Material
 from fluidform.ir import bake
 from fluidform.vec import Vec
 from fluidform.primitives import Cylinder, Sphere
+from Tests._checks import check, finish
 
-_results = []
 C = (1.0, 0.5, -0.5)
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 class Graded(Cylinder):
@@ -160,6 +155,4 @@ if __name__ == "__main__":
     test_reach()
     test_paint()
     test_overlap()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

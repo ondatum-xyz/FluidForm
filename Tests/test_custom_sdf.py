@@ -33,15 +33,10 @@ from fluidform.custom_sdf import CustomSDF
 from fluidform.ir import analysis, numpy_eval
 from fluidform.primitives import Cylinder, Sphere
 from fluidform.scene_renderer import Camera, Scene
+from Tests._checks import check, finish
 
-_results = []
 V = lambda *a: [float(x) for x in a]
 RNG = np.random.default_rng(6)
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def _wgpu():
@@ -551,6 +546,4 @@ if __name__ == "__main__":
     test_direct_params()
     test_formula()
     test_formula_errors()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

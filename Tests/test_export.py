@@ -30,24 +30,11 @@ from fluidform.marching_cubes import MarchingCubes
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.voxelizer import SceneVoxeliser
+from Tests._checks import _assert, finish
 
 # ---------------------------------------------------------------------------
 # ANSI helpers / assert harness
 # ---------------------------------------------------------------------------
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -242,15 +229,7 @@ def main() -> int:
     test_to_slice_png_count()
     test_to_numpy_rgba_shape_dtype()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    else:
-        print("All 5 tests passed.")
-        return 0
+    return finish()
 
 
 if __name__ == "__main__":

@@ -29,15 +29,10 @@ from fluidform.vec import Vec
 import fluidform as ff
 from fluidform.ir import analysis, nodes as n, numpy_eval
 from fluidform.point_cloud import PointCloud
+from Tests._checks import check, finish
 
 RNG = np.random.default_rng(41)
-_results = []
 TOL = 5e-4
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def class_sdf(obj, pts):
@@ -251,6 +246,4 @@ if __name__ == "__main__":
     test_analysis()
     test_wgsl()
     test_hash()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

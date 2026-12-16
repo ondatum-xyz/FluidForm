@@ -36,13 +36,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def _aces_gamma(c):
@@ -236,6 +230,4 @@ if __name__ == "__main__":
         test_furnace(wgsl_run)
         test_budget(wgsl_run)
         test_single_scatter(wgsl_run)
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

@@ -50,30 +50,10 @@ import numpy as np
 from scipy import ndimage
 
 import example_manifold as em
+from fluidform.ir import wgsl_run
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}" + (f"  ({detail})" if detail else ""))
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
-
-def _wgsl_available():
-    try:
-        from fluidform.ir import wgsl_run
-        return wgsl_run.available()
-    except Exception:
-        return False
-
-
-WGSL = _wgsl_available()
+WGSL = wgsl_run.available()
 M = em.build_manifold()
 K = np.asarray(M.sdf_params(), np.float64)
 LO, HI = map(np.asarray, M.sdf_bounds())
@@ -328,8 +308,4 @@ if __name__ == "__main__":
     for t in (test_parity, test_clearance, test_bends, test_bore_overhang, test_islands, test_ports_and_pads,
               test_against_drilled, test_lipschitz, test_random, test_fatigue, test_render_setup):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

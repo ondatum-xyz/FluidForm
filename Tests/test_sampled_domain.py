@@ -23,13 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fluidform as ff
 from fluidform import MarchingCubes, SampledDomain, marching_cubes, scene_sampling
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def _scene(two_colours=False):
@@ -220,6 +214,4 @@ if __name__ == "__main__":
     test_blocks()
     test_snapshot()
     test_chunks()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

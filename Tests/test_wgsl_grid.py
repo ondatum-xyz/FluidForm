@@ -34,14 +34,7 @@ from fluidform.grid_store import scene_grid
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
 from fluidform.scene_sampling import grid_values
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
-
+from Tests._checks import check, finish
 
 V = lambda *a: Vec([float(x) for x in a])
 CAM, TGT = (3.0, 2.2, -4.5), (0.3, 0.0, 0.0)
@@ -254,6 +247,4 @@ if __name__ == "__main__":
     test_edits(wgsl_run)
     test_limits(wgsl_run)
     test_non_bakeable(wgsl_run)
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

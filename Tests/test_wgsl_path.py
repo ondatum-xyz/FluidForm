@@ -32,13 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fluidform.vec import Vec
 from fluidform.ir.wgsl_scene import Environment, Light, Material
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def _scene(wgsl_run, objs, mats):
@@ -279,6 +273,4 @@ if __name__ == "__main__":
     test_range(wgsl_run)
     test_build_plate(wgsl_run)
     test_themes(wgsl_run)
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

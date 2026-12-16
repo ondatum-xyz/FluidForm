@@ -28,19 +28,7 @@ from fluidform.vec import as_vec
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.printability import PrintabilityAnalyser
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures = 0
-
-
-def _assert(cond, label, detail=""):
-    global _failures
-    if cond:
-        print(f"  {PASS} {label}  {detail}")
-    else:
-        _failures += 1
-        print(f"  {FAIL} {label}  {detail}")
+from Tests._checks import _assert, finish
 
 
 def _scene(name):
@@ -108,8 +96,7 @@ def test_grid_edits():
 def main() -> int:
     test_resolution()
     test_grid_edits()
-    print(f"\n{'All passed' if _failures == 0 else f'{_failures} failed'}")
-    return 1 if _failures else 0
+    return finish()
 
 
 if __name__ == "__main__":

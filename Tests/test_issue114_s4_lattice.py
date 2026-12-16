@@ -42,14 +42,7 @@ from fluidform.physics import lattice as lattice_mod
 from fluidform.physics.lattice import (FITTED, _cell_solve, _distance, _local, _periodic_solid, density_curve,
                                        fit_lattice, grade_lattice, lattice_fit)
 from fluidform.primitives import Box
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    detail = str(detail)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def test_density_curve():
@@ -260,6 +253,4 @@ if __name__ == "__main__":
     test_keep()
     test_fit_cache()
     test_gravity()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

@@ -27,18 +27,7 @@ import fluidform
 from fluidform import Scene, Sphere, HexPrism, Vesica, PointCloud
 from fluidform.scene_io import save_scene, load_scene
 from fluidform.ir import analysis
-
-PASS, FAIL = "\033[32mPASS\033[0m", "\033[31mFAIL\033[0m"
-_failures = 0
-
-
-def _assert(cond, label, detail=""):
-    global _failures
-    if cond:
-        print(f"  {PASS} {label}")
-    else:
-        _failures += 1
-        print(f"  {FAIL} {label}  {detail}")
+from Tests._checks import _assert, finish
 
 
 def _copies_along_x(obj, span=30.0, n=6001):
@@ -141,8 +130,7 @@ def main():
     test_thread_helpers_exported()
     test_aabb_hints()
     test_undo_redo()
-    print(f"\n{'All passed' if _failures == 0 else f'{_failures} failed'}")
-    return 1 if _failures else 0
+    return finish()
 
 
 if __name__ == "__main__":

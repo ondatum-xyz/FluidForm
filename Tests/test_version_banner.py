@@ -22,20 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import fluidform
 from fluidform.scene_renderer import version_banner
 from fluidform.controls import loading, text
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def test_banner_names_versions_and_backend():
@@ -82,14 +69,7 @@ def main() -> int:
     test_banner_names_versions_and_backend()
     test_headless_scene_declares_version_once()
     test_loading_card_renders_with_version()
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    print("All tests passed.")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

@@ -58,14 +58,9 @@ from fluidform.vec import Vec
 from fluidform import ir
 from fluidform.ir import analysis, numpy_eval, wgsl_scene
 from fluidform.ir.wgsl_scene import Environment, Light, Material
+from Tests._checks import check, finish
 
 RNG = np.random.default_rng(31)
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def ribbon(y, k=1.2):
@@ -712,7 +707,6 @@ def test_shadows(wgsl_run):
           occ3[fl3].sum() > 5 and bad3 <= 3, f"{bad3} differ, {int(occ3[fl3].sum())} in shadow")
 
 
-
 def _glass_centre(R0, tint, bg, max_b):
     """Whitted walk of the ray through a glass sphere's centre (normal
     incidence everywhere, so one reflectance R0 at every interface), as
@@ -1188,6 +1182,4 @@ if __name__ == "__main__":
         test_section_march(wgsl_run)
         test_twist_stack(wgsl_run)
         test_twist_chain(wgsl_run)
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

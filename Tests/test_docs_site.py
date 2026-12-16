@@ -35,18 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import fluidform  # noqa: E402
+from Tests._checks import _assert, finish
 
 WIKI = ROOT / "wiki"
-PASS, FAIL = "PASS", "FAIL"
-_failures = []
-
-
-def _assert(cond, label, detail=""):
-    if cond:
-        print(f"  {PASS}  {label}" + (f"  ({detail})" if detail else ""))
-    else:
-        _failures.append(label)
-        print(f"  {FAIL}  {label}" + (f": {detail}" if detail else ""))
 
 
 def _nav_pages():
@@ -160,8 +151,4 @@ def test_strict_build():
 if __name__ == "__main__":
     for t in (test_nav, test_api_covers_all, test_docstrings, test_links, test_strict_build):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

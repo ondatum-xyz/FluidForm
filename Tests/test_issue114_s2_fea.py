@@ -42,15 +42,7 @@ from fluidform.physics import (PLA, SS316L, LoadCase, FixedSupport, Force, Press
                                Gravity, VoxelGrid, analyse, solve)
 from fluidform.physics.fea import elasticity_matrix, hex_stiffness
 from fluidform.primitives import Box
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    detail = str(detail)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
-
+from Tests._checks import check, finish
 
 E, NU = PLA.youngs_modulus, PLA.poisson_ratio
 
@@ -296,6 +288,4 @@ if __name__ == "__main__":
     test_solver()
     test_analyse()
     test_unsupported()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

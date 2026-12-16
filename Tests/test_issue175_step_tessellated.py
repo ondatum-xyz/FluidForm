@@ -45,11 +45,8 @@ from fluidform.marching_cubes import MarchingCubes
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
 from fluidform.step_writer import write_scene_step
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
 # Low on purpose: OpenCascade's STEP import costs ~3 ms per face, so the
 # 63k-triangle mesh of a shelled cube at resolution 64 takes minutes to read
 # back. ~5k faces keeps the round trip to seconds.
@@ -66,15 +63,6 @@ try:
     HAVE_OCP = True
 except ImportError:
     HAVE_OCP = False
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _occ(path):
@@ -165,14 +153,7 @@ def main() -> int:
     test_shelled_box()
     test_csg_default_path()
     test_units_millimetres()
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    print("All tests passed.")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

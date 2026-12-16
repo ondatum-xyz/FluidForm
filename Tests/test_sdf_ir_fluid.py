@@ -31,16 +31,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fluidform import ir
 from fluidform.fluid_system import FluidSystem
 from fluidform.ir import analysis, nodes as n, numpy_eval
+from Tests._checks import check, finish
 
 RNG = np.random.default_rng(83)
-_results = []
 TOL = 5e-4
 RES = (16, 16, 16)
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def class_sdf(obj, pts):
@@ -282,6 +277,4 @@ if __name__ == "__main__":
         test_wgsl(wgsl_run)
     else:
         print("  [SKIP] WGSL: no wgpu adapter")
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

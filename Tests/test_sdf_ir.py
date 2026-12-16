@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fluidform as ff
 from fluidform import ir
 from fluidform.ir import analysis, numpy_eval
+from Tests._checks import check, finish
 
 RNG = np.random.default_rng(1234)
 N = 20_000
@@ -73,13 +74,6 @@ CASES = [
         .intersect(ir.Gyroid(1.7, 0.25).at(C), k=0.15).twist(0.4, axis=1, pivot=C),
      _existing_box_gyroid_twist, 4.0),
 ]
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(ok)
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
 def _points(half, n=N, center=C):
@@ -235,6 +229,4 @@ if __name__ == "__main__":
     test_backends_agree()
     test_bounds()
     test_lipschitz()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
+    sys.exit(finish())

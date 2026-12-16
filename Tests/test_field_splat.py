@@ -34,13 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fluidform.field as ff
 from fluidform.field import PointCloudField
-
-_results = []
-
-
-def check(name, ok, detail=""):
-    _results.append(bool(ok))
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+from Tests._checks import check, finish
 
 
 def _wgpu():
@@ -183,9 +177,7 @@ def main() -> int:
     test_numpy_brute()
     test_wgsl_vs_numpy()
     test_backend_switch()
-    failed = _results.count(False)
-    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
-    return 1 if failed else 0
+    return finish()
 
 
 if __name__ == "__main__":

@@ -30,11 +30,8 @@ from fluidform.vec import as_vec
 
 import numpy as np
 from fluidform.primitives import RoundedCylinder
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
+from fluidform.ir import wgsl_run
+from Tests._checks import _assert, finish
 
 R, RB, H = 3.0, 1.0, 8.0     # the issue's example
 HH = H * 0.5
@@ -55,28 +52,11 @@ PROBES = [
 ]
 
 
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
-
-def _wgsl_available() -> bool:
-    try:
-        from fluidform.ir import wgsl_run
-        return wgsl_run.available()
-    except Exception:
-        return False
-
-
 def test_probes():
     obj = RoundedCylinder(center=as_vec([0.0, 0.0, 0.0]), radius=R, rounding=RB, height=H)
     pts = np.array([p for _, p, _ in PROBES], dtype=np.float64)
     paths = [("RoundedCylinder.evaluate", obj.evaluate(pts), 1e-5)]
-    if _wgsl_available():   # the GPU path (float32)
+    if wgsl_run.available():   # the GPU path (float32)
         paths.append(("RoundedCylinder.evaluate(wgsl)", obj.evaluate(pts, backend="wgsl"), 1e-4))
     for path, vals, tol in paths:
         print(f"\n[{path}]")
@@ -95,14 +75,7 @@ def test_aabb_hint_is_tight():
 def main() -> int:
     test_probes()
     test_aabb_hint_is_tight()
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    print("All tests passed.")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

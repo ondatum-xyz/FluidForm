@@ -47,30 +47,10 @@ from scipy import ndimage
 import example_coral_cores as cc
 from fluidform.evolving_section import _BandMixin
 from fluidform.ir import analysis
+from fluidform.ir import wgsl_run
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}" + (f"  ({detail})" if detail else ""))
-    else:
-        msg = f"{name}" + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
-
-
-def _wgsl_available():
-    try:
-        from fluidform.ir import wgsl_run
-        return wgsl_run.available()
-    except Exception:
-        return False
-
-
-WGSL = _wgsl_available()
+WGSL = wgsl_run.available()
 SKIN = 1.6
 NAMES = ("budding", "maze", "labyrinth")
 WALL = {name: cc.CORE_WALL.get(name, 0.7) for name in NAMES}   # each core's own nominal wall
@@ -92,7 +72,6 @@ def _field(obj, P):
     if not WGSL:
         return obj.evaluate(P, backend="numpy")
     if id(obj) not in _EVAL:
-        from fluidform.ir import wgsl_run
         _EVAL[id(obj)] = wgsl_run.compile(obj.to_ir())
     ev = _EVAL[id(obj)]
     return np.concatenate([np.asarray(ev.evaluate(P[i:i + 2_000_000]), np.float64)
@@ -317,9 +296,4 @@ if __name__ == "__main__":
     test_partition()
     test_distance_bound()
     print(f"\n{time.time() - t0:.0f} s")
-    if _failures:
-        print(f"\n{len(_failures)} FAILED:")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    print("\nAll coral cores tests passed.")
+    sys.exit(finish())

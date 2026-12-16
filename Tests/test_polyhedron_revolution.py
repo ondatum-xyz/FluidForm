@@ -24,20 +24,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fluidform import primitives as P
-
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-_failures: list[str] = []
-
-
-def _assert(cond, name, detail=""):
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = name + (f": {detail}" if detail else "")
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def sampler(obj, n):
@@ -131,11 +118,4 @@ if __name__ == "__main__":
     test_h3_degenerate()
     test_r1_lower_bound()
     test_r2_no_tunnelling()
-    print()
-    if _failures:
-        print(f"FAILED  {len(_failures)} test(s):")
-        for f in _failures:
-            print(f"  - {f}")
-        sys.exit(1)
-    print("All Polyhedron / RevolutionSolid tests passed.")
-    sys.exit(0)
+    sys.exit(finish())

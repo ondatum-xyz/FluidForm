@@ -33,20 +33,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.controls import render_tab, lighting_tab, slicing_tab, material_tab, reference_tab, field_tab
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
+from Tests._checks import _assert, finish
 
 
 def _make_scene(**kwargs) -> Scene:
@@ -298,15 +285,7 @@ def main() -> int:
     test_reference_tab_hint_when_overlay_off()
     test_field_tab_has_sections()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    else:
-        print("All tests passed.")
-        return 0
+    return finish()
 
 
 if __name__ == "__main__":

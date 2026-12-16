@@ -28,17 +28,7 @@ sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
 sys.path.insert(0, str(ROOT / "Renders"))
 
 from fluidform.scene_renderer import Scene  # noqa: E402
-
-PASS, FAIL = "PASS", "FAIL"
-_failures = []
-
-
-def _assert(cond, label, detail=""):
-    if cond:
-        print(f"  {PASS}  {label}" + (f"  ({detail})" if detail else ""))
-    else:
-        _failures.append(label)
-        print(f"  {FAIL}  {label}" + (f": {detail}" if detail else ""))
+from Tests._checks import _assert, finish
 
 
 def _load(path):
@@ -119,8 +109,4 @@ def test_render_staging():
 if __name__ == "__main__":
     for t in (test_sheet_lists_every_example, test_render_staging):
         t()
-    print()
-    if _failures:
-        print(f"{len(_failures)} failure(s)")
-        sys.exit(1)
-    print("all passed")
+    sys.exit(finish())

@@ -38,11 +38,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import numpy as np
 
 from fluidform.step_writer import _coplanar_faces, write_mesh_step
+from Tests._checks import _assert, finish
 
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
 RES = 20
 
 try:
@@ -56,15 +53,6 @@ try:
     HAVE_OCP = True
 except ImportError:
     HAVE_OCP = False
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 def _grid(n, lift=None):
@@ -201,11 +189,7 @@ def main() -> int:
     test_pinch()
     test_disjoint()
     test_parts()
-    if _failures:
-        print(f"\n{len(_failures)} failure(s)")
-        return 1
-    print("\nall passed")
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":

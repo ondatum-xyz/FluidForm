@@ -34,24 +34,11 @@ from fluidform.geometry_object import Material
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_io import _serialise_obj, load_scene, save_scene
 from fluidform.scene_renderer import BuildVolume, Camera, Scene
+from Tests._checks import _assert, finish
 
 # ---------------------------------------------------------------------------
 # Assertion harness
 # ---------------------------------------------------------------------------
-
-PASS = "\033[32mPASS\033[0m"
-FAIL = "\033[31mFAIL\033[0m"
-
-_failures: list[str] = []
-
-
-def _assert(cond: bool, name: str, detail: str = "") -> None:
-    if cond:
-        print(f"  {PASS}  {name}")
-    else:
-        msg = f"{name}: {detail}" if detail else name
-        print(f"  {FAIL}  {msg}")
-        _failures.append(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -422,7 +409,6 @@ def test_output_is_valid_json():
         os.unlink(path)
 
 
-
 # ---------------------------------------------------------------------------
 # Shape round-trips: the loaded object's SDF must match the saved one's
 # ---------------------------------------------------------------------------
@@ -615,16 +601,7 @@ def main() -> int:
     test_printed_flag_survives()
     test_too_many_lights_warns()
 
-    print()
-    if _failures:
-        print(f"FAILED: {len(_failures)} test(s) failed:")
-        for f in _failures:
-            print(f"  - {f}")
-        return 1
-    else:
-        n = 16
-        print(f"All {n} tests passed.")
-        return 0
+    return finish()
 
 
 if __name__ == "__main__":
