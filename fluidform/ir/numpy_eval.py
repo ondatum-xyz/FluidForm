@@ -11,6 +11,7 @@ import numpy as np
 
 from . import formula as F
 from . import formulas
+from . import grids
 from . import nodes as n
 
 
@@ -49,18 +50,9 @@ def _rotate(v, q):
 
 
 def _trilinear(arr, base, frac):
-    hi = np.array(arr.shape) - 2
-    b = np.clip(base, 0, hi)
+    b = np.clip(base, 0, np.array(arr.shape) - 2)
     x, y, z = b[:, 0], b[:, 1], b[:, 2]
-    fx, fy, fz = frac[:, 0], frac[:, 1], frac[:, 2]
-    c = lambda i, j, k: arr[x + i, y + j, z + k].astype(np.float64)
-    c00 = c(0, 0, 0) + (c(1, 0, 0) - c(0, 0, 0)) * fx
-    c10 = c(0, 1, 0) + (c(1, 1, 0) - c(0, 1, 0)) * fx
-    c01 = c(0, 0, 1) + (c(1, 0, 1) - c(0, 0, 1)) * fx
-    c11 = c(0, 1, 1) + (c(1, 1, 1) - c(0, 1, 1)) * fx
-    c0 = c00 + (c10 - c00) * fy
-    c1 = c01 + (c11 - c01) * fy
-    return c0 + (c1 - c0) * fz
+    return grids.trilerp(lambda i, j, k: arr[x + i, y + j, z + k].astype(np.float64), frac)
 
 
 def _grid_sdf(node, p):

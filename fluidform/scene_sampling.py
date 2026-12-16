@@ -8,6 +8,7 @@ renderer marches it, which includes the baked grid's edits.
 """
 import numpy as np
 
+from .ir.grids import trilerp
 from .references import References
 
 # Below this many samples NumPy beats starting a GPU pipeline.
@@ -60,12 +61,7 @@ def grid_values(grid, gmin, gmax, pts, detail=None):
         v[ok] = grid[i[ok], j[ok], k[ok]]
         return v
 
-    mix = lambda a, c, t: a + (c - a) * t
-    c00 = mix(fetch(0, 0, 0), fetch(1, 0, 0), f[:, 0])
-    c10 = mix(fetch(0, 1, 0), fetch(1, 1, 0), f[:, 0])
-    c01 = mix(fetch(0, 0, 1), fetch(1, 0, 1), f[:, 0])
-    c11 = mix(fetch(0, 1, 1), fetch(1, 1, 1), f[:, 0])
-    val = mix(mix(c00, c10, f[:, 1]), mix(c01, c11, f[:, 1]), f[:, 2])
+    val = trilerp(fetch, f)
     if detail is not None and len(p):
         n = int(detail.factor)
         c = np.clip(b, 0, res - 2)
@@ -75,13 +71,8 @@ def grid_values(grid, gmin, gmax, pts, detail=None):
         ub = np.clip(np.floor(u), 0, n - 1)
         t = u - ub
         i, j, k = (ub[:, a].astype(np.int64) for a in range(3))
-        B = detail.bricks
-        r = row[m]
-        c00 = mix(B[r, i, j, k], B[r, i + 1, j, k], t[:, 0])
-        c10 = mix(B[r, i, j + 1, k], B[r, i + 1, j + 1, k], t[:, 0])
-        c01 = mix(B[r, i, j, k + 1], B[r, i + 1, j, k + 1], t[:, 0])
-        c11 = mix(B[r, i, j + 1, k + 1], B[r, i + 1, j + 1, k + 1], t[:, 0])
-        val[m] = mix(mix(c00, c10, t[:, 1]), mix(c01, c11, t[:, 1]), t[:, 2])
+        B, r = detail.bricks, row[m]
+        val[m] = trilerp(lambda di, dj, dk: B[r, i + di, j + dj, k + dk], t)
     out[inside] = val
     return out
 
