@@ -1,5 +1,4 @@
-"""Sample a Scene's SDF on a regular grid without Taichi (stage 2 of
-Docs/plans/taichi_removal.md).
+"""Sample a Scene's SDF on a regular grid.
 
 `sample_grid(scene, origin, step, shape)` returns the scene's signed distance
 (the union of its non-reference objects) on a (nx, ny, nz) float32 grid,

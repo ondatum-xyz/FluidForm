@@ -5,8 +5,7 @@ chunks on a few threads runs 1.5-1.8x faster than one call, with lower peak
 memory (each chunk's temporaries are a quarter of a 1M-point call's), and the
 result is bitwise identical: every IR rule is per point, so where the input is
 split changes nothing. Past four workers memory bandwidth, not the GIL, is the
-limit, and more threads or bigger chunks are slower
-(Docs/plans/rust_feasibility.md, section 2.9).
+limit, and more threads or bigger chunks are slower.
 
 ``map_rows(fn, points)`` is the one entry point: it splits ``points`` into
 chunks, runs ``fn`` on each in the module's pool and joins the results in

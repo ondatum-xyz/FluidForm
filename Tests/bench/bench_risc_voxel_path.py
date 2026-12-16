@@ -12,8 +12,7 @@ layout, `sdf_coarse`/`_narrow_band_world`/`_BLOCK_SIZE`) was implemented in
 supported on Taichi's Metal or CPU backends. `sdf_grid` is a plain dense
 float32 NumPy array of shape (256, 256, 256) today (`Scene.grid_store`).
 The Phase-9-specific tests that referenced the removed sparse attributes have
-been dropped from this file; see `Docs/ROADMAP.md` Phase 18 for the status
-correction and Phase 17 for baseline timing recorded against the dense grid.
+been dropped from this file.
 
 Usage:
     python Tests/bench/bench_risc_voxel_path.py
@@ -59,8 +58,7 @@ def test_mixed_bakeable_and_analytic():
     (here, the Box) — it does not require *all* objects to be bakeable.
     RISC Phase 6 made the grid the primary path for any such scene rather
     than disabling the cache outright when any non-bakeable object is
-    present. This dual-path design is what Phase 19 in Docs/ROADMAP.md
-    targets: kernels currently pay for both the grid sample and a full exact
+    present: kernels currently pay for both the grid sample and a full exact
     analytic query wherever has_analytic_layer is set.
     """
     print("\n[test_mixed_bakeable_and_analytic]")

@@ -69,7 +69,7 @@ class SceneSpec:
     # expected failure, a match fails the test so the marker gets removed,
     # and --regen-goldens leaves the golden alone.
     known_regression: Optional[str] = None
-    # The scene's baked grid (Docs/plans/baked_grid_wgsl.md): `sdf_cache`
+    # The scene's baked grid: `sdf_cache`
     # renders through the grid; `edit` is called with the Scene after it is
     # built (a grid edit: offset, shell, fillet, a boolean), which turns the
     # cache on itself.
