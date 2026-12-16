@@ -147,11 +147,11 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          # TestPyPI's index can take a minute to list a new upload.
-          for i in 1 2 3 4 5 6 7 8 9 10; do
+          # TestPyPI's index is cached for 10 minutes, so a new upload can take that long to show: wait up to 14.5.
+          for i in $(seq 30); do
             pip download --no-deps --only-binary :all: --index-url https://test.pypi.org/simple/ \
               -d testpypi/ "fluidform==$VERSION" && break
-            test "$i" -lt 10 || exit 1
+            test "$i" -lt 30 || exit 1
             sleep 30
           done
       - name: TestPyPI serves the wheel built in this run (same SHA-256)
