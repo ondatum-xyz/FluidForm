@@ -1,0 +1,8 @@
+/target
+/.ref
+/.venv
+/.tools
+/bench/data
+__pycache__
+*.so
+*.whl

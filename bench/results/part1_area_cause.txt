@@ -1,0 +1,12 @@
+wall 1.2 voxels  rust tol 0.25h: area  +6.10% -> vertices put back  +5.01% | |d|/tol rms 0.10, after 0.22 max | triangles with corners on both sides 64% | median edge 2.1h
+wall 1.2 voxels  rust tol 0.5h: area +15.27% -> vertices put back +14.21% | |d|/tol rms 0.10, after 0.12 max | triangles with corners on both sides 68% | median edge 3.2h
+wall 1.2 voxels  py   tol 0.25h: area  +5.51% -> vertices put back  +4.53% | |d|/tol rms 0.10, after 0.29 max | triangles with corners on both sides 66% | median edge 2.1h
+wall 1.2 voxels  py   tol 0.5h: area +13.57% -> vertices put back +12.74% | |d|/tol rms 0.10, after 0.14 max | triangles with corners on both sides 69% | median edge 3.0h
+wall 2.4 voxels  rust tol 0.25h: area  +3.79% -> vertices put back  +3.32% | |d|/tol rms 0.10, after 0.21 max | triangles with corners on both sides 59% | median edge 2.9h
+wall 2.4 voxels  rust tol 0.5h: area  +8.49% -> vertices put back  +8.11% | |d|/tol rms 0.09, after 0.09 max | triangles with corners on both sides 72% | median edge 4.3h
+wall 2.4 voxels  py   tol 0.25h: area  +3.62% -> vertices put back  +3.18% | |d|/tol rms 0.10, after 0.24 max | triangles with corners on both sides 63% | median edge 2.8h
+wall 2.4 voxels  py   tol 0.5h: area  +6.78% -> vertices put back  +6.42% | |d|/tol rms 0.08, after 0.09 max | triangles with corners on both sides 69% | median edge 3.4h
+sphere           rust tol 0.25h: area  -0.74% -> vertices put back  -0.53% | |d|/tol rms 0.17, after 0.00 max | triangles with corners on both sides 7% | median edge 5.2h
+sphere           rust tol 0.5h: area  -1.48% -> vertices put back  -1.07% | |d|/tol rms 0.18, after 0.00 max | triangles with corners on both sides 8% | median edge 7.4h
+sphere           py   tol 0.25h: area  -0.73% -> vertices put back  -0.53% | |d|/tol rms 0.17, after 0.00 max | triangles with corners on both sides 4% | median edge 5.2h
+sphere           py   tol 0.5h: area  -1.44% -> vertices put back  -1.06% | |d|/tol rms 0.17, after 0.00 max | triangles with corners on both sides 6% | median edge 7.3h

@@ -1,0 +1,8 @@
+{"scene": "simple", "res": 128, "h": 0.3647, "tol": "0.05mm", "faces_in": 83408, "faces_out": 3746, "kernel_s": 0.782, "export_s": 0.789, "area": 0.00025, "vol": -0.00016, "load": 2.4}
+{"scene": "simple", "res": 128, "h": 0.3647, "tol": "half voxel", "faces_in": 83408, "faces_out": 802, "kernel_s": 0.71, "export_s": 0.768, "area": -0.00189, "vol": -0.00837, "load": 2.3}
+{"scene": "simple", "res": 256, "h": 0.1817, "tol": "0.05mm", "faces_in": 340456, "faces_out": 1026, "kernel_s": 3.727, "export_s": 3.174, "area": -7e-05, "vol": -0.00163, "load": 2.4}
+{"scene": "simple", "res": 256, "h": 0.1817, "tol": "half voxel", "faces_in": 340456, "faces_out": 508, "kernel_s": 3.015, "export_s": 3.258, "area": -0.00151, "vol": -0.00433, "load": 2.6}
+{"scene": "lattice", "res": 128, "h": 0.1732, "tol": "0.05mm", "faces_in": 1265404, "faces_out": 84486, "kernel_s": 10.782, "export_s": 11.16, "area": 0.02827, "vol": -0.00316, "load": 3.5}
+{"scene": "lattice", "res": 128, "h": 0.1732, "tol": "half voxel", "faces_in": 1265404, "faces_out": 52608, "kernel_s": 11.264, "export_s": 11.051, "area": 0.05263, "vol": 0.0014, "load": 3.4}
+{"scene": "lattice", "res": 256, "h": 0.0863, "tol": "0.05mm", "faces_in": 5053092, "faces_out": 113714, "kernel_s": 49.849, "export_s": 51.704, "area": 0.02859, "vol": -0.00129, "load": 2.8}
+{"scene": "lattice", "res": 256, "h": 0.0863, "tol": "half voxel", "faces_in": 5053092, "faces_out": 121554, "kernel_s": 55.014, "export_s": 55.89, "area": 0.02552, "vol": -0.00135, "load": 3.9}

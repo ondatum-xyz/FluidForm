@@ -1,0 +1,8 @@
+{"scene": "simple", "res": 128, "tol": "0.05mm", "export_before": 0.789, "export_after": 0.081, "speedup": 9.7, "load": 3.5}
+{"scene": "simple", "res": 128, "tol": "half voxel", "export_before": 0.768, "export_after": 0.076, "speedup": 10.1, "load": 3.5}
+{"scene": "simple", "res": 256, "tol": "0.05mm", "export_before": 3.174, "export_after": 0.438, "speedup": 7.2, "load": 3.5}
+{"scene": "simple", "res": 256, "tol": "half voxel", "export_before": 3.258, "export_after": 0.434, "speedup": 7.5, "load": 3.5}
+{"scene": "lattice", "res": 128, "tol": "0.05mm", "export_before": 11.16, "export_after": 1.429, "speedup": 7.8, "load": 3.6}
+{"scene": "lattice", "res": 128, "tol": "half voxel", "export_before": 11.051, "export_after": 1.46, "speedup": 7.6, "load": 3.7}
+{"scene": "lattice", "res": 256, "tol": "0.05mm", "export_before": 51.704, "export_after": 6.517, "speedup": 7.9, "load": 3.8}
+{"scene": "lattice", "res": 256, "tol": "half voxel", "export_before": 55.89, "export_after": 6.553, "speedup": 8.5, "load": 3.9}

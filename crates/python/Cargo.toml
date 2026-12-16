@@ -1,0 +1,17 @@
+[package]
+name = "ff-python"
+description = "Python binding of the FluidForm core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "fluidform_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+ff-mesh = { path = "../mesh" }
+numpy = "=0.25.0"
+pyo3 = { version = "=0.25.1", features = ["abi3-py311"] }
