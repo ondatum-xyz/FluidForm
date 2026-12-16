@@ -156,9 +156,14 @@ part = result.to_object(color=(0.85, 0.42, 0.18))
 Pass a list of `LoadCase`s and the objective becomes the weighted sum of their compliances, so a part is designed for every case at once. Compliances in different cases can differ by orders of magnitude, so weight them. `case_weights(space, cases, material)` gives 1 / each case's compliance on the filled space, which balances the cases against each other. To match an existing part's stiffness case by case, use 1 / that part's compliance in each case instead (`analyse(part, c).compliance`). `history` then also records each case's compliance, and the result carries `cases` and `weights`.
 
 ```python
-from fluidform.physics import case_weights, optimise_topology
+from fluidform.physics import FixedSupport, Force, LoadCase, case_weights, optimise_topology
 
-cases = [lift, side_load, twist]
+wall = FixedSupport(lambda p: p[:, 0] + 59.9)          # the face at x = -60
+tip = lambda p: 59.9 - p[:, 0]                         # the face at x = +60
+down = LoadCase("down").add(wall, Force(tip, (0.0, -200.0, 0.0)))
+sideways = LoadCase("sideways").add(wall, Force(tip, (0.0, 0.0, 60.0)))
+
+cases = [down, sideways]
 w = case_weights(space, cases, PLA, cell=2.0)
 result = optimise_topology(space, cases, PLA, volume_fraction=0.2, cell=2.0, weights=w)
 ```

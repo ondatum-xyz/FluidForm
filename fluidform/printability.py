@@ -684,7 +684,7 @@ class FeatureSizeChecker:
     """
     Flag features below a minimum printable size (issue #208).
 
-    Voxelises the scene (``SceneVoxelizer``) and reports
+    Voxelises the scene (``SceneVoxeliser``) and reports
 
     * **thin walls** — solid thinner than ``min_feature_size``
       (lattice struts, skins, fins, knife edges);
@@ -694,7 +694,7 @@ class FeatureSizeChecker:
     Parameters
     ----------
     scene : Scene
-        Scene with its objects added (as for ``SceneVoxelizer``).
+        Scene with its objects added (as for ``SceneVoxeliser``).
     min_feature_size : float
         Smallest wall / gap the printer can make, in scene units (e.g. the
         nozzle diameter).
@@ -704,7 +704,7 @@ class FeatureSizeChecker:
     max_resolution : int
         Cap for the automatic resolution (default 256).
     padding : float
-        Fractional padding around the scene bounds (as ``SceneVoxelizer``).
+        Fractional padding around the scene bounds (as ``SceneVoxeliser``).
     corner_tolerance : float
         How far, as a fraction of the minimum radius, convex edges and
         corners of thick parts are forgiven (default 0.75).
@@ -737,14 +737,14 @@ class FeatureSizeChecker:
         return max(64, min(need, self.max_resolution))
 
     def check(self) -> FeatureSizeReport:
-        from .voxelizer import SceneVoxelizer
+        from .voxelizer import SceneVoxeliser
 
-        vox = SceneVoxelizer(self._scene, resolution=self.resolution or 64,
+        vox = SceneVoxeliser(self._scene, resolution=self.resolution or 64,
                              padding=self.padding)
         if self.resolution is None:
             self.resolution = self._auto_resolution(
                 np.subtract(*vox._compute_bounds()[::-1]))
-            vox = SceneVoxelizer(self._scene, resolution=self.resolution,
+            vox = SceneVoxeliser(self._scene, resolution=self.resolution,
                                  padding=self.padding)
         vox.voxelise()
         return self.check_grid(vox.solid, vox.gmin, vox.cell)

@@ -7,6 +7,29 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
 
 ## Unreleased
 
+## 0.6.0 (16 December 2026)
+
+A minor release. Flow and heat-transfer cases export to OpenFOAM, and the results read back; topology
+optimisation takes several load cases at once; images render on a transparent background, lit by a procedural
+studio. A `CustomSDF` can be one Python function that runs on NumPy and the GPU, and the built-in shapes are
+written the same way. Sampling without a GPU, mesh export, simplification, the printability checks and
+`analyse_lattice` are faster, and `SampledDomain` lets several exports share one sampling. Names are settled for
+1.0; the old ones still work and warn.
+
+**Upgrading from 0.5.0.** What can change a script's behaviour; each has an entry below.
+
+- Renamed, with a `DeprecationWarning` until 1.0: the `voxelize` / `optimize` spellings, and `filename=` /
+  `file_path=` (now `path=`).
+- Removed: `fluidform.init()`, `Scene.set_render_tier()` and `Scene.sync_uniforms()`, which did nothing, and the
+  Slang backend with its `slang` extra.
+- `Scene(rt_enabled=...)` and `Scene(cell_lists=...)` still do nothing, and now warn.
+- A composition is `bakeable` only if every operand is, whichever one the CSG method was called on.
+- Simplified exports keep up to 4% more triangles (the tolerance is unchanged). `min_fraction=0.002` gives the old
+  meshes.
+- Renders of scenes with `sdf_cache=True` or grid edits change slightly, and objects that can't be baked are no
+  longer drawn from the grid.
+- `PrintabilityAnalyser(resolution=)` now has an effect; it was ignored.
+
 - **Removed: the Slang backend.** `fluidform.ir.slang_emit`, `fluidform.ir.slang_run` and the `slang` extra
   (`slangpy`) are gone. Nothing in the library used them: shapes evaluate on NumPy and WGSL, as before.
 - **`evaluate(points, backend="auto")`.** On the GPU when there is an adapter (and the shape compiles
@@ -32,6 +55,16 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   example gains `--openfoam DIR [--run]` and `--cfd-report DIR`; on a section of its core (0.125 mm wall cells), CFD
   gives a UA 29% above the porous-medium model's and a pressure drop 36-46% above it, with a mesh study across three meshes (manual page Flow and Thermal Validation; reference results in
   `Examples/Advanced/cfd_reference`). Suite `issue308_openfoam`.
+- **Faster GPU point evaluation and grid sampling.** Points upload packed, work buffers are kept between calls
+  and results are copied back once, bit for bit the same. On an Apple M-series machine: 4 million points in 21-30
+  ms (79-88 ms before) and a 256³ grid 1.3-2.5x faster; small calls are unchanged. The buffers hold at most about
+  290 MiB a device; `wgsl_run.release_buffers()` frees them. Points that aren't `(N, 3)` now raise a `ValueError`.
+- **Faster topology optimisation.** The FEA multigrid factorises its coarsest level with an ordering for symmetric
+  matrices and coarsens 3D parts further: 1.3-4.3x faster on the four cases measured. Where the hierarchy is deeper
+  the densities differ slightly (by at most 3.1e-3 there, with no voxel crossing 0.5).
+- **Eleven studio materials** in `MaterialsLibrary`: `anodised_aluminium`, `anodised_graphite`,
+  `blasted_titanium`, `pa12_white`, `brass`, `satin_copper`, `tinted_resin`, `studio_glass`, `smoked_glass`,
+  `hot_fluid` and `cold_fluid`.
 - **Topology optimisation over several load cases.** `optimise_topology` and `TopologyProblem` take a list
   of `LoadCase`s and optional `weights`. The objective is the weighted sum of the compliances, and the
   history records each case's compliance. The new `case_weights` gives 1 / each case's compliance on the
@@ -82,7 +115,7 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   blocks of a large grid are kept the same way. Measured on a gyroid cube at 256³, STL + 3MF + mesh: 7.6 s
   to 5.5 s on NumPy; no measurable change with a GPU, where sampling is already a few hundredths of a
   second. `Tests/test_sampled_domain.py`. The analyses
-  (`SceneVoxelizer`, the feature-size check, `analyse_lattice`, `physics.voxelise`) do not take a domain
+  (`SceneVoxeliser`, the feature-size check, `analyse_lattice`, `physics.voxelise`) do not take a domain
   yet: they sample at cell centres over other boxes.
 - **Conformal-cooling example: a solid core, a picture of the channel, a temperature map.** The graded
   gyroid inside the core and its two powder drains are gone. `compare()` now solves the insert with its
@@ -190,7 +223,7 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   thickness is what it was.
 - **Faster printability checks.** `FeatureSizeChecker` measures each flagged region inside its own
   bounding box (`ndimage.find_objects`) instead of scanning the whole grid once per region, and
-  `PrintabilityAnalyser.optimize_orientation` samples the SDF and works out its normals once instead of
+  `PrintabilityAnalyser.optimise_orientation` samples the SDF and works out its normals once instead of
   once per candidate direction. On a 256-cell gyroid and Schwarz P lattice the feature-size check goes
   from 60 s to 11 s, and a 50-direction orientation search from 5.4 s to 0.38 s on the CPU (2.6 s to
   1.1 s with a GPU). Results are bitwise identical.
@@ -219,8 +252,8 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   against a finer mesh (most of the "area growth" under simplification was the unsimplified coarse mesh
   measuring thin walls low) and advises a quarter-cell tolerance where area matters.
 - **Fewer, stronger advanced examples.** `Examples/Advanced/` keeps the six that are worth studying
-  (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole; the last two are
-  being brought up to the others' level). Removed with their tests: `am_showcase` (the printed link
+  (heat exchanger, coral vent, manifold, micromixer, conformal cooling and midsole), and gains the engine
+  bracket above. Removed with their tests: `am_showcase` (the printed link
   was 1.6x lighter, under the 2x rule), `cold_plate` (a flat version of the heat exchanger's lattice),
   `mechanical_assembly`, `porous_implant` and `scan_to_casting`. `example_ct_vertebra.py` moves to
   `Examples/Features/` as the medical library's demo.
@@ -272,8 +305,8 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   the scene's box) that shows only the shadow the scene casts, as alpha, scaled by
   `shadow_catcher_strength`. Parts sit on the page instead of floating.
 - `Scene.set_studio_environment()` and `fluidform.studio`: softboxes over a gradient,
-  computed in NumPy and installed as the HDRI, in three presets (`product`, `dramatic`,
-  `soft`) or from your own `Softbox` list. Studio lighting with no HDRI file.
+  computed in NumPy and installed as the HDRI, in four presets (`product`, `dramatic`,
+  `soft`, and `sweep` for glass and clear resin) or from your own `Softbox` list. Studio lighting with no HDRI file.
 - The renderer's configuration grew from 160 to 168 floats (`wgsl_scene.CFG_LEN`); in an
   alpha render the denoiser guide's normal sum carries the coverage in its fourth component.
   The transparent-background code is compiled only into alpha pipelines.
