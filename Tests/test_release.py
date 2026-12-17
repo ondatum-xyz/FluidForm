@@ -14,7 +14,8 @@ Nothing is built or uploaded: these read the files.
       a manual run uploads X.Y.Z.devN, never X.Y.Z, so the tag's upload of X.Y.Z
       isn't refused; PyPI and the GitHub Release only from a tag push (not a
       manual run on a tag ref); the TestPyPI install checks the SHA-256 of the
-      wheel it got against the one built; every action pinned to a commit SHA
+      wheel it got against the one built, and outwaits TestPyPI's 10-minute index
+      cache; every action pinned to a commit SHA
   R3  the long description: README.md (PyPI's project page) has no relative links
       or images, which PyPI can't resolve
   R4  setup.cfg: project URLs (documentation, source, issues, changelog), the
@@ -111,6 +112,13 @@ def test_workflow():
           "download-artifact" in inst and "--index-url https://test.pypi.org/simple/" in inst
           and "sha256sum dist/*.whl" in inst and "sha256sum testpypi/*.whl" in inst
           and inst.index("sha256sum") < inst.index("pip install testpypi/*.whl"))
+    tries = re.search(r"for i in \$\(seq (\d+)\); do", inst)
+    last = re.search(r'test "\$i" -lt (\d+) \|\| exit 1', inst)
+    pause = re.search(r"sleep (\d+)", inst)
+    found = bool(tries and last and pause)
+    wait = (int(tries[1]) - 1) * int(pause[1]) if found else 0
+    check("it waits longer than TestPyPI caches its index (600 s), then fails",
+          found and tries[1] == last[1] and wait > 600, f"{wait} s")
     check("TestPyPI doesn't silently skip an existing version", "skip-existing" not in text)
     uses = re.findall(r"uses: (\S+)(.*)", text)
     unpinned = [u for u, c in uses if not u.startswith("./")
