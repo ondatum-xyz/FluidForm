@@ -1,0 +1,28 @@
+sphere: sphere 1.5
+box: box 1.0 0.75 1.25
+cylinder: cylinder 0.6 4.0
+transform: transform 0.5 -0.25 0.3 0.32163376045133846 -0.5360562674188974 0.214422506967559 0.7504787743864564 ( box 1.0 0.75 1.25 )
+sharp_union: union 0.0 ( sphere 1.5 ) ( box 1.0 0.75 1.25 )
+negative_k: union -0.5 ( sphere 1.5 ) ( box 1.0 0.75 1.25 )
+tiny_k: subtract 1e-300 ( sphere 1.5 ) ( box 1.0 0.75 1.25 )
+union: union 0.5 ( box 1.0 0.75 1.25 ) ( transform 1.0 0.0 0.0 0.0 0.0 0.0 1.0 ( box 1.0 0.75 1.25 ) )
+subtract: subtract 0.5 ( box 1.0 0.75 1.25 ) ( transform 1.0 0.0 0.0 0.0 0.0 0.0 1.0 ( box 1.0 0.75 1.25 ) )
+intersect: intersect 0.5 ( box 1.0 0.75 1.25 ) ( transform 1.0 0.0 0.0 0.0 0.0 0.0 1.0 ( box 1.0 0.75 1.25 ) )
+sharp_subtract: subtract 0.0 ( sphere 1.5 ) ( cylinder 0.6 4.0 )
+sharp_intersect: intersect 0.0 ( sphere 1.5 ) ( cylinder 0.6 4.0 )
+twist_0: twist 0.7 0.1 0.2 -0.3 0 ( box 1.0 0.75 1.25 )
+twist_1: twist 0.7 0.1 0.2 -0.3 1 ( box 1.0 0.75 1.25 )
+twist_2: twist 0.7 0.1 0.2 -0.3 2 ( box 1.0 0.75 1.25 )
+gyroid_000: gyroid 1.3 0.4 0 0 0
+gyroid_001: gyroid 1.3 0.4 0 0 1
+gyroid_002: gyroid 1.3 0.4 0 0 2
+gyroid_010: gyroid 1.3 0.4 0 1 0
+gyroid_011: gyroid 1.3 0.4 0 1 1
+gyroid_012: gyroid 1.3 0.4 0 1 2
+gyroid_100: gyroid 1.3 0.4 1 0 0
+gyroid_101: gyroid 1.3 0.4 1 0 1
+gyroid_102: gyroid 1.3 0.4 1 0 2
+gyroid_110: gyroid 1.3 0.4 1 1 0
+gyroid_111: gyroid 1.3 0.4 1 1 1
+gyroid_112: gyroid 1.3 0.4 1 1 2
+part: subtract 0.1 ( union 0.3 ( twist 0.4 0.0 0.0 0.0 1 ( transform 0.5 -0.25 0.3 0.32163376045133846 -0.5360562674188974 0.214422506967559 0.7504787743864564 ( box 1.0 0.75 1.25 ) ) ) ( transform 0.2 0.0 0.0 0.32163376045133846 -0.5360562674188974 0.214422506967559 0.7504787743864564 ( cylinder 0.6 4.0 ) ) ) ( intersect 0.05 ( gyroid 0.9 0.3 0 0 0 ) ( sphere 1.1 ) )
