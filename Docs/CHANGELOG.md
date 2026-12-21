@@ -7,6 +7,19 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
 
 ## Unreleased
 
+- **Mesh exports without a GPU sample only near the surface, and write the same mesh.** `MarchingCubes.mesh_scene`,
+  `export_sdf_to_stl`, `export_multi_material_stl` and `export_3mf` sampled every node of the export grid. On
+  NumPy they now cut it into bricks of 8 cells, read the field once at each brick's centre, and skip a brick
+  whose centre is farther from zero than the field's Lipschitz bound (`ir.analysis.lipschitz`) times the
+  brick's half-diagonal, plus a grid step and the simplification `tolerance`: no surface crosses it. Every
+  other node is sampled exactly as before, so every cell marching cubes can cut has the same values, bit for
+  bit, and the files are byte for byte the same. Measured with `Tests/bench/bench_narrow_band_export.py`: the
+  conformal-cooling insert at 512 samples 18% of its grid and meshes in 20 s instead of 111 s; the generative
+  bracket in 5.3 s instead of 16 s. With a GPU, a field with no proven bound (an ellipsoid, a bend, a
+  `CustomSDF` without `LIPSCHITZ`), grid edits or a `SampledDomain`, every node is sampled as before.
+  `scene_sampling.sample_grid_narrow`; `marching_cubes.NARROW_BAND = False` turns it off.
+  `Tests/test_narrow_band_export.py`.
+
 ## 0.6.0 (16 December 2026)
 
 A minor release. Flow and heat-transfer cases export to OpenFOAM, and the results read back; topology

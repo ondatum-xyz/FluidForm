@@ -4,6 +4,9 @@
 (the union of its non-reference objects) on a (nx, ny, nz) float32 grid,
 through the IR on NumPy or WGSL; with ``rendered=True`` the field as the
 renderer marches it, which includes the baked grid's edits.
+
+`sample_grid_narrow` returns the same grid for marching cubes while sampling
+only the bricks of it the surface can reach (narrow-band sampling).
 """
 import numpy as np
 
@@ -229,6 +232,108 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rend
             d[lo:r.stop] = np.minimum(d[lo:r.stop], _grid_values(scene, rows(r)))
     d = d.reshape(nx, ny, nz)
     return (d, ids.reshape(nx, ny, nz)) if with_ids else d
+
+
+#: Narrow-band sampling (:func:`sample_grid_narrow`) culls bricks of this many cells a side.
+BRICK = 8
+# Grids under this many samples are sampled whole: there is little to cull.
+_NARROW_MIN_SAMPLES = 1 << 18
+
+
+def _lipschitz(trees, lo, hi):
+    """An upper bound on |grad| of the union of ``trees`` over the box ``lo..hi``
+    (``ir.analysis.lipschitz``; the union's is its steepest member's), or inf
+    when any tree has no proven bound."""
+    from .ir import analysis
+    try:
+        return max(float(analysis.lipschitz(t, (np.asarray(lo, np.float64), np.asarray(hi, np.float64))))
+                   for t in trees)
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+def sample_grid_narrow(scene, origin, step, shape, backend="auto", rendered=False, only=None, margin=0.0,
+                       stats=None):
+    """``sample_grid(scene, origin, step, shape, backend, rendered=rendered,
+    only=only)`` as marching cubes reads it, sampled only near the surface.
+
+    The grid is cut into bricks of ``BRICK`` cells a side and the field is read
+    once at each brick's centre. With ``L`` the field's Lipschitz bound over
+    the grid (``ir.analysis.lipschitz``) and ``r`` a brick's half-diagonal, a
+    centre reading ``|d| > L r + m`` means the field keeps its sign, at least
+    ``m`` from zero, over the whole brick: no surface crosses it. Its nodes are
+    not sampled; they hold ``+-m``, with the centre's sign. Every node of every
+    other brick is sampled exactly as ``sample_grid`` samples it (the same
+    points, evaluated the same way), so every cell marching cubes can cut has
+    the whole grid's values, bit for bit, and the mesh is the same mesh.
+
+    ``m`` is one grid step plus ``margin``: the step keeps the culled nodes
+    clear of float rounding, and ``margin`` (an export's simplification
+    tolerance) keeps them farther from zero than anything compared with it, so
+    a probe that lands in a culled cell is rejected as it would have been.
+
+    The whole grid is sampled instead (and returned exactly as by
+    ``sample_grid``) when ``sample_grid`` would sample it on the GPU (there it
+    is cheap, and culling saved nothing in the benchmarks:
+    ``Tests/bench/bench_narrow_band_export.py``), when the field has no
+    proven Lipschitz bound (an ellipsoid, a bend, user code without
+    ``LIPSCHITZ``), when the grid edits are being read (``rendered`` with
+    edits pending: the baked grid isn't bounded that way), or when the grid
+    is small. ``stats``, a dict, receives ``sampled`` and ``total`` (samples
+    evaluated, nodes in the grid)."""
+    shape = tuple(int(s) for s in shape)
+    total = int(np.prod(shape))
+    trees, idx = _trees(scene, only)
+    o = np.asarray(origin, np.float64)
+    st = np.asarray(step, np.float64) * np.ones(3)
+    cells = np.array(shape) - 1
+    lip = float("inf")
+    if (trees and total >= _NARROW_MIN_SAMPLES and not (rendered and scene.has_grid_edits) and np.all(cells >= 1)
+            and not _grid_on_gpu(backend, total)):
+        lip = _lipschitz(trees, o, o + cells * st)
+    if not np.isfinite(lip):
+        if stats is not None:
+            stats.update(sampled=total, total=total)
+        return sample_grid(scene, origin, step, shape, backend, rendered=rendered, only=only)
+
+    nb = -(-cells // BRICK)
+    lo = [np.arange(n) * BRICK for n in nb]
+    centres = [0.5 * (l + np.minimum(l + BRICK, c)) for l, c in zip(lo, cells)]
+    c = np.stack([a.ravel() for a in np.meshgrid(*centres, indexing="ij")], axis=1)
+    dc, _ = _evaluate_points(scene, trees, idx, o + c * st, "numpy", False)
+    m = float(st.max()) + float(margin or 0.0)
+    # (not >: a NaN centre keeps its brick)
+    near = ~(np.abs(dc) > lip * 0.5 * BRICK * float(np.linalg.norm(st)) + m).reshape(*nb)
+
+    # A node is in the brick it starts (the last brick for the far faces) and, on a
+    # brick boundary, the brick before; it is sampled if any brick it is in is near.
+    own = [np.minimum(np.arange(n) // BRICK, b - 1) for n, b in zip(shape, nb)]
+    prev = [np.where((np.arange(n) % BRICK == 0) & (np.arange(n) > 0), np.arange(n) // BRICK - 1, w)
+            for n, w in zip(shape, own)]
+    sampled = np.zeros(shape, bool)
+    for a in (own[0], prev[0]):
+        for b in (own[1], prev[1]):
+            for k in (own[2], prev[2]):
+                sampled |= near[np.ix_(a, b, k)]
+    # Culled nodes: +-m with their brick's sign (all a culled node's bricks are
+    # culled, and neighbouring culled bricks share the sign of their shared nodes).
+    fill = np.where(dc.reshape(*nb) < 0, np.float32(-m), np.float32(m))
+    grid = fill[np.ix_(*own)].reshape(-1)
+    nodes = np.flatnonzero(sampled.reshape(-1))
+    del sampled
+    if len(nodes):
+        ny, nz = shape[1], shape[2]
+
+        def rows(r):
+            """Points of nodes[r], made as ``sample_grid`` makes them."""
+            i, rem = np.divmod(nodes[r.start:r.stop], ny * nz)
+            j, k = np.divmod(rem, nz)
+            return o + np.stack([i, j, k], axis=1) * st
+
+        grid[nodes], _ = _evaluate_points(scene, trees, idx, range(len(nodes)), "numpy", False, rows=rows)
+    if stats is not None:
+        stats.update(sampled=int(len(nodes)) + len(dc), total=total)
+    return grid.reshape(shape)
 
 
 def _grid_on_gpu(backend, total):

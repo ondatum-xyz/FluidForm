@@ -153,6 +153,11 @@ def _export_mesh(mesh, path):
 SINGLE_MAX = 256
 BLOCK = 128
 
+#: On NumPy, sample an export grid only near the surface (``scene_sampling.sample_grid_narrow``):
+#: the same mesh as sampling every node, from a fraction of the samples. False
+#: samples every node.
+NARROW_BAND = True
+
 
 #: A wall or gap under this many samples across is partly lost by the mesh
 #: (a sheet needs about 1.5 to keep its width).
@@ -348,14 +353,25 @@ def _material_groups(objects) -> dict:
     return dict(groups)
 
 
-def _lattice(scene, resolution, voxel, printed_only, domain):
+def _lattice(scene, resolution, voxel, printed_only, domain, tolerance=None):
     """``(origin, step, shape, sample_grid)`` for an export: the domain's grid
     and kept samples when one is given, otherwise a fresh grid sampled directly.
     ``sample_grid(origin, step, shape, **kw)`` is ``scene_sampling.sample_grid``
-    on ``scene``."""
+    on ``scene``, or with `NARROW_BAND` ``sample_grid_narrow`` (the same grid
+    wherever marching cubes, and the simplifier at ``tolerance``, reads it)."""
     if domain is None:
         origin, step, shape = _sampling_grid(scene, resolution, voxel)
-        return origin, step, shape, lambda o, st, shp, **kw: scene_sampling.sample_grid(scene, o, st, shp, **kw)
+        # With grid edits the fields are combined (`_group_sampler`) or read from the
+        # baked grid, which the narrow band's bound doesn't cover: sample every node.
+        if not NARROW_BAND or scene.has_grid_edits:
+            return origin, step, shape, lambda o, st, shp, **kw: scene_sampling.sample_grid(scene, o, st, shp, **kw)
+        def sample_grid(o, st, shp, **kw):
+            stats = {}
+            out = scene_sampling.sample_grid_narrow(scene, o, st, shp, margin=tolerance, stats=stats, **kw)
+            if stats["sampled"] < stats["total"]:
+                log.debug(f"[MarchingCubes] Narrow band: sampled {stats['sampled']:,} of {stats['total']:,} nodes")
+            return out
+        return origin, step, shape, sample_grid
     if domain.scene is not scene:
         raise ValueError("this SampledDomain was sampled from another scene")
     if bool(printed_only) != domain.printed_only:
@@ -401,13 +417,15 @@ class MarchingCubes:
         ``voxel`` (mm) sets the sample spacing instead of ``resolution``.
         Grids over 256 cells along an axis are meshed in blocks (memory
         follows the block, and blocks no surface reaches are skipped).
+        Without a GPU only the bricks of the grid near the surface are
+        sampled (`NARROW_BAND`); the mesh is the same.
         ``tolerance`` (mm) simplifies the mesh: edges collapse while the
         surface stays within it of the sampled SDF (`mesh_simplify`).
         ``domain`` (a ``SampledDomain`` of this scene) gives the grid and
         keeps the samples, so several exports sample once; ``resolution``
         and ``voxel`` are then the domain's."""
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain)
+            origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain, tolerance)
             sample = lambda o, st, shp: [sample_grid(o, st, shp, rendered=True)]  # noqa: E731
             return _mesh_fields(sample, 1, origin, step, shape, tolerance)[0]
 
@@ -517,7 +535,7 @@ class MarchingCubes:
         if domain is not None:
             resolution, voxel = domain.resolution, domain.voxel
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain)
+            origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain, tolerance)
             log.info(f"[MarchingCubes] Multi-material export: {len(groups)} material group(s), "
                   f"resolution={resolution}")
             meshes = _mesh_fields(_group_sampler(scene, groups, sample_grid), len(groups), origin, step, shape,
@@ -576,7 +594,7 @@ class MarchingCubes:
         if domain is not None:
             resolution, voxel = domain.resolution, domain.voxel
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain)
+            origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain, tolerance)
             meshes = _mesh_fields(_group_sampler(scene, groups, sample_grid), len(groups), origin, step, shape,
                                   tolerance)
         parts = []

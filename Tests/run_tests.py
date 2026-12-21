@@ -717,6 +717,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "narrow_band_export",
+        "file":    "test_narrow_band_export.py",
+        "desc":    "Narrow-band export sampling: every cell marching cubes can cut holds the uniform grid's values and the mesh is the same (smooth blends, a grid not a multiple of the brick); STL (one piece, in blocks, simplified) and 3MF write the same bytes with it on and off; the whole grid is sampled on the GPU, with no Lipschitz bound, for a small grid and with grid edits",
+        "timeout": 300,
+    },
+    {
         "name":    "issue310_build_record",
         "file":    "test_issue310_build_record.py",
         "desc":    "Issue #310: record=True on every export writes a build record (software and commit, settings, scene, file hashes, mesh stats); verify and rebuild match for STL, multi-material STL, analytic and tessellated STEP (FILE_NAME left out of STEP hashes); a changed file fails verify; a CustomSDF or grid edit makes it not rebuildable, named; record=path; the CLI exit codes; the geometry hash ignores the camera",
