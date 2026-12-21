@@ -126,7 +126,7 @@ print(draft.shape, final.shape)
 
 ## Meshing and export
 
-Exports, the voxeliser, the printability checks and `analyse_lattice` all start by sampling the scene's distance on a grid (`scene_sampling.sample_grid`). With a wgpu adapter and a grid of 200,000 samples or more, that runs on the GPU: each GPU thread works out its own sample's position, every object is folded into the union there, and only the finished grid comes back. The values are bit for bit the NumPy path's on Metal (other backends may differ in the last bit). Without an adapter the same grid is sampled in NumPy, in chunks of about a million points.
+Exports, the voxeliser, the printability checks and `analyse_lattice` all start by sampling the scene's distance on a grid (`scene_sampling.sample_grid`). With a wgpu adapter and a grid of 200,000 samples or more, that runs on the GPU: each GPU thread works out its own sample's position, every object is folded into the union there, and only the finished grid comes back. The values are bit for bit the NumPy path's on Metal (other backends may differ in the last bit). Without an adapter the same grid is sampled in NumPy, in chunks of about a million points; an export samples only the bricks of it near the surface (the narrow band, [Mesh Import & Export](Mesh-Import-and-Export.md)), which writes the same mesh two to five times faster on the advanced examples at 256 and 512 (`Tests/bench/bench_narrow_band_export.py`).
 
 Marching cubes then runs on the CPU (scikit-image). Past 256 cells along an axis the mesh is built in blocks ([Mesh Import & Export](Mesh-Import-and-Export.md)), so memory follows the block, not the part.
 
