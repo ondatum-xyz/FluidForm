@@ -291,7 +291,7 @@ Converts STL/3MF meshes to a voxel SDF grid via `trimesh` + signed distance baki
 
 ### `fluidform/marching_cubes.py`
 
-Exports any scene's SDF back to a polygon mesh (STL) using marching cubes. Useful for 3D-printing workflow: design in implicit form → export to slicer.
+Exports any scene's SDF back to a polygon mesh (STL) using marching cubes. Useful for 3D-printing workflow: design in implicit form → export to slicer. `method="dual_contouring"` meshes with `fluidform/dual_contouring.py` instead, which keeps sharp edges.
 
 ### `fluidform/voxelizer.py`
 

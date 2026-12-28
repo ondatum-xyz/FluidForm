@@ -258,6 +258,8 @@ def _export_files(scene, export: dict, directory: Path) -> list:
     from .marching_cubes import MarchingCubes
     kind = export["kind"]
     mesh = {"tolerance": export.get("tolerance"), "voxel": export.get("voxel")}
+    if "method" in export:
+        mesh["method"] = export["method"]
     if kind == "stl":
         path = directory / export["file"]
         MarchingCubes.export_sdf_to_stl(scene, str(path), resolution=export["resolution"],

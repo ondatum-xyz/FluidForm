@@ -1788,7 +1788,8 @@ class Scene:
 
     def export_step(self, path: str, resolution: int = 128,
                     analytic: bool | str | None = None, record=False,
-                    tolerance: float | None = None, voxel: float | None = None, domain=None) -> bool:
+                    tolerance: float | None = None, voxel: float | None = None, domain=None,
+                    method: str = "marching_cubes") -> bool:
         """Export the scene to a STEP (.step / .stp) file.
 
         Two export strategies are available:
@@ -1847,6 +1848,8 @@ class Scene:
                      again. ``resolution`` and ``voxel`` are then the domain's.
                      The mixed path samples for itself (it meshes only the
                      objects it can't write exactly).
+        method     : str   — "marching_cubes", or "dual_contouring"
+                     (experimental) to keep the tessellated mesh's sharp edges.
         record     : bool or str — also write a build record
                      (``fluidform.build_record``): True for
                      ``<path>.build.json``, or a path.
@@ -1857,14 +1860,14 @@ class Scene:
         """
         if domain is not None:
             resolution, voxel = domain.resolution, domain.voxel
-        ok = self._export_step(path, resolution, analytic, tolerance, voxel, domain)
+        ok = self._export_step(path, resolution, analytic, tolerance, voxel, domain, method)
         if ok and record:
             import os
             from .build_record import record_export
             from .marching_cubes import _mesh_settings
             record_export(self, [path], dict({"kind": "step", "file": os.path.basename(path),
                                               "resolution": int(resolution), "analytic": analytic},
-                                             **_mesh_settings(tolerance, voxel)), record)
+                                             **_mesh_settings(tolerance, voxel, method)), record)
         return ok
 
     @contextlib.contextmanager
@@ -1883,8 +1886,11 @@ class Scene:
             if objects:
                 self.sync_objects_to_gpu()
 
-    def _export_step(self, path: str, resolution: int, analytic, tolerance=None, voxel=None, domain=None) -> bool:
+    def _export_step(self, path: str, resolution: int, analytic, tolerance=None, voxel=None, domain=None,
+                     method="marching_cubes") -> bool:
+        from .marching_cubes import _check_method
         from .step_writer import write_scene_step, step_unsupported_reason
+        _check_method(method)
 
         # Class name alone isn't enough: a Box with a subtraction() is still
         # a Box, but the analytic writer can only emit the bare primitive.
@@ -1899,7 +1905,7 @@ class Scene:
                             "exact and tessellated solids: writing it tessellated.")
                 analytic = False
             else:
-                return self._export_step_mixed(path, resolution, tolerance, voxel)
+                return self._export_step_mixed(path, resolution, tolerance, voxel, method)
         elif isinstance(analytic, str):
             raise ValueError(f"analytic must be True, False, None or 'mixed', not {analytic!r}")
         use_analytic = analytic if analytic is not None else (all_supported and not self._grid_edits)
@@ -1931,7 +1937,7 @@ class Scene:
         from .marching_cubes import MarchingCubes
         from .step_writer import write_mesh_step
         mesh = MarchingCubes.mesh_scene(self, resolution, domain.printed_only if domain is not None else False,
-                                        tolerance=tolerance, voxel=voxel, domain=domain)
+                                        tolerance=tolerance, voxel=voxel, domain=domain, method=method)
         if mesh is None:
             log.warning("[export_step] MarchingCubes produced no mesh — nothing written.")
             return False
@@ -1940,7 +1946,7 @@ class Scene:
             log.warning("[export_step] The mesh has no closed bodies — nothing written.")
         return ok
 
-    def _export_step_mixed(self, path, resolution, tolerance, voxel) -> bool:
+    def _export_step_mixed(self, path, resolution, tolerance, voxel, method) -> bool:
         from .marching_cubes import MarchingCubes
         from .step_writer import step_unsupported_reason, write_mixed_step
         live = [o for o in self.objects if getattr(o, "enabled", True)]
@@ -1949,7 +1955,7 @@ class Scene:
         mesh = None
         if rest:
             with self._switched_off(exact):
-                mesh = MarchingCubes.mesh_scene(self, resolution, tolerance=tolerance, voxel=voxel)
+                mesh = MarchingCubes.mesh_scene(self, resolution, tolerance=tolerance, voxel=voxel, method=method)
         ok = write_mixed_step(exact, mesh, path, name=self.name or "Scene")
         if not ok:
             log.warning("[export_step] Nothing to write.")

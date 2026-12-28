@@ -717,6 +717,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "dual_contouring",
+        "file":    "test_dual_contouring.py",
+        "desc":    "method=\"dual_contouring\": sharp edges of a rotated box on the mesh, manifold on random fields, blocks weld to the one-piece mesh, tolerance keeps edges, exports and build record, marching cubes still the default",
+        "timeout": 300,
+    },
+    {
         "name":    "issue310_build_record",
         "file":    "test_issue310_build_record.py",
         "desc":    "Issue #310: record=True on every export writes a build record (software and commit, settings, scene, file hashes, mesh stats); verify and rebuild match for STL, multi-material STL, analytic and tessellated STEP (FILE_NAME left out of STEP hashes); a changed file fails verify; a CustomSDF or grid edit makes it not rebuildable, named; record=path; the CLI exit codes; the geometry hash ignores the camera",

@@ -7,6 +7,14 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
 
 ## Unreleased
 
+- **Sharp edges in exported meshes (experimental).** `method="dual_contouring"` on `mesh_scene`, the STL, multi-material
+  STL and 3MF exports and `export_step` keeps edges and corners that marching cubes cuts off
+  (`fluidform.dual_contouring`): on a rotated box the true edges are 0.0002 cells from the mesh on average, against 0.34.
+  Meshes are closed and manifold, in blocks too, and `tolerance=` and build records work with it. Marching cubes is
+  still the default and its output is unchanged. Suite: `dual_contouring`.
+- The manual said marching cubes rounds a sharp edge by up to a fifth of a cell. It is about a third on average and
+  three quarters at worst.
+
 ## 0.6.0 (16 December 2026)
 
 A minor release. Flow and heat-transfer cases export to OpenFOAM, and the results read back; topology
