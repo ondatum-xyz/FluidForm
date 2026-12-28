@@ -179,10 +179,13 @@ class Window:
 
     def __init__(self, title, res, vsync=False):
         from rendercanvas.glfw import RenderCanvas
+        from . import app_identity
         from .ir import wgsl_run
         self.device = wgsl_run._get_device()
+        app_identity.before_window()
         self.canvas = RenderCanvas(size=tuple(int(x) for x in res), title=title, update_mode="manual",
                                    vsync=vsync, present_method="screen")
+        app_identity.after_window(getattr(self.canvas, "_window", None))
         self.context = self.canvas.get_context("wgpu")
         fmt = self.context.get_preferred_format(self.device.adapter)
         # the display is tone mapped already: write it as is, not through an sRGB encode

@@ -596,7 +596,7 @@ class Scene:
         render_mode: ``"low"`` (opaque, direct light only) or ``"full"``
             (the path-traced look).
     """
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=None, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=None, verbose=False, backend=None, render_mode="low"):
+    def __init__(self, name="FluidForm", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=None, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=None, verbose=False, backend=None, render_mode="low"):
         # render_mode : "low" (the default: the low-resolution look, opaque,
         #               unreflective, direct light only) or "full" (the path-traced
         #               look); see the render_mode property.

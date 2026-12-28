@@ -311,6 +311,12 @@ SUITES: list[dict] = [
         "timeout": 900,
     },
     {
+        "name":    "app_identity",
+        "file":    "test_app_identity.py",
+        "desc":    "FluidForm's name and icon: headless scenes don't load it, a failure never stops the window, nothing changes inside another application, the X11/Wayland and Windows calls on a stand-in glfw, the icons ship",
+        "timeout": 120,
+    },
+    {
         "name":    "wgsl_viewer",
         "file":    "test_wgsl_viewer.py",
         "desc":    "The Scene's wgpu window with a stand-in OS window: SceneSync edits, the presented frame vs the display (8-bit truncation) under the panel, orbit/wheel/panel-scroll/Escape input, Ctrl+click picking, resizing, the backend choice (needs wgpu)",

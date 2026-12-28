@@ -7,6 +7,15 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
 
 ## Unreleased
 
+- **The window has FluidForm's name and icon** (`fluidform/app_identity.py`, suite `app_identity`). On macOS
+  that is the Dock icon and the menu bar; the label over the Dock icon still says Python, as do Activity Monitor
+  and `ps`, because the process is Python's own app. On Windows it is the window icon and the taskbar group; on
+  Linux the window icon (X11), the window class and the Wayland app id. Windows and Linux are untested on
+  hardware. Nothing changes when FluidForm runs inside another application, a failure never stops the window
+  from opening, and headless scenes don't load any of it. `Docs/brand/make_icon.py` draws the icon,
+  in a dark and a light version; macOS and Windows get the one matching the system when the window opens. A `Scene`
+  with no `name` is now titled "FluidForm" (it was "Implicit Engine"), which STEP exports carry as the part name.
+
 ## 0.6.0 (16 December 2026)
 
 A minor release. Flow and heat-transfer cases export to OpenFOAM, and the results read back; topology
