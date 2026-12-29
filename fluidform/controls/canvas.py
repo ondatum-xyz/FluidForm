@@ -18,7 +18,6 @@ _KIND, _X0, _Y0, _X1, _Y1, _RAD, _R, _G, _B, _A = range(10)
 _CX0, _CY0, _CX1, _CY1, _P0, _P1, _P2, _P3, _SOFT, _STROKE = range(10, 20)
 
 BAND_H = 16
-TEXT_GAMMA = 0.8  # <1 thickens light-on-dark text blended in display space
 
 _BIG = 1.0e6
 

@@ -4,7 +4,8 @@ centre bar and rounded through their distance field, with the field's contours a
     python Docs/brand/make_icon.py
 
 Writes a dark and a light version, each twice: ``fluidform-*.png`` fills the canvas (Windows
-and Linux), ``fluidform-macos-*.png`` has the margin Dock icons have.
+and Linux), ``fluidform-macos-*.png`` has the margin Dock icons have. ``mark.png`` is the
+letters alone, as coverage; the controls panel and the loading screen colour it.
 """
 from pathlib import Path
 
@@ -50,9 +51,8 @@ def cover(d, px):
     return np.clip(0.5 - d / px, 0, 1)[..., None]
 
 
-def draw(theme, half):
-    """The icon as an RGBA image; ``half`` is the tile's half width (1 fills the canvas)."""
-    top, bottom, left, right, line, opacity = THEMES[theme]
+def shape(half):
+    """The rounded letters: pixel size, coordinates, their distance, and that of the contours."""
     px = 2 / N / half
     a = ((np.arange(N) + 0.5) / N * 2 - 1) / half
     x, y = np.meshgrid(a, -a)
@@ -66,7 +66,13 @@ def draw(theme, half):
     d = close(letters(x, y), 0.085)
     d = -close(-d, 0.078)       # and the outside ones
     d = gaussian_filter(distance(d < 0), 0.026 / px)
-    around = gaussian_filter(np.maximum(distance(close(d, 0.16) < 0), 0), 0.014 / px)
+    return px, x, y, d, gaussian_filter(np.maximum(distance(close(d, 0.16) < 0), 0), 0.014 / px)
+
+
+def draw(theme, half):
+    """The icon as an RGBA image; ``half`` is the tile's half width (1 fills the canvas)."""
+    top, bottom, left, right, line, opacity = THEMES[theme]
+    px, x, y, d, around = shape(half)
 
     c = rgb(top) + (rgb(bottom) - rgb(top)) * np.clip((1 - y) / 2, 0, 1)[..., None]
     for i, alpha in enumerate(opacity):
@@ -80,8 +86,17 @@ def draw(theme, half):
     return Image.fromarray((rgba * 255 + 0.5).astype(np.uint8)).resize((N // 2, N // 2), Image.LANCZOS)
 
 
+def mark():
+    """The letters' coverage, cropped to them, as a greyscale image."""
+    px, _, _, d, _ = shape(1.0)
+    im = Image.fromarray((cover(d, px)[..., 0] * 255 + 0.5).astype(np.uint8))
+    im = im.crop(im.getbbox())
+    return im.resize((round(im.width / 4), round(im.height / 4)), Image.LANCZOS)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
+    mark().save(OUT / "mark.png", optimize=True)
     for theme in THEMES:
         draw(theme, 0.98).save(OUT / f"fluidform-{theme}.png", optimize=True)
         draw(theme, 0.805).save(OUT / f"fluidform-macos-{theme}.png", optimize=True)

@@ -29,6 +29,8 @@ scene.start()
 
 The panel opens at the top left of the window. Its header shows the frame rate and the samples per pixel accumulated so far. It scales with the window height, in quarter steps, and is at its base size at 720 lines.
 
+On macOS and Windows the panel is light or dark to match the system, and changes with it while the window is open. The scene's background and lights are separate: set those with [Theme](#lighting) in the Lighting tab.
+
 ## Using the widgets
 
 | Action | Effect |

@@ -13,8 +13,12 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   Linux the window icon (X11), the window class and the Wayland app id. Windows and Linux are untested on
   hardware. Nothing changes when FluidForm runs inside another application, a failure never stops the window
   from opening, and headless scenes don't load any of it. `Docs/brand/make_icon.py` draws the icon,
-  in a dark and a light version; macOS and Windows get the one matching the system when the window opens. A `Scene`
+  in a dark and a light version; macOS and Windows get the one matching the system's setting. A `Scene`
   with no `name` is now titled "FluidForm" (it was "Implicit Engine"), which STEP exports carry as the part name.
+- **The controls panel has a light mode** and follows the system's setting, as do the selection card, the loading
+  screen and the Dock icon, including when it changes while the window is open (macOS and Windows; dark elsewhere
+  and in headless scenes). The panel and the loading screen show the icon's Ff mark, and the accents are the icon's
+  sky blue and orange, not teal and amber. The scene's own `theme` is separate and unchanged.
 
 ## 0.6.0 (16 December 2026)
 

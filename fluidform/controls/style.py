@@ -4,14 +4,19 @@ Colours are display-referred sRGB floats in 0..1, the same space the
 renderer's display buffer is in, so the panel blends straight over the
 frame. Metrics are pixels at ui scale 1.0 (a 720-line render buffer);
 ``Metrics(scale)`` multiplies them for taller buffers.
+
+The colours below are the dark set. ``set_mode("light")`` swaps in ``_LIGHT``,
+so draw with ``S.INK`` (read each time), never a copy. The tabs do hold copies,
+as names for a role; ``current`` turns those into the mode's colour.
 """
 
 import math
 import os
 
 # --- Brand — the two halves of "FluidForm" -------------------------------
-FLUX = (0.24, 0.78, 0.82)  # cyan-teal: active/live/interactive state
-FORM = (0.95, 0.68, 0.28)  # warm amber: a held selection (picked object, slice)
+FLUX = (0.27, 0.71, 1.00)  # sky blue: active/live/interactive state
+FORM = (1.00, 0.60, 0.24)  # orange: a held selection (picked object, slice)
+MARK = ((1.00, 0.60, 0.24), (0.27, 0.71, 1.00))  # the Ff mark, left to right (the icon's colours)
 
 # --- Neutral ramp ---------------------------------------------------------
 INK   = (0.93, 0.94, 0.95)  # primary text: headings, panel labels
@@ -25,7 +30,7 @@ DANGER   = (0.89, 0.42, 0.37)  # precedes a destructive action
 
 # --- Surfaces (rgba) ------------------------------------------------------
 # The panel is a translucent dark glass over the live render; every other
-# surface is a low-alpha white lift on top of it, so the hierarchy reads the
+# surface is a low-alpha white lift on top of it (black, in light mode), so the hierarchy reads the
 # same over a black (Dark) or warm-white (Classic) backdrop.
 PANEL_BG      = (0.067, 0.086, 0.102, 0.90)
 PANEL_EDGE    = (1.0, 1.0, 1.0, 0.08)
@@ -37,6 +42,44 @@ CONTROL_HOT   = (1.0, 1.0, 1.0, 0.11)
 TRACK         = (1.0, 1.0, 1.0, 0.10)
 SEG_PILL      = (1.0, 1.0, 1.0, 0.13)
 FIELD_BG      = (0.0, 0.0, 0.0, 0.35)
+RAIL          = (1.0, 1.0, 1.0)     # the scroll rail; its alpha follows the pointer
+CHIP_EDGE     = (1.0, 1.0, 1.0)     # a colour chip's outline, likewise
+ON_FLUX       = (0.05, 0.07, 0.08)  # text on a FLUX fill (the current tab)
+BACKDROP      = (0.055, 0.067, 0.078)  # behind the loading card
+TEXT_GAMMA    = 0.8  # <1 thickens text: light-on-dark blended in display space looks thin
+
+# --- Light mode -----------------------------------------------------------
+_LIGHT = dict(
+    FLUX=(0.07, 0.47, 0.80), FORM=(0.76, 0.35, 0.02),
+    MARK=((0.95, 0.50, 0.11), (0.08, 0.51, 0.85)),
+    INK=(0.10, 0.12, 0.15), MUTED=(0.32, 0.35, 0.39), FAINT=(0.44, 0.47, 0.51),
+    POSITIVE=(0.12, 0.50, 0.26), CAUTION=(0.62, 0.40, 0.00), DANGER=(0.76, 0.20, 0.16),
+    PANEL_BG=(0.973, 0.973, 0.965, 0.94), PANEL_EDGE=(0.0, 0.0, 0.0, 0.10), PANEL_SHADOW=(0.0, 0.0, 0.0, 0.20),
+    CARD_BG=(0.0, 0.0, 0.0, 0.035), CARD_EDGE_HOT=(0.0, 0.0, 0.0, 0.10),
+    CONTROL_BG=(0.0, 0.0, 0.0, 0.06), CONTROL_HOT=(0.0, 0.0, 0.0, 0.11), TRACK=(0.0, 0.0, 0.0, 0.14),
+    SEG_PILL=(1.0, 1.0, 1.0, 0.95), FIELD_BG=(1.0, 1.0, 1.0, 0.90),
+    RAIL=(0.0, 0.0, 0.0), CHIP_EDGE=(0.0, 0.0, 0.0), ON_FLUX=(1.0, 1.0, 1.0),
+    BACKDROP=(0.90, 0.90, 0.885), TEXT_GAMMA=1.0,
+)
+_DARK = {k: globals()[k] for k in _LIGHT}
+_ROLES = {_DARK[k]: k for k in ("FLUX", "FORM", "INK", "MUTED", "FAINT", "POSITIVE", "CAUTION", "DANGER")}
+mode = "dark"
+
+
+def set_mode(name):
+    """Use the ``"dark"`` or ``"light"`` colours, for every panel in the process."""
+    global mode
+    if name != mode:
+        globals().update({"dark": _DARK, "light": _LIGHT}[name])
+        mode = name
+
+
+def current(color):
+    """The mode's colour for a token imported by value (``from .style import INK``);
+    any other colour is returned as is."""
+    role = _ROLES.get(tuple(color))
+    return globals()[role] if role else color
+
 
 # --- Motion ---------------------------------------------------------------
 # Critically damped springs (anim.Spring). omega ~ 4.5 / settle-time, so
@@ -50,6 +93,7 @@ OMEGA_HOVER  = 30.0   # hover/press highlights
 IDLE_POLL_S = 0.25
 
 FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "Fonts")
+MARK_FILE = os.path.join(os.path.dirname(FONT_DIR), "Icon", "mark.png")
 
 # Text styles: name -> (family, weight, size_px). family "sans" | "mono".
 TEXT_STYLES = {
@@ -92,6 +136,11 @@ def ui_scale_for(res_h: int) -> float:
 
 def mix(a, b, t):
     return tuple(x + (y - x) * t for x, y in zip(a, b))
+
+
+def mark_color(t):
+    """The Ff mark's colour at ``t`` (0..1) across it, as in the icon."""
+    return mix(MARK[0], MARK[1], t * t * (3.0 - 2.0 * t))
 
 
 def rgba(c, a=1.0):

@@ -185,6 +185,18 @@ def test_input():
     _frame(sc, win)
     d2 = np.linalg.norm(np.array(sc.camera.pos) - np.array(sc.camera.target))
     check("the wheel zooms out", d2 > d1 * 1.1, f"{d1:.2f} -> {d2:.2f}")
+    from fluidform.controls import style
+    before = vw.snapshot()
+    win.follow_theme = lambda: style.set_mode("light")      # the system switches while the window is open
+    try:
+        _frame(sc, win)
+        px0, py0 = (int(v) for v in sc._controls_window.panel.rect[:2])
+        after = vw.snapshot()
+        check("the panel follows the system's light mode", int(after[py0 + 12, px0 + 100].min()) > 200
+              and int(before[py0 + 12, px0 + 100].max()) < 80, f"{before[py0 + 12, px0 + 100]} -> {after[py0 + 12, px0 + 100]}")
+    finally:
+        del win.follow_theme
+        style.set_mode("dark")
     p = sc._controls_window.panel
     px, py = p.rect[0] + 10, p.rect[1] + 40
     pos2 = np.array(sc.camera.pos)

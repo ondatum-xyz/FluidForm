@@ -13,7 +13,7 @@ icon. :func:`before_window` and :func:`after_window`, called around the window's
   some docks take the icon from a ``fluidform.desktop`` file, which a pip install can't add.
 
 The icon has a light and a dark version: macOS and Windows get the one that matches the
-system's setting when the window opens, Linux the dark one.
+system's setting, also when it changes while a window is open; Linux gets the dark one.
 
 Nothing changes when FluidForm runs inside an application with an identity of its own
 (:func:`embedded`), and no failure here reaches the caller: the window opens regardless.
@@ -35,6 +35,7 @@ ICON_DIR = os.path.join(os.path.dirname(__file__), "assets", "Icon")
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 _ours = None        # whether this process shows FluidForm's identity; decided at the first window
+_shown = None                                       # the theme follow_theme() last saw
 
 
 def before_window():
@@ -107,10 +108,30 @@ def _gui_started() -> bool:
             or (wx is not None and wx.GetApp() is not None))
 
 
-def _theme(app=None) -> str:
+def follow_theme(window=None) -> str:
+    """The system's theme now, "light" or "dark", after changing the icon to match if it
+    differs from the last call. Never raises."""
+    global _shown
+    theme = _theme()
+    if theme != _shown:
+        first, _shown = _shown is None, theme
+        try:
+            if _ours and not first:
+                if sys.platform == "darwin":
+                    _macos_icon()
+                elif sys.platform == "win32" and window is not None:
+                    after_window(window)
+        except Exception as e:                       # noqa: BLE001
+            log.debug("[FluidForm] could not change the icon: %s", e)
+    return theme
+
+
+def _theme() -> str:
     """"light" or "dark", from the system's setting; "dark" where it can't be read."""
     try:
-        if app is not None:                          # macOS's NSApplication
+        if sys.platform == "darwin":
+            from rubicon.objc import ObjCClass
+            app = ObjCClass("NSApplication").sharedApplication
             return "dark" if "Dark" in str(app.effectiveAppearance.name) else "light"
         if sys.platform == "win32":
             import winreg
@@ -138,10 +159,7 @@ def _macos():
     import glfw
     glfw.init()                                      # makes NSApp and its menu bar
     app = ObjCClass("NSApplication").sharedApplication
-    path = os.path.join(ICON_DIR, f"fluidform-macos-{_theme(app)}.png")
-    image = ObjCClass("NSImage").alloc().initWithContentsOfFile_(path)
-    if image is not None:
-        app.setApplicationIconImage_(image)
+    _macos_icon()
     # glfw named the menu's items ("Quit Python") from the bundle. Rename them, rather than edit
     # the bundle's dictionary before glfw reads it: an immutable one aborts the process.
     old = str(ObjCClass("NSProcessInfo").processInfo.processName)
@@ -152,6 +170,14 @@ def _macos():
         if old and old in str(item.title):
             item.setTitle_(str(item.title).replace(old, NAME))
     _macos_display_name()
+
+
+def _macos_icon():
+    from rubicon.objc import ObjCClass
+    path = os.path.join(ICON_DIR, f"fluidform-macos-{_theme()}.png")
+    image = ObjCClass("NSImage").alloc().initWithContentsOfFile_(path)
+    if image is not None:
+        ObjCClass("NSApplication").sharedApplication.setApplicationIconImage_(image)
 
 
 def _macos_display_name():

@@ -176,6 +176,7 @@ class InputState:
 
 class Window:
     """A rendercanvas (glfw) window on the WGSL renderer's device."""
+    THEME_POLL_S = 0.5
 
     def __init__(self, title, res, vsync=False):
         from rendercanvas.glfw import RenderCanvas
@@ -186,6 +187,8 @@ class Window:
         self.canvas = RenderCanvas(size=tuple(int(x) for x in res), title=title, update_mode="manual",
                                    vsync=vsync, present_method="screen")
         app_identity.after_window(getattr(self.canvas, "_window", None))
+        self._theme_t = -1.0
+        self.follow_theme()
         self.context = self.canvas.get_context("wgpu")
         fmt = self.context.get_preferred_format(self.device.adapter)
         # the display is tone mapped already: write it as is, not through an sRGB encode
@@ -206,6 +209,17 @@ class Window:
     def running(self, value):
         if not value:
             self.canvas.close()
+
+    def follow_theme(self):
+        """The panel's colours and the icon in the system's light or dark mode, looked up
+        every THEME_POLL_S so a change shows while the window is open."""
+        now = time.perf_counter()
+        if self._theme_t >= 0.0 and now - self._theme_t < self.THEME_POLL_S:
+            return
+        self._theme_t = now
+        from . import app_identity
+        from .controls import style
+        style.set_mode(app_identity.follow_theme(getattr(self.canvas, "_window", None)))
 
     def poll(self):
         """Pump the OS events into :attr:`input` (``get_events`` does this too)."""
@@ -543,6 +557,8 @@ class Viewer:
         if isinstance(self.window, HeadlessWindow):
             return
         sc = self.scene
+        if hasattr(self.window, "follow_theme"):
+            self.window.follow_theme()
         if sc._controls_window:
             if sc._controls_window.alive:
                 sc._controls_window.update()

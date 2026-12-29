@@ -124,9 +124,9 @@ class Panel:
         x0 = self.x + m.pad
         x1 = self.x + self.w - m.pad
         yc = self.y + m.pad + m.header_h * 0.5 - 2 * m.scale
-        bx = x0 + 4 * m.scale
-        bx += self._text(bx, yc, "Fluid", "brand", S.INK)
-        self._text(bx - 1, yc, "Form", "brand", S.FLUX)
+        bx = x0 + 2 * m.scale
+        bx += self._mark(bx, yc) + 7 * m.scale
+        self._text(bx, yc, "FluidForm", "brand", S.INK)
 
         # collapse toggle (chevron in a round button)
         r = 9 * m.scale
@@ -200,7 +200,7 @@ class Panel:
             cover = (max(0.0, min(px1, gx1) - max(px0, gx0)) / max(gx1 - gx0, 1.0)) if same_row else 0.0
             cover *= max(0.0, 1.0 - abs(py0 - gy0) / max(gy1 - gy0, 1.0))
             base = S.mix(S.MUTED, S.INK, h)
-            col = S.mix(base, (0.05, 0.07, 0.08), cover)
+            col = S.mix(base, S.ON_FLUX, cover)
             self._text((gx0 + gx1) * 0.5, (gy0 + gy1) * 0.5, t, "tab", col, align="c")
         self._top = y + 4 * m.scale
         return new
@@ -278,7 +278,7 @@ class Panel:
                 my0, s0 = self._drag
                 self.scroll = min(max(s0 + (self.inp.my - my0) * max_scroll / max(span - th, 1.0), 0.0), max_scroll)
             hh = self._hover_anim(rid, hov or self.active == rid)
-            dl.rect(rx0, ty, rx1, ty + th, (1, 1, 1, 0.14 + 0.16 * hh), radius=m.rail_w * 0.5)
+            dl.rect(rx0, ty, rx1, ty + th, S.RAIL + (0.14 + 0.16 * hh,), radius=m.rail_w * 0.5)
 
         self.rect = (x0, y0, x1, y1)
         # finish the frame: release / forget state for vanished widgets
@@ -351,6 +351,16 @@ class Panel:
         elif align == "c":
             x -= w * 0.5
         self.dl.text(self.atlas, x, top, text, style, self._col(color))
+        return w
+
+    def _mark(self, x, yc):
+        """The Ff mark, its gradient drawn as two-pixel strips; returns its width."""
+        _, _, w, h = self.atlas.entry("Ff", "mark")
+        x, y = round(x), round(yc - h * 0.5)
+        for i in range(0, w, 2):
+            self.dl.push_clip(x + i, y, min(x + i + 2, x + w), y + h)
+            self.dl.text(self.atlas, x, y, "Ff", "mark", S.mark_color((i + 1) / w))
+            self.dl.pop_clip()
         return w
 
     def _chevron(self, cx, cy, s, angle_deg, color, width=None):
@@ -458,7 +468,7 @@ class Panel:
     # text-like rows
     # ------------------------------------------------------------------
     def text(self, text, color=None):
-        color = color or S.MUTED
+        color = S.current(color or S.MUTED)
         if text.startswith("· "):
             return self.hint([text[2:]], caution=(color == S.CAUTION))
         if color == S.DANGER:
@@ -905,7 +915,7 @@ class Panel:
         h = self._hover_anim(wid, hov)
         self._text(x0, yc, label, "body", S.mix(S.MUTED, S.INK, h), max_w=m.label_w - 6 * m.scale)
         dl.rect(*chip, self._col(tuple(min(max(c, 0.0), 1.0) for c in rgb)), radius=5 * m.scale)
-        dl.rect(*chip, self._col((1, 1, 1, 0.18 + 0.2 * h)), radius=5 * m.scale, stroke=1.0)
+        dl.rect(*chip, self._col(S.CHIP_EDGE + (0.18 + 0.2 * h,)), radius=5 * m.scale, stroke=1.0)
         # three editable channel values
         fx0 = cx0 + m.chip_w + 6 * m.scale
         cw = (x1 - fx0) / 3.0

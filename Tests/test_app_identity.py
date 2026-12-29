@@ -135,16 +135,30 @@ def test_macos():
     lib = mock.MagicMock()
     lib._LSSetApplicationInformationItem.return_value = 0
     objc = types.SimpleNamespace(ObjCClass=classes.__getitem__)
-    with patched(mock.patch.dict(sys.modules, {"rubicon": mock.MagicMock(), "rubicon.objc": objc,
+    dark = []
+    with patched(mock.patch.object(sys, "platform", "darwin"), mock.patch.object(ai, "_shown", None),
+                 mock.patch.object(ai, "_ours", True),
+                 mock.patch.dict(sys.modules, {"rubicon": mock.MagicMock(), "rubicon.objc": objc,
                                                "glfw": fake_glfw()}),
                  mock.patch.object(ai.ctypes, "CDLL", lambda _p: lib),
                  mock.patch.object(ai.ctypes, "c_void_p", mock.MagicMock())):
         ai._macos()                 # not through before_window, which would hide an error
-    path = classes["NSImage"].alloc().initWithContentsOfFile_.call_args[0][0]
+        load = classes["NSImage"].alloc().initWithContentsOfFile_
+        path = load.call_args[0][0]
+        ai.follow_theme()
+        n = app.setApplicationIconImage_.call_count
+        app.effectiveAppearance.name = "NSAppearanceNameDarkAqua"
+        dark += [ai.follow_theme(), load.call_args[0][0], app.setApplicationIconImage_.call_count - n]
+        ai.follow_theme()
+        dark.append(app.setApplicationIconImage_.call_count - n)
+        with mock.patch.object(ai, "_macos_icon", boom):
+            app.effectiveAppearance.name = "NSAppearanceNameAqua"
+            dark.append(ai.follow_theme())
     check("the Dock icon, light in light mode", app.setApplicationIconImage_.called
           and path.endswith("fluidform-macos-light.png"), path)
-    app.effectiveAppearance.name = "NSAppearanceNameDarkAqua"
-    check("dark in dark mode", ai._theme(app) == "dark")
+    check("switching to dark changes it, once", dark[0] == "dark" and dark[1].endswith("fluidform-macos-dark.png")
+          and dark[2:4] == [1, 1], dark)
+    check("a failing icon still gives the theme", dark[4] == "light", dark)
     reg = mock.MagicMock()
     with mock.patch.object(sys, "platform", "win32"), mock.patch.dict(sys.modules, {"winreg": reg}):
         got = []
