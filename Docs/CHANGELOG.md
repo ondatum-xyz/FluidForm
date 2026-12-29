@@ -17,8 +17,10 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   with no `name` is now titled "FluidForm" (it was "Implicit Engine"), which STEP exports carry as the part name.
 - **The controls panel has a light mode** and follows the system's setting, as do the selection card, the loading
   screen and the Dock icon, including when it changes while the window is open (macOS and Windows; dark elsewhere
-  and in headless scenes). The panel and the loading screen show the icon's Ff mark, and the accents are the icon's
+  and in headless scenes). The loading screen shows the icon's Ff mark, and the accents are the icon's
   sky blue and orange, not teal and amber. The scene's own `theme` is separate and unchanged.
+- **A long logo** in the panel's header and at the top of the README, drawn by `Docs/brand/make_wordmark.py` in the icon's colours, for light
+  and dark pages.
 - **Auto-orbit has a speed**: hold `O` and turn the wheel, use the Render tab's Orbit Speed slider, or set
   `camera.orbit_speed` (a multiple of the default, 0.1 to 10 from the window). A tap on `O` still toggles it.
 

@@ -1,4 +1,9 @@
-# FluidForm
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Docs/brand/wordmark-dark-transparent.png">
+    <img width="420" alt="FluidForm" src="https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Docs/brand/wordmark-light-transparent.png">
+  </picture>
+</h1>
 
 <p align="center">
   <img width="49%" alt="FluidForm — gyroid TPMS heat exchanger with hot and cold fluid labyrinths, a glass wall and a cut-away housing, light theme" src="https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/Light.png" />

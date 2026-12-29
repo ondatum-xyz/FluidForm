@@ -124,9 +124,7 @@ class Panel:
         x0 = self.x + m.pad
         x1 = self.x + self.w - m.pad
         yc = self.y + m.pad + m.header_h * 0.5 - 2 * m.scale
-        bx = x0 + 2 * m.scale
-        bx += self._mark(bx, yc) + 7 * m.scale
-        self._text(bx, yc, "FluidForm", "brand", S.INK)
+        self._logo(x0 + 2 * m.scale, yc)
 
         # collapse toggle (chevron in a round button)
         r = 9 * m.scale
@@ -353,15 +351,14 @@ class Panel:
         self.dl.text(self.atlas, x, top, text, style, self._col(color))
         return w
 
-    def _mark(self, x, yc):
-        """The Ff mark, its gradient drawn as two-pixel strips; returns its width."""
-        _, _, w, h = self.atlas.entry("Ff", "mark")
+    def _logo(self, x, yc):
+        """The long logo, its gradient drawn as two-pixel strips."""
+        _, _, w, h = self.atlas.entry("Fluidform", "wordmark")
         x, y = round(x), round(yc - h * 0.5)
         for i in range(0, w, 2):
             self.dl.push_clip(x + i, y, min(x + i + 2, x + w), y + h)
-            self.dl.text(self.atlas, x, y, "Ff", "mark", S.mark_color((i + 1) / w))
+            self.dl.text(self.atlas, x, y, "Fluidform", "wordmark", S.wordmark_color((i + 1) / w))
             self.dl.pop_clip()
-        return w
 
     def _chevron(self, cx, cy, s, angle_deg, color, width=None):
         """A 'v' chevron rotated by angle_deg (0 = pointing down)."""

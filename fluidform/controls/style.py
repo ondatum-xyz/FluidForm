@@ -17,6 +17,7 @@ import os
 FLUX = (0.27, 0.71, 1.00)  # sky blue: active/live/interactive state
 FORM = (1.00, 0.60, 0.24)  # orange: a held selection (picked object, slice)
 MARK = ((1.00, 0.60, 0.24), (0.27, 0.71, 1.00))  # the Ff mark, left to right (the icon's colours)
+WORDMARK = ((1.00, 0.60, 0.24), (0.96, 0.75, 0.55), (0.66, 0.78, 0.91), (0.27, 0.71, 1.00))  # the long logo
 
 # --- Neutral ramp ---------------------------------------------------------
 INK   = (0.93, 0.94, 0.95)  # primary text: headings, panel labels
@@ -52,6 +53,7 @@ TEXT_GAMMA    = 0.8  # <1 thickens text: light-on-dark blended in display space 
 _LIGHT = dict(
     FLUX=(0.07, 0.47, 0.80), FORM=(0.76, 0.35, 0.02),
     MARK=((0.95, 0.50, 0.11), (0.08, 0.51, 0.85)),
+    WORDMARK=((0.95, 0.50, 0.11), (0.94, 0.63, 0.40), (0.42, 0.65, 0.92), (0.08, 0.51, 0.85)),
     INK=(0.10, 0.12, 0.15), MUTED=(0.32, 0.35, 0.39), FAINT=(0.44, 0.47, 0.51),
     POSITIVE=(0.12, 0.50, 0.26), CAUTION=(0.62, 0.40, 0.00), DANGER=(0.76, 0.20, 0.16),
     PANEL_BG=(0.973, 0.973, 0.965, 0.94), PANEL_EDGE=(0.0, 0.0, 0.0, 0.10), PANEL_SHADOW=(0.0, 0.0, 0.0, 0.20),
@@ -94,6 +96,7 @@ IDLE_POLL_S = 0.25
 
 FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "Fonts")
 MARK_FILE = os.path.join(os.path.dirname(FONT_DIR), "Icon", "mark.png")
+WORDMARK_FILE = os.path.join(os.path.dirname(MARK_FILE), "wordmark.png")
 
 # Text styles: name -> (family, weight, size_px). family "sans" | "mono".
 TEXT_STYLES = {
@@ -141,6 +144,13 @@ def mix(a, b, t):
 def mark_color(t):
     """The Ff mark's colour at ``t`` (0..1) across it, as in the icon."""
     return mix(MARK[0], MARK[1], t * t * (3.0 - 2.0 * t))
+
+
+def wordmark_color(t):
+    """The long logo's colour at ``t`` (0..1) along it."""
+    at = min(max(t, 0.0), 1.0) * (len(WORDMARK) - 1)
+    i = min(int(at), len(WORDMARK) - 2)
+    return mix(WORDMARK[i], WORDMARK[i + 1], at - i)
 
 
 def rgba(c, a=1.0):
