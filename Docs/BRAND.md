@@ -57,12 +57,10 @@ The panel should read like engineering equipment: quiet, one signature
 accent, colour used only where it carries meaning.
 
 The logo is the **Ff mark**, two letters merged along one bar, orange running
-into sky blue (`Docs/brand/make_icon.py` draws it and the app icon). On the
-loading screen it stands before "FluidForm" set in `INK`: the mark carries the
-colour, the name doesn't.
+into sky blue (`Docs/brand/make_icon.py` draws it as the app icon).
 
-The **long logo** spells the name out, "Fluidform", in the panel header, the
-README and on web pages (`Docs/brand/make_wordmark.py`; dark and light, each on its background
+The **long logo** spells the name out, "Fluidform", in the panel header, on
+the loading screen, in the README and on web pages (`Docs/brand/make_wordmark.py`; dark and light, each on its background
 or transparent). Upright letters of one stroke width, a curved foot on the l and
 the m, and the F's and f's bars level as in the mark. The orange runs to blue
 across the whole word, through colours brighter than a straight blend, which

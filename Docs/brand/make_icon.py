@@ -4,8 +4,7 @@ centre bar and rounded through their distance field, with the field's contours a
     python Docs/brand/make_icon.py
 
 Writes a dark and a light version, each twice: ``fluidform-*.png`` fills the canvas (Windows
-and Linux), ``fluidform-macos-*.png`` has the margin Dock icons have. ``mark.png`` is the
-letters alone, as coverage; the controls panel and the loading screen colour it.
+and Linux), ``fluidform-macos-*.png`` has the margin Dock icons have.
 """
 from pathlib import Path
 
@@ -86,17 +85,8 @@ def draw(theme, half):
     return Image.fromarray((rgba * 255 + 0.5).astype(np.uint8)).resize((N // 2, N // 2), Image.LANCZOS)
 
 
-def mark():
-    """The letters' coverage, cropped to them, as a greyscale image."""
-    px, _, _, d, _ = shape(1.0)
-    im = Image.fromarray((cover(d, px)[..., 0] * 255 + 0.5).astype(np.uint8))
-    im = im.crop(im.getbbox())
-    return im.resize((round(im.width / 4), round(im.height / 4)), Image.LANCZOS)
-
-
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    mark().save(OUT / "mark.png", optimize=True)
     for theme in THEMES:
         draw(theme, 0.98).save(OUT / f"fluidform-{theme}.png", optimize=True)
         draw(theme, 0.805).save(OUT / f"fluidform-macos-{theme}.png", optimize=True)

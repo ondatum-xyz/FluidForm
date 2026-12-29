@@ -12,9 +12,9 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .style import FONT_DIR, MARK_FILE, TEXT_STYLES, WORDMARK_FILE
+from .style import FONT_DIR, TEXT_STYLES, WORDMARK_FILE
 
-MARK_H, WORDMARK_H = 14, 15  # px at ui scale 1.0
+WORDMARK_H = 15  # px at ui scale 1.0
 _SANS = "IBMPlexSans[wdth,wght].ttf"
 _MONO = {400: "IBMPlexMono-Regular.ttf", 500: "IBMPlexMono-Medium.ttf"}
 
@@ -110,25 +110,18 @@ class Fonts:
         return lines
 
 
-_images = {}
-
-
-def mark_bitmap(scale):
-    """The Ff mark's coverage at a ui scale, as an (h, w) uint8 array (drawn by Docs/brand/make_icon.py)."""
-    return _bitmap(MARK_FILE, MARK_H * scale)
+_logo_image = None
 
 
 def wordmark_bitmap(scale):
-    """The long logo's, likewise (Docs/brand/make_wordmark.py)."""
-    return _bitmap(WORDMARK_FILE, WORDMARK_H * scale)
-
-
-def _bitmap(path, height):
-    if path not in _images:
-        with Image.open(path) as im:
-            _images[path] = im.convert("L")
-    im, h = _images[path], int(round(height))
-    return np.asarray(im.resize((int(round(h * im.width / im.height)), h), Image.LANCZOS), dtype=np.uint8)
+    """The logo's coverage at a ui scale, as an (h, w) uint8 array (drawn by Docs/brand/make_wordmark.py)."""
+    global _logo_image
+    if _logo_image is None:
+        with Image.open(WORDMARK_FILE) as im:
+            _logo_image = im.convert("L")
+    h = int(round(WORDMARK_H * scale))
+    w = int(round(h * _logo_image.width / _logo_image.height))
+    return np.asarray(_logo_image.resize((w, h), Image.LANCZOS), dtype=np.uint8)
 
 
 class TextAtlas:

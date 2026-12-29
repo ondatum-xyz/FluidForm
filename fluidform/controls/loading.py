@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import style as S
-from .text import mark_bitmap
+from .text import wordmark_bitmap
 from .. import __version__
 
 _SS = 3  # supersampling for the card's rounded edges
@@ -318,17 +318,14 @@ def render(res, fonts, log, elapsed=None, scale=1.0, title="Starting", note=None
     x = cx0 + pad
     xr = cx0 + cw - pad
     y = cy0 + pad
-    brand = fonts.face("brand")
     small = fonts.face("small")
-    mark = mark_bitmap(s)
-    mh, mw = mark.shape
-    colours = np.array([S.mark_color((i + 0.5) / mw) for i in range(mw)]) * 255 + 0.5
-    logo = np.dstack([np.broadcast_to(colours[None].astype(np.uint8), (mh, mw, 3)), mark])
-    img.alpha_composite(Image.fromarray(logo), (x, int(y + (fonts.height("brand") - mh) / 2 + 1)))
-    bx = x + mw + 7 * s
-    d.text((bx, y), "FluidForm", font=brand, fill=_c8(S.INK))
-    d.text((bx + fonts.width("FluidForm", "brand") + 8 * s, y + fonts.height("brand") - fonts.height("small")),
-           f"v{__version__}", font=small, fill=_c8(S.FAINT))
+    word = wordmark_bitmap(s)
+    logo_h, logo_w = word.shape
+    colours = np.array([S.wordmark_color((i + 0.5) / logo_w) for i in range(logo_w)]) * 255 + 0.5
+    logo = np.dstack([np.broadcast_to(colours[None].astype(np.uint8), (logo_h, logo_w, 3)), word])
+    top = int(y + (fonts.height("brand") - logo_h) / 2)
+    img.alpha_composite(Image.fromarray(logo), (x, top))
+    d.text((x + logo_w + 9 * s, top + logo_h), f"v{__version__}", font=small, fill=_c8(S.FAINT), anchor="ls")
     d.text((xr, y + 1), title, font=small, fill=_c8(S.FAINT), anchor="ra")
     y += fonts.height("brand") + 14 * s
 

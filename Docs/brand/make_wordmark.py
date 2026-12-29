@@ -5,7 +5,7 @@
 Writes a dark and a light version, each on its background and transparent. Each letter is
 bars and arcs of one stroke width, its corners rounded through its distance field.
 ``fluidform/assets/Icon/wordmark.png`` is the letters alone, as coverage; the controls panel
-colours it (``style.WORDMARK``, the same colours as here).
+and the loading screen colour it (``style.WORDMARK``, the same colours as here).
 """
 from pathlib import Path
 
