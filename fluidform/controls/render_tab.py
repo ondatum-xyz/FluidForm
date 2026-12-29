@@ -1,6 +1,6 @@
 """Render tab — quality (full or low-resolution look), OOB mode, visibility, SDF cache, camera, shortcuts."""
 
-from .widgets import section, hint, readout, cycle_button, button_row, slider_int
+from .widgets import section, hint, readout, cycle_button, button_row, slider, slider_int
 
 
 def draw(gui, renderer, state):
@@ -68,6 +68,8 @@ def draw(gui, renderer, state):
         if picked is not None:
             cam.set_view(picked)
         cam.orbit_mode = gui.checkbox("Auto-Orbit", cam.orbit_mode)
+        if cam.orbit_mode:
+            cam.orbit_speed = slider(gui, "Orbit Speed", cam.orbit_speed, *cam.ORBIT_SPEEDS, unit="×")
         if gui.button("Reset Camera"):
             cam.reset_camera()
 
@@ -79,6 +81,7 @@ def draw(gui, renderer, state):
         readout(gui, "Zoom: Right-drag")
         readout(gui, "Reset Camera: R")
         readout(gui, "Auto-Orbit: O")
+        readout(gui, "Orbit Speed: Hold O + wheel")
         if getattr(r, "material_selection", False):
             readout(gui, "Select Object: Ctrl+click")
         readout(gui, "Quit: Esc")

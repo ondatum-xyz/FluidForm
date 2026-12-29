@@ -10,7 +10,8 @@ follows the window's size.
 
 import numpy as np
 
-from .canvas import BAND_H, NF, TEXT_GAMMA, bin_bands
+from . import style as S
+from .canvas import BAND_H, NF, bin_bands
 
 RASTER_WGSL = """
 @group(0) @binding(0) var<storage, read_write> LAYER: array<u32>;
@@ -210,7 +211,7 @@ class WgpuOverlay:
         if len(prims) == 0:
             prims = np.zeros((1, NF), np.float32)
         x0, y0, x1, y1 = region
-        cfg = np.array([x0, y0, x1 - x0, y1 - y0, self.res[0], self.atlas.pixels.shape[1], BAND_H, TEXT_GAMMA],
+        cfg = np.array([x0, y0, x1 - x0, y1 - y0, self.res[0], self.atlas.pixels.shape[1], BAND_H, S.TEXT_GAMMA],
                        np.float32)
         bufs = [self.layer, self._atlas(), self._storage(prims.astype(np.float32).ravel()),
                 self._storage(band_start.astype(np.int32)), self._storage(items.astype(np.int32)),

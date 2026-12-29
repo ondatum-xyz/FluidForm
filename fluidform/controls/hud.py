@@ -21,6 +21,7 @@ class PickHUD:
         self._sig = None
         self._last = -1.0
         self._gen = None
+        self._mode = None
 
     def hide(self):
         self._sig = None
@@ -35,9 +36,9 @@ class PickHUD:
         now = time.perf_counter()
         sig = (renderer.picked_object_id, id(obj))
         if (sig == self._sig and not self.panel.animating and now - self._last < S.IDLE_POLL_S
-                and self._gen == self.ctx.atlas.generation):
+                and self._gen == self.ctx.atlas.generation and self._mode == S.mode):
             return
-        self._sig, self._last = sig, now
+        self._sig, self._last, self._mode = sig, now, S.mode
 
         name = getattr(obj, "display_name", None) or type(obj).__name__
         describe = getattr(obj, "describe", None)

@@ -12,8 +12,9 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .style import FONT_DIR, TEXT_STYLES
+from .style import FONT_DIR, TEXT_STYLES, WORDMARK_FILE
 
+WORDMARK_H = 15  # px at ui scale 1.0
 _SANS = "IBMPlexSans[wdth,wght].ttf"
 _MONO = {400: "IBMPlexMono-Regular.ttf", 500: "IBMPlexMono-Medium.ttf"}
 
@@ -109,6 +110,20 @@ class Fonts:
         return lines
 
 
+_logo_image = None
+
+
+def wordmark_bitmap(scale):
+    """The logo's coverage at a ui scale, as an (h, w) uint8 array (drawn by Docs/brand/make_wordmark.py)."""
+    global _logo_image
+    if _logo_image is None:
+        with Image.open(WORDMARK_FILE) as im:
+            _logo_image = im.convert("L")
+    h = int(round(WORDMARK_H * scale))
+    w = int(round(h * _logo_image.width / _logo_image.height))
+    return np.asarray(_logo_image.resize((w, h), Image.LANCZOS), dtype=np.uint8)
+
+
 class TextAtlas:
     """Shelf-packed 8-bit coverage atlas of rendered strings.
 
@@ -150,6 +165,8 @@ class TextAtlas:
         return u, v
 
     def _render(self, text, style):
+        if style == "wordmark":                      # the logo: a picture kept with the strings
+            return wordmark_bitmap(self.fonts.scale)
         face = self.fonts.face(style)
         a, d, lh = self.fonts.metrics[style]
         w = int(np.ceil(self.fonts.width(text, style))) + 2

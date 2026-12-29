@@ -67,6 +67,7 @@ class ControlsWindow:
         self._last_pass = -1.0
         self._force = True
         self._atlas_gen = None
+        self._mode = S.mode
         self.pass_count = 0  # tab-draw passes run (perf tests)
         self.input_passes = 0  # of those, the ones input drove (a click, a drag, keys): edits can follow
 
@@ -191,8 +192,8 @@ class ControlsWindow:
                     or (inp.moved and (over or self._was_over))
                     or (changed_mods and p.capture()))
         self._was_over = over
-        if self._atlas_gen != self._ctx.atlas.generation:
-            self._force = True
+        if self._atlas_gen != self._ctx.atlas.generation or self._mode != S.mode:
+            self._force, self._mode = True, S.mode
         if not (activity or self._force or p.animating or now - self._last_pass >= S.IDLE_POLL_S):
             return
         self._force = False

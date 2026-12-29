@@ -29,6 +29,8 @@ scene.start()
 
 The panel opens at the top left of the window. Its header shows the frame rate and the samples per pixel accumulated so far. It scales with the window height, in quarter steps, and is at its base size at 720 lines.
 
+On macOS and Windows the panel is light or dark to match the system, and changes with it while the window is open. The scene's background and lights are separate: set those with [Theme](#lighting) in the Lighting tab.
+
 ## Using the widgets
 
 | Action | Effect |
@@ -73,6 +75,7 @@ The camera does not move while the pointer is over the panel.
 | SDF Cache (collapsed) | Enabled | Sets `scene.sdf_cache`. See [Performance](Performance.md). |
 | Camera | Front, Back, Left, Right, Top, Bottom, Iso | Preset views. |
 | | Auto-Orbit | Same as the `O` key. |
+| | Orbit Speed | Shown while auto-orbit is on. Same as holding `O` and turning the wheel. |
 | | Reset Camera | Same as the `R` key. |
 | Shortcuts (collapsed) | | A list of the key bindings. |
 

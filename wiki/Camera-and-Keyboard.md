@@ -11,6 +11,7 @@ This page lists every mouse and key binding in the render window, and the `Camer
 | Middle drag | Pan. |
 | Right drag, up or down | Zoom. |
 | Wheel | Zoom. Over the controls panel it scrolls the panel. |
+| Hold `O` + wheel | Auto-orbit speed: up is faster, down slower, from 0.1× to 10×. Starts the orbit if it is off. |
 | Ctrl + left click | Pick the object under the pointer. Needs `Scene(material_selection=True)`. |
 
 The camera ignores the mouse while the pointer is over the controls panel.
@@ -21,7 +22,7 @@ The camera ignores the mouse while the pointer is over the controls panel.
 |---|---|
 | `Esc` | Close the window. |
 | `R` | Reset the camera to its starting position, target and field of view. |
-| `O` | Toggle auto-orbit. |
+| `O` | Toggle auto-orbit. Hold it and turn the wheel to change the speed. |
 | `B` | Cycle how geometry outside the build volume is drawn: Clip, Red, On. |
 | `L` | Toggle the build volume outline. |
 | `P` | Toggle the floor (build plate). |
@@ -80,6 +81,7 @@ scene.start()
 | `camera.current_view()` | Name of the preset the camera is at, or `None`. |
 | `Camera.VIEWS` | The presets: Front, Back, Left, Right, Top, Bottom, Iso. |
 | `camera.orbit_mode` | `True` while auto-orbit is on. |
+| `camera.orbit_speed` | Auto-orbit speed as a multiple of the default. Default 1.0. |
 | `camera.reset_camera()` | Same as `R`. |
 | `camera.update(window, event_callback=None)` | Reads the mouse and keyboard for one frame. `start()` calls it for you. |
 

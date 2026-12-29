@@ -14,6 +14,22 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   still the default and its output is unchanged. Suite: `dual_contouring`.
 - The manual said marching cubes rounds a sharp edge by up to a fifth of a cell. It is about a third on average and
   three quarters at worst.
+- **The window has FluidForm's name and icon** (`fluidform/app_identity.py`, suite `app_identity`). On macOS
+  that is the Dock icon and the menu bar; the label over the Dock icon still says Python, as do Activity Monitor
+  and `ps`, because the process is Python's own app. On Windows it is the window icon and the taskbar group; on
+  Linux the window icon (X11), the window class and the Wayland app id. Windows and Linux are untested on
+  hardware. Nothing changes when FluidForm runs inside another application, a failure never stops the window
+  from opening, and headless scenes don't load any of it. `Docs/brand/make_icon.py` draws the icon,
+  in a dark and a light version; macOS and Windows get the one matching the system's setting. A `Scene`
+  with no `name` is now titled "FluidForm" (it was "Implicit Engine"), which STEP exports carry as the part name.
+- **The controls panel has a light mode** and follows the system's setting, as do the selection card, the loading
+  screen and the Dock icon, including when it changes while the window is open (macOS and Windows; dark elsewhere
+  and in headless scenes). The accents are the icon's
+  sky blue and orange, not teal and amber. The scene's own `theme` is separate and unchanged.
+- **A long logo** in the panel's header, on the loading screen and at the top of the README, drawn by `Docs/brand/make_wordmark.py` in the icon's colours, for light
+  and dark pages.
+- **Auto-orbit has a speed**: hold `O` and turn the wheel, use the Render tab's Orbit Speed slider, or set
+  `camera.orbit_speed` (a multiple of the default, 0.1 to 10 from the window). A tap on `O` still toggles it.
 
 ## 0.6.0 (16 December 2026)
 
