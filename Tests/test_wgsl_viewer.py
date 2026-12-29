@@ -245,7 +245,10 @@ def test_input():
     _frame(sc, win)
     o("down"); o("up")
     _frame(sc, win)
-    check("a tap on O stops it", not cam.orbit_mode and turn() == 0.0)
+    still = np.array(cam.pos)
+    _frame(sc, win)
+    check("a tap on O stops it", not cam.orbit_mode and np.array_equal(cam.pos, still),
+          f"orbiting {cam.orbit_mode}, moved {np.abs(np.array(cam.pos) - still).max():.1e}")
     inp.feed({"event_type": "key_down", "key": "Escape", "modifiers": ()})
     sc.camera.update(win, sc.handle_input)
     check("Escape stops the loop", win.running is False)
