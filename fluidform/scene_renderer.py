@@ -295,6 +295,8 @@ class Camera:
         self.cam = CameraState(pos, target)
 
         self.orbit_mode = False
+        self.orbit_speed = 1.0         # auto-orbit's speed, as a multiple of the default
+        self._orbit_off = False        # O went down while orbiting: stop when it comes up
 
         # Save default positions for reset
         self.default_pos = as_vec(pos, 3)
@@ -318,6 +320,7 @@ class Camera:
         - Zoom: Mouse Wheel or RMB
         - Orbit: LMB
         - Pan: MMB or Shift + LMB
+        - Auto-orbit: O; hold it and turn the wheel for the speed (viewer.Viewer.render)
         """
         # A jump requested between updates (a preset view, Reset Camera —
         # usually clicked in the controls panel, where nothing else counts as
@@ -334,7 +337,10 @@ class Camera:
             elif event.key == 'r':
                 self.reset_camera()
             elif event.key == 'o':
-                self.orbit_mode = not self.orbit_mode
+                if self.orbit_mode:
+                    self._orbit_off = True
+                else:
+                    self.orbit_mode = True
             elif event.key == _LMB and window.is_pressed(_CTRL):
                 # Ctrl+click: fire the object-picker callback with the cursor position
                 if self.pick_callback is not None:
@@ -344,12 +350,15 @@ class Camera:
             elif event_callback is not None:
                 event_callback(event)
 
+        if self._orbit_off and not window.is_pressed('o'):
+            self.orbit_mode = self._orbit_off = False
+
         curr_mouse_pos = window.get_cursor_pos()
         if curr_mouse_pos is None:
             self.last_mouse_pos = None
             self.is_over_ui = False
             if self.orbit_mode:
-                self._orbit(0.001, 0.0)
+                self._orbit(0.001 * self.orbit_speed, 0.0)
                 self.is_moving = True
             return
 
@@ -363,7 +372,7 @@ class Camera:
         # Check if the mouse is within the window bounds
         if self.orbit_mode:
             # Automatic Orbiting Mode
-            self._orbit(0.001, 0.0)  # Constant slow orbit
+            self._orbit(0.001 * self.orbit_speed, 0.0)
             self.is_moving = True
         elif not (0 <= curr_mouse_pos[0] < 1 and 0 <= curr_mouse_pos[1] < 1):
             self.last_mouse_pos = None
@@ -392,6 +401,14 @@ class Camera:
 
         # Update last mouse position for next frame
         self.last_mouse_pos = curr_mouse_pos
+
+    ORBIT_SPEEDS = (0.1, 10.0)  # the range the wheel and the panel's slider cover
+
+    def scale_orbit_speed(self, factor):
+        """Multiply ``orbit_speed``, within ORBIT_SPEEDS, and orbit (O held with the wheel)."""
+        lo, hi = self.ORBIT_SPEEDS
+        self.orbit_speed = max(lo, min(hi, self.orbit_speed * factor))
+        self.orbit_mode, self._orbit_off = True, False
 
     def _zoom(self, delta):
         pos, target = self.cam.curr_position, self.cam.curr_lookat

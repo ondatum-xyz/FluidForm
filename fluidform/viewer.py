@@ -23,6 +23,7 @@ when they change (``version``). :func:`unsupported` says why a scene can't be dr
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 
@@ -38,6 +39,7 @@ BUTTONS = {1: "LMB", 2: "RMB", 3: "MMB"}
 PRESS, RELEASE = "Press", "Release"
 
 WHEEL_ZOOM = 0.0015      # Camera._zoom delta per wheel unit (a notch is about 100)
+WHEEL_ORBIT = 0.002      # log of the auto-orbit speed per wheel unit, with O held (a notch is about 20%)
 WHEEL_SCROLL = 0.5       # panel scroll (pixels) per wheel unit
 
 
@@ -495,6 +497,10 @@ class Viewer:
             if cw is not None and cw.panel is not None and c is not None and cw.contains(*c):
                 cw.panel.scroll_by(wheel * WHEEL_SCROLL)
                 cw._force = True
+            elif inp.is_pressed("o"):
+                cam.scale_orbit_speed(math.exp(-wheel * WHEEL_ORBIT))
+                if cw is not None:
+                    cw._force = True
             else:
                 cam._zoom(-wheel * WHEEL_ZOOM)
                 cam.is_moving = True

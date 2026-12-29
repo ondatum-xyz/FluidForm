@@ -75,6 +75,7 @@ The camera does not move while the pointer is over the panel.
 | SDF Cache (collapsed) | Enabled | Sets `scene.sdf_cache`. See [Performance](Performance.md). |
 | Camera | Front, Back, Left, Right, Top, Bottom, Iso | Preset views. |
 | | Auto-Orbit | Same as the `O` key. |
+| | Orbit Speed | Shown while auto-orbit is on. Same as holding `O` and turning the wheel. |
 | | Reset Camera | Same as the `R` key. |
 | Shortcuts (collapsed) | | A list of the key bindings. |
 

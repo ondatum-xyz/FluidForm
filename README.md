@@ -118,7 +118,7 @@ measured, a cold plate with a thermal report, and a vertebra taken from a CT sca
 | `Shift + LMB` / `MMB` | Pan |
 | `RMB drag` / wheel | Zoom (over the panel, the wheel scrolls the panel) |
 | `R` | Reset camera |
-| `O` | Toggle auto-orbit |
+| `O` | Toggle auto-orbit (hold it and turn the wheel for the speed) |
 | `B` | Cycle out-of-bounds mode |
 | `L` / `P` | Toggle bounding box / floor |
 | `G` | Toggle reference objects |

@@ -264,7 +264,7 @@ def test_p9_shortcuts():
         render_tab.draw(gui, scene, {"shortcuts": True})
         lines = set(gui.texts)
         for want in ("Orbit: Drag", "Pan: Shift+drag or middle-drag", "Zoom: Right-drag",
-                     "Reset Camera: R", "Auto-Orbit: O", "Quit: Esc", "Fine Slider: Shift+drag",
+                     "Reset Camera: R", "Auto-Orbit: O", "Orbit Speed: Hold O + wheel", "Quit: Esc", "Fine Slider: Shift+drag",
                      "Type a Value: Click the number"):
             _assert(want in lines, f"lists {want!r} (picking {'on' if picking else 'off'})")
         _assert(("Select Object: Ctrl+click" in lines) == picking,

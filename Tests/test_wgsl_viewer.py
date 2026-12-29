@@ -9,7 +9,8 @@ same ``InputState`` the glfw window feeds, and frames drawn off screen.
   V2  a frame: the presented picture is the session's display, truncated to 8 bits as
       Taichi's set_image does, wherever the controls panel isn't; the panel shows
   V3  input: a drag orbits, the wheel zooms, the wheel over the panel scrolls it and
-      leaves the camera alone; Escape stops the loop
+      leaves the camera alone; O orbits, and held with the wheel sets the speed; Escape
+      stops the loop
   V4  Ctrl+click picks the object under the cursor (WGSL trace) and the background
       clears it
   V4b a pick on a baked grid (sdf_cache=True) names the object whose surface is there, not
@@ -206,6 +207,45 @@ def test_input():
     _frame(sc, win)
     check("the wheel over the panel leaves the camera", np.allclose(np.array(sc.camera.pos), pos2))
     inp.feed({"event_type": "pointer_move", "x": 540.0, "y": 60.0})
+    cam = sc.camera
+
+    def turn():
+        """The angle one frame turns the camera about its target."""
+        a = np.array(cam.pos) - np.array(cam.target)
+        _frame(sc, win)
+        b = np.array(cam.pos) - np.array(cam.target)
+        return float(np.arccos(np.clip(a @ b / np.linalg.norm(a) / np.linalg.norm(b), -1, 1)))
+
+    def o(kind):
+        inp.feed({"event_type": f"key_{kind}", "key": "o", "modifiers": ()})
+
+    def dist():
+        return np.linalg.norm(np.array(cam.pos) - np.array(cam.target))
+
+    _frame(sc, win)
+    o("down"); o("up")
+    slow, d3 = turn(), dist()
+    check("a tap on O starts the orbit", cam.orbit_mode and slow > 0)
+    o("down")
+    held = turn()
+    inp.feed({"event_type": "wheel", "x": 540.0, "y": 60.0, "dy": -400.0, "dx": 0.0})
+    _frame(sc, win)
+    fast = turn()
+    o("up")
+    _frame(sc, win)
+    check("O held and the wheel up: faster, without a stop or a zoom, and it goes on after",
+          held > 0 and fast > slow * 1.5 and cam.orbit_mode and abs(dist() - d3) < 1e-3,
+          f"{slow:.5f} -> {fast:.5f} rad, speed {cam.orbit_speed:.2f}")
+    o("down")
+    for dy in (1e5, -1e5):
+        inp.feed({"event_type": "wheel", "x": 540.0, "y": 60.0, "dy": dy, "dx": 0.0})
+        _frame(sc, win)
+        check("the speed stays in range", cam.orbit_speed == cam.ORBIT_SPEEDS[dy < 0], f"{cam.orbit_speed}")
+    o("up")
+    _frame(sc, win)
+    o("down"); o("up")
+    _frame(sc, win)
+    check("a tap on O stops it", not cam.orbit_mode and turn() == 0.0)
     inp.feed({"event_type": "key_down", "key": "Escape", "modifiers": ()})
     sc.camera.update(win, sc.handle_input)
     check("Escape stops the loop", win.running is False)

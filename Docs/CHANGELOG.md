@@ -19,6 +19,8 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   screen and the Dock icon, including when it changes while the window is open (macOS and Windows; dark elsewhere
   and in headless scenes). The panel and the loading screen show the icon's Ff mark, and the accents are the icon's
   sky blue and orange, not teal and amber. The scene's own `theme` is separate and unchanged.
+- **Auto-orbit has a speed**: hold `O` and turn the wheel, use the Render tab's Orbit Speed slider, or set
+  `camera.orbit_speed` (a multiple of the default, 0.1 to 10 from the window). A tap on `O` still toggles it.
 
 ## 0.6.0 (16 December 2026)
 
