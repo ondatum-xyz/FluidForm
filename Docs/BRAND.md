@@ -53,14 +53,24 @@ Engineering-tool rules that override decoration:
 ## 1. Identity
 
 FluidForm is a precision instrument for implicit geometry, not a creative toy.
-The panel should read like engineering equipment: dark, quiet, one signature
+The panel should read like engineering equipment: quiet, one signature
 accent, colour used only where it carries meaning.
 
-The name's two halves give the two brand colours:
+The logo is the **Ff mark**, two letters merged along one bar, orange running
+into sky blue (`Docs/brand/make_icon.py` draws it as the app icon).
 
-- **Flux** — a cyan-teal. The *fluid* half. Signals interactivity and live state.
-- **Form** — a warm amber. The *form* half. Signals a held selection or a
-  control that is currently inert.
+The **long logo** spells the name out, "Fluidform", in the panel header, on
+the loading screen, in the README and on web pages (`Docs/brand/make_wordmark.py`; dark and light, each on its background
+or transparent). Upright letters of one stroke width, a curved foot on the l and
+the m, and the F's and f's bars level as in the mark. The orange runs to blue
+across the whole word, through colours brighter than a straight blend, which
+goes grey. No contour lines around it. In text the name stays "FluidForm".
+
+The mark's two colours are the two accents:
+
+- **Flux** — sky blue. Signals interactivity and live state.
+- **Form** — orange. Signals a held selection or a control that is currently
+  inert.
 
 Everything else is a neutral grey ramp or a semantic status colour.
 
@@ -82,12 +92,17 @@ All values are linear RGB float triples in `0..1`, the form `text()` accepts.
 These become the complete set of constants in `controls/widgets.py`; no call site
 should ever pass a literal tuple.
 
+The tables give the dark set. `style._LIGHT` holds the light one: the same roles,
+darkened to at least 3:1 on the light panel, with surfaces that are low-alpha
+black instead of white. `style.set_mode` switches, and a window follows the
+system's setting. Draw with `S.INK`, read each time, never a stored copy.
+
 ### Brand
 
 | Token | Value | Meaning |
 | --- | --- | --- |
-| `FLUX` | `(0.24, 0.78, 0.82)` | The accent. Active tab, live/enabled state, in-progress work. |
-| `FORM` | `(0.95, 0.68, 0.28)` | Held selection — the picked object, the selected slice. |
+| `FLUX` | `(0.27, 0.71, 1.00)` | The accent. Active tab, live/enabled state, in-progress work. |
+| `FORM` | `(1.00, 0.60, 0.24)` | Held selection — the picked object, the selected slice. |
 
 ### Neutral ramp
 

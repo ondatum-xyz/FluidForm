@@ -25,6 +25,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import style as S
+from .text import wordmark_bitmap
 from .. import __version__
 
 _SS = 3  # supersampling for the card's rounded edges
@@ -272,13 +273,13 @@ def _card(cw, ch, s):
     """Supersampled rounded card with a soft edge, cached by size: the
     LANCZOS downsample is a third of a frame's cost and the card only
     changes size when a line is added."""
-    key = (cw, ch, s)
+    key = (cw, ch, s, S.mode)
     card = _CARDS.get(key)
     if card is None:
         card = Image.new("RGBA", (cw * _SS, ch * _SS), (0, 0, 0, 0))
         ImageDraw.Draw(card).rounded_rectangle(
             (0, 0, cw * _SS - 1, ch * _SS - 1), radius=int(16 * s * _SS),
-            fill=_c8(S.PANEL_BG, 1.0), outline=_c8((1, 1, 1), 0.08), width=_SS)
+            fill=_c8(S.PANEL_BG, 1.0), outline=_c8(S.PANEL_EDGE, S.PANEL_EDGE[3]), width=_SS)
         card = card.resize((cw, ch), Image.LANCZOS)
         if len(_CARDS) > 16:
             _CARDS.clear()
@@ -296,8 +297,7 @@ def render(res, fonts, log, elapsed=None, scale=1.0, title="Starting", note=None
     status); ``remaining`` an estimate in seconds.
     """
     W, H = res
-    bg = (0.055, 0.067, 0.078)
-    img = Image.new("RGBA", (W, H), _c8(bg))
+    img = Image.new("RGBA", (W, H), _c8(S.BACKDROP))
     s = scale
     pad = int(22 * s)
     lh = int(fonts.height("body") + 7 * s)
@@ -318,12 +318,14 @@ def render(res, fonts, log, elapsed=None, scale=1.0, title="Starting", note=None
     x = cx0 + pad
     xr = cx0 + cw - pad
     y = cy0 + pad
-    brand = fonts.face("brand")
     small = fonts.face("small")
-    d.text((x, y), "Fluid", font=brand, fill=_c8(S.INK))
-    d.text((x + fonts.width("Fluid", "brand") - 1, y), "Form", font=brand, fill=_c8(S.FLUX))
-    d.text((x + fonts.width("FluidForm", "brand") + 8 * s, y + fonts.height("brand") - fonts.height("small")),
-           f"v{__version__}", font=small, fill=_c8(S.FAINT))
+    word = wordmark_bitmap(s)
+    logo_h, logo_w = word.shape
+    colours = np.array([S.wordmark_color((i + 0.5) / logo_w) for i in range(logo_w)]) * 255 + 0.5
+    logo = np.dstack([np.broadcast_to(colours[None].astype(np.uint8), (logo_h, logo_w, 3)), word])
+    top = int(y + (fonts.height("brand") - logo_h) / 2)
+    img.alpha_composite(Image.fromarray(logo), (x, top))
+    d.text((x + logo_w + 9 * s, top + logo_h), f"v{__version__}", font=small, fill=_c8(S.FAINT), anchor="ls")
     d.text((xr, y + 1), title, font=small, fill=_c8(S.FAINT), anchor="ra")
     y += fonts.height("brand") + 14 * s
 
@@ -353,7 +355,7 @@ def render(res, fonts, log, elapsed=None, scale=1.0, title="Starting", note=None
         bx0, bx1 = x + 16 * s, xr - 44 * s
         bh = 4 * s
         by = y + fonts.height("body") * 0.5 - bh * 0.5
-        d.rounded_rectangle((bx0, by, bx1, by + bh), radius=bh / 2, fill=_c8(tuple(c * 0.9 + 0.1 for c in S.PANEL_BG[:3])))
+        d.rounded_rectangle((bx0, by, bx1, by + bh), radius=bh / 2, fill=_c8(S.mix(S.PANEL_BG[:3], S.TRACK[:3], S.TRACK[3])))
         if p > 0:
             d.rounded_rectangle((bx0, by, bx0 + max(bh, (bx1 - bx0) * p), by + bh), radius=bh / 2, fill=_c8(S.FLUX))
         d.text((xr, y), f"{int(p * 100)}%", font=mono, fill=_c8(S.INK), anchor="ra")

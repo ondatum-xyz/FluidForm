@@ -36,6 +36,7 @@ Everything is in `fluidform/`. Public names are re-exported lazily from `fluidfo
 |---|---|
 | `scene_renderer.py` | `Scene`, `Camera`, `BuildVolume`, `SceneLight`, `SceneSlice`. Scene state, the public render calls, input handling. |
 | `viewer.py` | `Window` (rendercanvas and glfw), `HeadlessWindow`, `Viewer` (keeps the GPU scene in step with the `Scene`), `Presenter` (puts the image and the panel on screen). |
+| `app_identity.py` | FluidForm's name and icon on the window, the Dock and the taskbar, in place of Python's. |
 | `ir/` | The IR and its backends. See below. |
 | `controls/` | The controls panel, drawn by FluidForm itself: `panel.py` (widgets), one `*_tab.py` per tab, `hud.py` (selection card), `text.py`, `canvas.py`, `wgpu_overlay.py`. |
 | `assets/` | `library.py` (material presets), `themes.py`, fonts. |

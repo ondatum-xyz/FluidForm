@@ -102,7 +102,7 @@ c.material.roughness = 0.4                                                      
 A `Scene` holds the objects, the camera and the lighting, and owns the window and the renderer.
 
 ```text
-Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None,
+Scene(name="FluidForm", res=(1280, 720), camera=None, build_volume=None,
       theme="Classic", lights=None, background_color=None, use_gradient=True,
       show_controls=False, objects=None, field=None, headless=False,
       material_selection=False, enable_slicing=True, sdf_cache=False)
@@ -110,7 +110,7 @@ Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None,
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `name` | `"Implicit Engine"` | Window title |
+| `name` | `"FluidForm"` | Window title |
 | `res` | `(1280, 720)` | Window or image size, `(width, height)` |
 | `camera` | `None` | A `Camera`. If omitted, one is placed to see the build volume. With no build volume the camera is at `(0, 0, 5)` looking at the origin, which is only suitable for small objects at the origin, so pass a `Camera` or a `BuildVolume`. |
 | `build_volume` | `None` | A `BuildVolume` |

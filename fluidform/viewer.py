@@ -23,6 +23,7 @@ when they change (``version``). :func:`unsupported` says why a scene can't be dr
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 
@@ -38,6 +39,7 @@ BUTTONS = {1: "LMB", 2: "RMB", 3: "MMB"}
 PRESS, RELEASE = "Press", "Release"
 
 WHEEL_ZOOM = 0.0015      # Camera._zoom delta per wheel unit (a notch is about 100)
+WHEEL_ORBIT = 0.002      # log of the auto-orbit speed per wheel unit, with O held (a notch is about 20%)
 WHEEL_SCROLL = 0.5       # panel scroll (pixels) per wheel unit
 
 
@@ -176,13 +178,19 @@ class InputState:
 
 class Window:
     """A rendercanvas (glfw) window on the WGSL renderer's device."""
+    THEME_POLL_S = 0.5
 
     def __init__(self, title, res, vsync=False):
         from rendercanvas.glfw import RenderCanvas
+        from . import app_identity
         from .ir import wgsl_run
         self.device = wgsl_run._get_device()
+        app_identity.before_window()
         self.canvas = RenderCanvas(size=tuple(int(x) for x in res), title=title, update_mode="manual",
                                    vsync=vsync, present_method="screen")
+        app_identity.after_window(getattr(self.canvas, "_window", None))
+        self._theme_t = -1.0
+        self.follow_theme()
         self.context = self.canvas.get_context("wgpu")
         fmt = self.context.get_preferred_format(self.device.adapter)
         # the display is tone mapped already: write it as is, not through an sRGB encode
@@ -203,6 +211,17 @@ class Window:
     def running(self, value):
         if not value:
             self.canvas.close()
+
+    def follow_theme(self):
+        """The panel's colours and the icon in the system's light or dark mode, looked up
+        every THEME_POLL_S so a change shows while the window is open."""
+        now = time.perf_counter()
+        if self._theme_t >= 0.0 and now - self._theme_t < self.THEME_POLL_S:
+            return
+        self._theme_t = now
+        from . import app_identity
+        from .controls import style
+        style.set_mode(app_identity.follow_theme(getattr(self.canvas, "_window", None)))
 
     def poll(self):
         """Pump the OS events into :attr:`input` (``get_events`` does this too)."""
@@ -478,6 +497,10 @@ class Viewer:
             if cw is not None and cw.panel is not None and c is not None and cw.contains(*c):
                 cw.panel.scroll_by(wheel * WHEEL_SCROLL)
                 cw._force = True
+            elif inp.is_pressed("o"):
+                cam.scale_orbit_speed(math.exp(-wheel * WHEEL_ORBIT))
+                if cw is not None:
+                    cw._force = True
             else:
                 cam._zoom(-wheel * WHEEL_ZOOM)
                 cam.is_moving = True
@@ -540,6 +563,8 @@ class Viewer:
         if isinstance(self.window, HeadlessWindow):
             return
         sc = self.scene
+        if hasattr(self.window, "follow_theme"):
+            self.window.follow_theme()
         if sc._controls_window:
             if sc._controls_window.alive:
                 sc._controls_window.update()

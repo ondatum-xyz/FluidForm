@@ -407,7 +407,48 @@ def test_loading_screen_renders():
     _assert(len(np.unique(img)) > 20, "card, text and bar are drawn")
 
 
+def _contrast(a, b):
+    def lum(c):
+        return sum(k * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4)
+                   for k, v in zip((0.2126, 0.7152, 0.0722), c))
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_light_and_dark():
+    print("\n[test_light_and_dark]")
+    from fluidform.controls.widgets import FORM, INK
+    frames, looks = {}, {}
+    log = [{"message": "Compiling", "detail": None, "progress": 0.5}]
+
+    def draw(p):
+        p.text("Heading", color=INK)
+        p.text("Selected", color=FORM)
+
+    try:
+        for mode in ("dark", "light", "dark"):
+            S.set_mode(mode)
+            h = Harness()
+            h.settle(draw)
+            _, prims, _ = h.frame(draw)
+            colours = {tuple(np.round(c, 3)) for c in prims[:, 6:9].astype(float)}
+            _assert({tuple(np.round(S.INK, 3)), tuple(np.round(S.FORM, 3))} <= colours,
+                    f"{mode}: the tabs' imported tokens draw in the mode's colours")
+            low = {k: round(_contrast(getattr(S, k), S.PANEL_BG), 2)
+                   for k in ("INK", "MUTED", "FAINT", "FLUX", "FORM", "CAUTION", "DANGER", "POSITIVE")}
+            _assert(min(low.values()) >= 3.0 and _contrast(S.ON_FLUX, S.FLUX) >= 3.0,
+                    f"{mode}: every text colour has 3:1 on the panel", str(low))
+            frame = loading.render((320, 200), _FONTS, log)
+            _assert(np.array_equal(frames.setdefault(mode, frame), frame)
+                    and looks.setdefault(mode, prims.tobytes()) == prims.tobytes(), f"{mode}: the same each time")
+        _assert(not np.array_equal(frames["dark"], frames["light"]), "the loading screen follows")
+        _assert(S.current((0.1, 0.2, 0.3)) == (0.1, 0.2, 0.3), "a colour that is no token is left alone")
+    finally:
+        S.set_mode("dark")
+
+
 if __name__ == "__main__":
+    test_light_and_dark()
     test_checkbox_click_and_identity()
     test_fast_click_same_frame()
     test_slider_drag_identity_and_fine()
