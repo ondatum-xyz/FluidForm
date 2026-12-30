@@ -54,12 +54,12 @@ Checked against published values, mostly for the channels in a combustion chambe
 | Helix, laminar, Reynolds number 400 | `across=16` | 22–24% high | |
 | | `across=24` | 10–11% high | |
 | | `across=36` | 3–4% high | |
-| Straight round pipe, turbulent, Reynolds number 20,000 | default and finer | about 10% low | 6–9% low |
-| Straight rectangular channels, turbulent, Reynolds number 20,000 | default | 12–14% low | 5–13% low |
+| Straight round pipe, turbulent, Reynolds number 20,000 | default | 3% high | 1% low |
+| Straight rectangular channels, 1:1 to 8:1, turbulent, Reynolds number 20,000 | default | 4% low to 1% high | 6% low to 4% high |
 
 - **Refine wherever a passage bends or slants.** In the example's S-shaped passage the default mesh gives half the film coefficient that `across=48` does (4,000 against 7,600 W/m²K). From 48 to 96 it stays within about 5%.
 - **Check that a finer mesh is finer.** `across` is rounded so that whole cells fit the box, so two values can give the same mesh. Compare `result.cells` as well as the answer.
-- **Turbulent results read low, and a finer mesh doesn't help.** Allow for that before sizing anything.
+- **Turbulent results are checked in straight water channels at one Reynolds number.** Turbulent bends aren't checked. Heat in thick oils (Prandtl number about 100) is likely to read 10–17% low.
 - **A channel through a throat isn't validated.** The pressure drop into the throat came within 3% of a station-by-station estimate, but over the whole section it was still falling at the finest mesh tried.
 
 ## Limits
