@@ -28,7 +28,7 @@ print(flow.show_flow(part, result))           # colours the walls; prints the ra
 | `fluid` | Water unless given. `fluidform.openfoam.Fluid(name, rho, mu, k, cp)` sets another, in SI units. |
 | `box` | The region to solve, `((x, y, z), (x, y, z))` in mm. The whole part unless given. |
 | `void` | `True` when `part` is the fluid's own shape instead of the metal. |
-| `across` | Cells to a passage's width, 16 unless given. Double it and see whether the answer moves. |
+| `across` | Cells to a passage's width, 16 unless given. That does for straight passages along an axis; bends and slants need 36 to 48 (see [Accuracy](#accuracy)). |
 
 ## Reading the colours
 
@@ -43,10 +43,28 @@ To see inside, cut the part with a [slice plane](Controls-Panel.md). If the wind
 
 `Examples/Features/example_flow.py` does all of this for an S-shaped cooling passage.
 
+## Accuracy
+
+Checked against published values, mostly for the channels in a combustion chamber's wall (`Tests/bench/validate_cooling_channels.py`):
+
+| Case | Mesh | Friction | Heat |
+|---|---|---|---|
+| Straight round pipe, laminar | default | within 3% | |
+| Straight rectangular channels, 1:1 to 8:1, laminar | default | 2–3% low | within 1.1% |
+| Helix, laminar, Reynolds number 400 | `across=16` | 22–24% high | |
+| | `across=24` | 10–11% high | |
+| | `across=36` | 3–4% high | |
+| Straight round pipe, turbulent, Reynolds number 20,000 | default and finer | about 10% low | 6–9% low |
+| Straight rectangular channels, turbulent, Reynolds number 20,000 | default | 12–14% low | 5–13% low |
+
+- **Refine wherever a passage bends or slants.** In the example's S-shaped passage the default mesh gives half the film coefficient that `across=48` does (4,000 against 7,600 W/m²K). From 48 to 96 it stays within about 5%.
+- **Check that a finer mesh is finer.** `across` is rounded so that whole cells fit the box, so two values can give the same mesh. Compare `result.cells` as well as the answer.
+- **Turbulent results read low, and a finer mesh doesn't help.** Allow for that before sizing anything.
+- **A channel through a throat isn't validated.** The pressure drop into the throat came within 3% of a station-by-station estimate, but over the whole section it was still falling at the finest mesh tried.
+
 ## Limits
 
 - One liquid, in a steady state, with constant properties. No gas flow or nozzles, no boiling, no free surfaces.
 - Every wall is held at one temperature, so heat through the metal, or between two fluids, isn't solved. For two fluids with a wall between them use `export_cht_case` ([Flow and Thermal Validation](Flow-and-Thermal-Validation.md)).
 - It needs a GPU, and has only been tried on an Apple M4.
 - A run that stops before the flow settles raises a warning, and both `print(result)` and the colour range then say `NOT settled`. Don't use its numbers. Some flows never settle, because they aren't steady: water at 2 m/s through the example's 5 mm bends (Reynolds number 13,000) is one. Slower or thicker fluids settle more readily.
-- In a straight round pipe, laminar friction comes out within 3% of the exact value (f·Re = 64). Check a turbulent result against a correlation or a second solver before relying on it.

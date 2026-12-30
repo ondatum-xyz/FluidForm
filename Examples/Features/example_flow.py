@@ -8,7 +8,7 @@ It needs the flow solver: pip install "fluidform[flow]".
     python Examples/Features/example_flow.py --heat             # heat instead of pressure
     python Examples/Features/example_flow.py --render out.png
 
-The solve comes first and takes under a minute on an Apple M4.
+The solve comes first and takes about a minute on an Apple M4.
 """
 
 import os
@@ -33,7 +33,8 @@ def block():
 
 def build_scene(quantity="pressure", **kw):
     part = block()
-    result = flow.analyse(part, 1.0, along="y", fluid=GLYCOL)      # 1 m/s in at the bottom
+    # 1 m/s in at the bottom. The bends need the fine mesh: at the default 16 across, the film coefficient reads half.
+    result = flow.analyse(part, 1.0, along="y", fluid=GLYCOL, across=48)
     colours = flow.show_flow(part, result, quantity)
     print(result)
     print(colours)

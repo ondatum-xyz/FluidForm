@@ -51,8 +51,8 @@ def analyse(part, speed=None, **kw):
         speed: Speed in, m/s, at the low end of ``along``. Give this or ``mdot`` (kg/s).
         **kw: Streamwise's own keywords, among them ``along`` ("x", "y" or "z"), ``fluid``
             (water unless given; ``fluidform.openfoam.Fluid`` will do), ``box`` (mm, the
-            region to solve) and ``across`` (cells to a passage's width: double it and see
-            whether the answer moves).
+            region to solve) and ``across`` (cells to a passage's width, 16 unless given: too few where the
+            passage bends or slants; raise it until the answer stops moving).
 
     Returns:
         Streamwise's result as it is. ``print`` it for the pressure drop, film
@@ -101,7 +101,8 @@ def _warn_if_coarse(sdf, at, n, diag, cells):
     """Warn when the metal behind the wetted walls is too thin for the paint's cells to
     keep the colours of its two faces apart."""
     depth = np.linspace(0.05, 1.0, 20) * 2 * diag
-    out = np.stack([sdf(at + n * s) > 0 for s in depth], axis=1)
+    metal = np.stack([sdf(at + n * s) < 0 for s in depth], axis=1)
+    out = ~metal & np.maximum.accumulate(metal, axis=1)      # through the metal: in a corner a face may lie just short of it
     thin = out.any(1)
     if thin.mean() > 0.01:
         t = float(np.percentile(depth[out[thin].argmax(1)], 5))
