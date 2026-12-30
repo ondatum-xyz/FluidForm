@@ -1,6 +1,6 @@
 """Coolant channels like those in a combustion chamber's wall, solved and checked against published answers.
 
-    python Tests/bench/validate_cooling_channels.py [laminar] [turbulent] [curved] [throat]
+    python Tests/bench/validate_cooling_channels.py [laminar] [turbulent] [curved] [coiled] [throat]
 
 laminar    straight rectangular channels, 1:1 to 8:1: friction and heat far from the entrance against the exact
            values (Shah and London's fits for walls at one temperature)
@@ -8,6 +8,7 @@ turbulent  the same in water at Reynolds number 20,000: friction against Petukho
            diameter for rectangles, and heat against Gnielinski
 curved     a round helical passage, whose curve drives the swirl that a throat's does: friction against White and
            Mishra-Gupta
+coiled     the same passage in water at Reynolds number 20,000: friction and heat against Gnielinski's laws for coils
 throat     one channel along a converging-diverging wall, narrowest at the throat, no exact answer: against a
            station-by-station estimate, and against itself on a finer mesh
 
@@ -130,6 +131,24 @@ def curved():
             row("area across y", one["area"] * 1e6, np.pi * 2**0.5, "mm2")
 
 
+def coiled(meshes=(16, 24)):
+    """The same helix, longer, with water at Reynolds number 20,000: past 14 diameters from the inlet, where the flow has developed."""
+    print("\nhelical passage, turbulent: radius 1 mm, coil radius 5 mm, 45 degree lead, water, Reynolds number 20,000")
+    Re, Pr, L, bend = 2e4, WATER.mu * WATER.cp / WATER.k, 50.0, 0.1                # bend: pipe's radius to the bend's own
+    mean = Re * WATER.mu / WATER.rho / 2e-3
+    g = (0.3164 * Re**-0.25 + 0.03 * bend**0.5) / 8
+    for across in meshes:
+        print(f"  -- across={across}")
+        r = flow.analyse(helix(5.0, 5.0, 1.0), mdot=WATER.rho * mean * np.pi * 1e-6, along="y", fluid=WATER, across=across,
+                         box=((-6.5, -L / 2, -6.5), (6.5, L / 2, 6.5)))
+        one, two = (r.at(-L / 2 + n * 2**0.5) for n in (14, 32))
+        said(r)
+        row("friction (Gnielinski, coils)", (one["p"] - two["p"]) / 18 / (0.5 * WATER.rho * mean**2), 8 * g)
+        row("friction (Ito)", (one["p"] - two["p"]) / 18 / (0.5 * WATER.rho * mean**2), 0.304 * Re**-0.25 + 0.029 * bend**0.5)
+        row("Nusselt number (Gnielinski, coils)", np.log((1 - one["warm"]) / (1 - two["warm"])) * Re * Pr / 4 / 18,
+            g * Re * Pr / (1 + 12.7 * g**0.5 * (Pr ** (2 / 3) - 1)))
+
+
 class ThroatChannel(CustomSDF):
     """A channel along y following z = t (sqrt(y^2 + (R t)^2) - R t): slope t far out, radius of curvature R at the throat.
     1 mm wide; ``tall`` far from the throat and ``low`` in it."""
@@ -199,5 +218,5 @@ def throat():
 
 
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ("laminar", "turbulent", "curved", "throat"):
-        {"laminar": laminar, "turbulent": turbulent, "curved": curved, "throat": throat}[name]()
+    for name in sys.argv[1:] or ("laminar", "turbulent", "curved", "coiled", "throat"):
+        {"laminar": laminar, "turbulent": turbulent, "curved": curved, "coiled": coiled, "throat": throat}[name]()
