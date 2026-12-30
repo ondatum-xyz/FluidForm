@@ -417,6 +417,13 @@ graded to a safety factor of 2 (`grade_lattice`). `--report` prints the numbers,
 self-supporting for printing upright. Startup: about two minutes (the
 optimisation runs on the CPU first; `--quick` runs coarser, in about 40 s).
 
+### `Features/example_flow.py`
+**Flow** — water-glycol through an S-shaped cooling passage in a block, solved from the
+model itself and drawn on the passage's walls, the block cut open to show them
+(`fluidform.physics.flow`, which needs the `flow` extra). `--heat` colours by heat
+instead of pressure, `--render PATH` saves a picture with its colour scale.
+Startup: under a minute on an Apple M4 (the solve comes first).
+
 ### `Features/example_production_finishes.py`
 **Production Finishes** — one part five times: as designed, then with the
 FDM, powder bed, resin and machined finishes (`obj.set_finish(...)`): layer

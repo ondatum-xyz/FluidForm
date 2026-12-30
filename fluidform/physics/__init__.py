@@ -11,6 +11,8 @@
   in a design space for a given amount of material, optionally printable
   without supports.
 - ``view``: a stress overlay (``show_stress``): an analysis drawn on the part.
+- ``flow``: liquid flow through a part, solved by the optional Streamwise package and
+  drawn on its walls (``from fluidform.physics import flow``; not loaded until then).
 
     from fluidform.physics import PLA, LoadCase, FixedSupport, Force, analyse
 

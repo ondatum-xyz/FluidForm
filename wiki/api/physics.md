@@ -76,3 +76,15 @@ AlSi10Mg datasheet sets) are `MechanicalMaterial` instances; `list_materials()` 
 ::: fluidform.physics.view.field_at
 
 ::: fluidform.physics.view.stress_ramp
+
+## Flow
+
+Imported on its own: `from fluidform.physics import flow`. It needs the `flow` extra.
+
+::: fluidform.physics.flow.analyse
+
+::: fluidform.physics.flow.show_flow
+
+::: fluidform.physics.flow.clear_flow
+
+::: fluidform.physics.flow.FlowRange

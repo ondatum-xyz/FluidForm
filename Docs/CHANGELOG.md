@@ -21,6 +21,10 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   sky blue and orange, not teal and amber. The scene's own `theme` is separate and unchanged.
 - **A long logo** in the panel's header, on the loading screen and at the top of the README, drawn by `Docs/brand/make_wordmark.py` in the icon's colours, for light
   and dark pages.
+- **Liquid flow through a part** (`fluidform.physics.flow`, experimental, suite `flow`): `flow.analyse(part, 3.0, along="y")`
+  solves it with the Streamwise solver, straight from the model, and `flow.show_flow(part, result)` colours the walls the
+  fluid touched by pressure or heat. The solver is the optional extra `fluidform[flow]`; nothing else imports it.
+  `Examples/Features/example_flow.py`; manual page Flow Through a Part.
 - **Auto-orbit has a speed**: hold `O` and turn the wheel, use the Render tab's Orbit Speed slider, or set
   `camera.orbit_speed` (a multiple of the default, 0.1 to 10 from the window). A tap on `O` still toggles it.
 
