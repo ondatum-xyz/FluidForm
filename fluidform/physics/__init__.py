@@ -36,9 +36,10 @@ from .materials import (
     EOS_ALSI10MG_STRESS_RELIEVED,
 )
 from .loads import (
-    VoxelGrid, LoadCase, FixedSupport, Force, Pressure, Gravity, RasterisedLoads, region_distance,
+    VoxelGrid, LoadCase, FixedSupport, Force, Pressure, Gravity, RemoteMass, RasterisedLoads, region_distance,
 )
-from .fea import FEAResult, analyse, solve, voxelise
+from .fea import FEAResult, analyse, solve, streamwise_solve, voxelise
+from .modal import ModalResult, natural_frequencies
 from .lattice import GradedLattice, LatticeFit, fit_lattice, grade_lattice, lattice_fit
 from .topology import TopologyResult, case_weights, optimise_topology
 from .view import clear_stress, field_at, show_stress, stress_ramp
@@ -50,6 +51,7 @@ __all__ = [
     "EOS_ALSI10MG_STRESS_RELIEVED",
     "VoxelGrid", "LoadCase", "FixedSupport", "Force", "Pressure", "Gravity", "RasterisedLoads",
     "region_distance", "FEAResult", "analyse", "solve", "voxelise",
+    "RemoteMass", "streamwise_solve", "natural_frequencies", "ModalResult",
     "GradedLattice", "LatticeFit", "fit_lattice", "grade_lattice", "lattice_fit",
     "TopologyResult", "optimise_topology", "case_weights",
     "show_stress", "clear_stress", "field_at", "stress_ramp",

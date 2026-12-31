@@ -802,6 +802,12 @@ SUITES: list[dict] = [
         "timeout": 900,
     },
     {
+        "name":    "physics_design_loop",
+        "file":    "test_physics_design_loop.py",
+        "desc":    "The structural design loop's pieces: RemoteMass on a distributing coupling (forces sum to m a, no moment about the centre of gravity, a cantilever's deflection vs Timoshenko); natural_frequencies vs a cantilever's exact first frequency, bare and with a tip mass; the frequency's gradient vs finite differences; fill fractions (a sphere's volume, a round bar in bending); the topology solver choice (callable, warm start, a clear ImportError without Streamwise, agreement with it when installed)",
+        "timeout": 300,
+    },
+    {
         "name":    "issue114_s6_overlay",
         "file":    "test_issue114_s6_overlay.py",
         "desc":    "Stress overlay and Build tab Structure section (#114 S6): the colour ramp; field_at reads stress at world points, the solid voxel at the surface; show_stress paints the part red at the root fibres and blue at the tip and the scene's materials carry it; Analyse solves on a worker thread and fills the readouts, Show Stress toggles the paint, an edited part drops its analysis, failures show as text; a headless render shows the colours",

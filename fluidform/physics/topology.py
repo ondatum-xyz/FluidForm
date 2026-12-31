@@ -54,7 +54,7 @@ from typing import Callable, List, Optional, Sequence
 
 import numpy as np
 
-from .fea import FEAResult, solve, voxelise
+from .fea import FEAResult, get_solver, solve, voxelise
 from .loads import LoadCase, ScaledLoads, VoxelGrid, region_distance
 from .materials import MechanicalMaterial
 
@@ -218,10 +218,13 @@ class TopologyProblem:
     def __init__(self, grid: VoxelGrid, case, material: MechanicalMaterial,
                  volume_fraction: float, filter_radius: float, penal: float = 3.0,
                  e_min: float = 1e-6, keep: Optional[np.ndarray] = None, avoid: Optional[np.ndarray] = None,
-                 build_direction=None, solve_tol: float = 1e-5, weights: Optional[Sequence[float]] = None):
+                 build_direction=None, solve_tol: float = 1e-5, weights: Optional[Sequence[float]] = None,
+                 solver="cpu"):
         """``case``: a ``LoadCase``, or a list of them, whose compliances are
-        summed with ``weights`` (default 1 each)."""
+        summed with ``weights`` (default 1 each). ``solver``: "cpu",
+        "streamwise" or a callable (``fea.get_solver``)."""
         self.grid = grid
+        self.solve = get_solver(solver)
         self.domain = grid.solid.copy()
         self.material = material
         self.volume_fraction = float(volume_fraction)
@@ -239,6 +242,10 @@ class TopologyProblem:
         self.avoid = np.zeros(grid.shape, bool) if avoid is None else (avoid & self.domain & ~self.keep)
         self.free = self.domain & ~self.keep & ~self.avoid
         self.n_domain = int(self.domain.sum())
+        # each voxel's share of the space's volume: equal, or by its fill fraction
+        self.share = np.where(self.domain, 1.0 / self.n_domain, 0.0)
+        if grid.fraction is not None:
+            self.share = np.where(self.domain, grid.fraction, 0.0) / float(grid.fraction[self.domain].sum())
         h = float(grid.cell.min())
         self.filter = _DensityFilter(self.domain, filter_radius / h)
         self.projection = _Projection(1.0)
@@ -276,7 +283,9 @@ class TopologyProblem:
 
     def volume(self, rho) -> float:
         """Material used, as a fraction of the design space."""
-        return float(rho[self.domain].sum()) / self.n_domain
+        if self.grid.fraction is None:
+            return float(rho[self.domain].sum()) / self.n_domain
+        return float((rho * self.share).sum())
 
     #: below this density a voxel's self-weight falls as rho^penal, like its
     #: stiffness, so near-void voxels can't carry weight they can't hold up
@@ -311,8 +320,8 @@ class TopologyProblem:
         c_total, dc_drho, results = 0.0, np.zeros(self.grid.shape), []
         for k, (scaled, wk) in enumerate(zip(self.scaled_cases, self.weights)):
             loads = scaled.at(w)
-            res = solve(self.grid, loads, self.material, stiffness=scale, tol=self.solve_tol,
-                        x0=self._u[k] if warm else None)
+            res = self.solve(self.grid, loads, self.material, stiffness=scale, tol=self.solve_tol,
+                             x0=self._u[k] if warm else None)
             self._u[k] = res.displacement
             # c = f.u, dc/dscale_e = -u_e^T (E K0) u_e = -2 energy_e / scale_e; with
             # self-weight the load depends on the design too: + 2 u . df/dw_e
@@ -329,8 +338,41 @@ class TopologyProblem:
         self.compliances = [r.compliance for r in results]
         dc = self._back(dc_drho)
         rho_again = self.physical(x)          # re-runs the overhang filter's cache for the volume pass
-        dv = self._back(np.where(self.domain, 1.0 / self.n_domain, 0.0))
+        dv = self._back(self.share)
         return c_total, dc, self.volume(rho_again), dv, rho, results[0]
+
+    # -- first mode -------------------------------------------------------------------
+
+    #: below ``MASS_KNEE`` a voxel's mass in the modal analysis falls as
+    #: rho^MODAL_POWER: faster than its stiffness (rho^penal), so near-void
+    #: regions don't ring at low frequencies of their own (Pedersen 2000)
+    MODAL_POWER = 6.0
+
+    def modal_mass(self, rho):
+        """(the mass scale per voxel for the modal analysis, its derivative wrt rho)."""
+        r = np.clip(rho, 0.0, 1.0)
+        k, q = self.MASS_KNEE, self.MODAL_POWER
+        low = r < k
+        w = np.where(low, r ** q * k ** (1.0 - q), r)
+        dw = np.where(low, q * r ** (q - 1.0) * k ** (1.0 - q), 1.0)
+        return np.where(self.domain, w, 0.0), np.where(self.domain, dw, 0.0)
+
+    def frequency(self, x, gradient: bool = True, tol: float = 1e-4):
+        """(the design's first natural frequency in Hz, d frequency / dx, the
+        ``ModalResult``): the part on its supports (the first load case's),
+        with its own mass and every ``RemoteMass`` of that case. A frequency
+        floor is the constraint ``frequency(x)[0] >= floor``; its gradient
+        assumes the first mode is not a repeated one."""
+        from .modal import natural_frequencies
+        rho = self.physical(x)
+        w, dw = self.modal_mass(rho)
+        modes = natural_frequencies(self.grid, self.scaled.base, self.material, stiffness=self.stiffness(rho),
+                                    mass=w, tol=tol)
+        if not gradient:
+            return modes.frequency, None, modes
+        dk, dm = modes.sensitivity(0)
+        dscale = (1.0 - self.e_min) * self.penal * np.clip(rho, 0.0, 1.0) ** (self.penal - 1.0)
+        return modes.frequency, self._back(dk * dscale + dm * dw), modes
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -362,6 +404,7 @@ class TopologyResult:
     cases: Optional[list] = None                  # every load case
     feas: Optional[list] = None                   # the last solve of each case
     weights: Optional[list] = None                # each case's weight in the objective
+    frequency: Optional[float] = None             # the design's first natural frequency, Hz (if asked for)
 
     @property
     def compliance(self) -> float:
@@ -374,7 +417,9 @@ class TopologyResult:
     def summary(self) -> str:
         return (f"topology: {self.iterations} iterations ({'converged' if self.converged else 'stopped'}), "
                 f"volume {self.history[-1]['volume']:.3f} of the space (target {self.volume_fraction:.3f}), "
-                f"compliance {self.compliance:.4g} N mm, {self.seconds:.1f} s")
+                f"compliance {self.compliance:.4g} N mm, "
+                + (f"first mode {self.frequency:.4g} Hz, " if self.frequency is not None else "")
+                + f"{self.seconds:.1f} s")
 
     def print_summary(self):
         print(self.summary())
@@ -622,6 +667,8 @@ def _loaded_voxels(problem_loads, grid: VoxelGrid) -> np.ndarray:
     always act on material."""
     nodal = np.abs(problem_loads.force).sum(axis=-1) > 0
     nodal |= problem_loads.fixed.any(axis=-1)
+    for c in getattr(problem_loads, "remote", ()):      # a carried mass's fastener faces, loaded or not
+        nodal.reshape(-1)[c.nodes] = True
     v = np.zeros(grid.shape, bool)
     for i in (0, 1):
         for j in (0, 1):
@@ -637,7 +684,9 @@ def optimise_topology(space, case, material: Optional[MechanicalMaterial] = None
                       projection: bool = True, beta_max: float = 16.0, beta_every: int = 20,
                       tol: float = 0.01, ctol: float = 1e-3, e_min: float = 1e-4, solve_tol: float = 1e-5,
                       callback: Optional[Callable[[int, np.ndarray, dict], None]] = None,
-                      verbose: bool = False, weights: Optional[Sequence[float]] = None) -> TopologyResult:
+                      verbose: bool = False, weights: Optional[Sequence[float]] = None,
+                      solver="cpu", partial: bool = False, min_frequency: Optional[float] = None,
+                      frequency_every: int = 0) -> TopologyResult:
     """The stiffest part inside ``space`` that uses ``volume_fraction`` of it.
 
     space           : the design space, any FluidForm object (or a list of them).
@@ -669,6 +718,26 @@ def optimise_topology(space, case, material: Optional[MechanicalMaterial] = None
                       iterations (or sooner, once the design settles) up to
                       ``beta_max``, so the result is solid and void rather than grey.
     callback        : called as callback(iteration, density, info) each iteration.
+    solver          : the linear solver: "cpu" (default, ``fea.solve``),
+                      "streamwise" (the GPU solver, if installed: its cubes
+                      bend correctly in walls two or three voxels thick), or a
+                      callable with ``solve``'s signature. Each iteration
+                      starts from the last one's displacements with either.
+    partial         : voxels the space's surface crosses carry the share of
+                      them it fills (``voxelise``), in stiffness, weight and
+                      the volume fraction, so a curved space is no staircase.
+    min_frequency, frequency_every : a floor in Hz on the first natural
+                      frequency (the part on the first case's supports, with
+                      its own mass and the case's ``RemoteMass`` items). It is
+                      checked, not enforced: the final design's frequency is
+                      ``result.frequency``, with a warning when it is below
+                      the floor; every ``frequency_every`` iterations (0:
+                      never) it is also measured into ``info["frequency"]``
+                      for the callback. Optimality criteria carry one
+                      constraint, the volume; to hold a floor, raise
+                      ``volume_fraction`` until it is met, or drive
+                      ``TopologyProblem.frequency`` (value and gradient) from
+                      an optimiser that takes constraints.
     """
     t0 = time.perf_counter()
     if move is None:
@@ -680,7 +749,7 @@ def optimise_topology(space, case, material: Optional[MechanicalMaterial] = None
         material = next((getattr(o, "mechanical", None) for o in objs if getattr(o, "mechanical", None)), None)
         if material is None:
             raise ValueError("give the space a mechanical material (space.mechanical = PLA) or pass material=")
-    grid, _, _ = voxelise(space, resolution, cell)
+    grid, _, _ = voxelise(space, resolution, cell, partial=partial)
     h = float(grid.cell.min())
     radius = float(filter_radius) if filter_radius else 1.5 * h
     keep_mask = _region_mask(keep, grid)
@@ -690,7 +759,7 @@ def optimise_topology(space, case, material: Optional[MechanicalMaterial] = None
             keep_mask |= _loaded_voxels(ScaledLoads(c, grid, material).base, grid)
     avoid_mask = _region_mask(avoid, grid)
     prob = TopologyProblem(grid, cases, material, volume_fraction, radius, penal, e_min,
-                           keep_mask, avoid_mask, build_direction, solve_tol, weights)
+                           keep_mask, avoid_mask, build_direction, solve_tol, weights, solver)
     multi = len(cases) > 1
     if not projection:
         prob.projection.beta = 1e-6   # tanh(b t) / tanh(b) -> t: the identity
@@ -703,6 +772,7 @@ def optimise_topology(space, case, material: Optional[MechanicalMaterial] = None
     history, converged, res, since, rho_prev = [], False, None, 0, None
     for it in range(1, iterations + 1):
         c, dc, v, dv, rho, res = prob.evaluate(x)
+        x_eval = x
         x = _oc_update(prob, x, dc, dv, move)
         # progress is judged on the physical design: once the projection is
         # sharp, design variables can swing at the move limit without changing it
@@ -711,6 +781,8 @@ def optimise_topology(space, case, material: Optional[MechanicalMaterial] = None
         info = {"compliance": c, "volume": v, "change": change, "beta": prob.projection.beta}
         if multi:
             info["compliances"] = list(prob.compliances)
+        if frequency_every and it % frequency_every == 0:
+            info["frequency"] = prob.frequency(x_eval, gradient=False)[0]
         history.append(info)
         if verbose:
             print(f"  [topology] {it:3d}: compliance {c:.5g}, volume {v:.3f}, change {change:.3f}, "
@@ -741,9 +813,16 @@ def optimise_topology(space, case, material: Optional[MechanicalMaterial] = None
     if multi:
         last["compliances"] = list(prob.compliances)
     history.append(last)
+    f1 = None
+    if min_frequency is not None or frequency_every:
+        f1 = prob.frequency(x, gradient=False)[0]
+        last["frequency"] = f1
+        if min_frequency is not None and f1 < min_frequency:
+            log.warning(f"[FluidForm] topology: the first mode is {f1:.4g} Hz, below the {min_frequency:.4g} Hz asked for: "
+                        f"raise volume_fraction")
     return TopologyResult(rho, grid, material, res, history, volume_fraction, converged,
                           time.perf_counter() - t0, build_direction, cases[0], prob.shape_density(x),
-                          cases=cases, feas=list(prob.results), weights=list(prob.weights))
+                          cases=cases, feas=list(prob.results), weights=list(prob.weights), frequency=f1)
 
 
 def _oc_update(prob: TopologyProblem, x, dc, dv, move):

@@ -14,6 +14,22 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   still the default and its output is unchanged. Suite: `dual_contouring`.
 - The manual said marching cubes rounds a sharp edge by up to a fifth of a cell. It is about a third on average and
   three quarters at worst.
+- **Structural design loop: remote masses, a first-mode estimate, fill fractions and a choice of solver**
+  (`fluidform.physics`, suite `physics_design_loop`).
+  `RemoteMass(region, mass, point, acceleration)` is a new load: a mass in kg at a point (a carried component's
+  centre of gravity) hung from the part's surface in one or more regions (its fastener holes) by a distributing
+  coupling that adds no stiffness (an RBE3). Its force and moment are spread over the surface's nodes with
+  least-squares weights, so the nodal forces sum to m a with no moment about the point.
+  `natural_frequencies(grid, loads, material, stiffness=, mass=)` (`physics/modal.py`) finds the lowest natural
+  frequencies of the supported part with its own lumped mass and the remote masses, by LOBPCG preconditioned with
+  the static solver's multigrid; a cantilever with a tip mass is within 0.6 % of the exact frequency at eight
+  voxels across. `optimise_topology(..., solver=)` and `TopologyProblem(solver=)` take `"cpu"` (the default,
+  unchanged), `"streamwise"` (the GPU solver, when installed: `streamwise_solve`) or a callable, and warm-start
+  each iteration with any of them. `voxelise`, `analyse` and `optimise_topology` take `partial=True`: voxels the
+  surface crosses carry the share of them the part fills (`VoxelGrid.fraction`) in stiffness, weight and volume.
+  `optimise_topology(min_frequency=, frequency_every=)` reports the design's first mode
+  (`TopologyResult.frequency`) and warns below the floor; it does not enforce it (optimality criteria carry one
+  constraint), but `TopologyProblem.frequency` returns the value and its gradient for an optimiser that does.
 - **The window has FluidForm's name and icon** (`fluidform/app_identity.py`, suite `app_identity`). On macOS
   that is the Dock icon and the menu bar; the label over the Dock icon still says Python, as do Activity Monitor
   and `ps`, because the process is Python's own app. On Windows it is the window icon and the taskbar group; on
