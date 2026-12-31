@@ -38,7 +38,8 @@ from .materials import MechanicalMaterial
 
 log = logging.getLogger(__name__)
 
-__all__ = ["solve", "analyse", "voxelise", "FEAResult", "hex_stiffness", "elasticity_matrix", "von_mises"]
+__all__ = ["solve", "analyse", "voxelise", "FEAResult", "hex_stiffness", "elasticity_matrix", "von_mises",
+           "streamwise_solve", "get_solver"]
 
 _CORNERS = np.array(_ALL_CORNERS, dtype=np.int64)          # (8, 3): node offsets of a voxel's corners
 _GAUSS = (-1.0 / math.sqrt(3.0), 1.0 / math.sqrt(3.0))
@@ -486,7 +487,10 @@ def solve(grid: VoxelGrid, loads: RasterisedLoads, material: MechanicalMaterial,
     material  : the part's ``MechanicalMaterial`` (E, nu, yield).
     stiffness : optional (nx, ny, nz) multiplier of E per voxel (default 1 on
                 the solid; voxels at 0 are left out). Graded lattices and
-                topology optimisation pass relative stiffness here.
+                topology optimisation pass relative stiffness here. A grid
+                with fill fractions (``voxelise(..., partial=True)``) scales
+                each voxel's stiffness by its fraction as well; the stresses
+                are those in the material, not averaged over the voxel.
     tol       : relative residual |f - K u| / |f| to stop at.
     max_iter  : default 20 x the grid's largest side, at least 1000.
     x0        : a starting displacement (nodal, as ``FEAResult.displacement``),
@@ -518,6 +522,9 @@ def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, pr
     stiffness = np.asarray(stiffness, dtype=np.float64)
     if stiffness.shape != grid.shape:
         raise ValueError(f"stiffness must have the grid's shape {grid.shape}, got {stiffness.shape}")
+    material_scale = stiffness                       # the material's own stiffness ratio, for the stresses
+    if grid.fraction is not None:
+        stiffness = stiffness * grid.fraction
     unsupported = 0
     if not loads.fixed.any():
         log.warning("[FluidForm] no supports: the part is free to move and the solve can't converge")
@@ -584,7 +591,7 @@ def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, pr
     D = elasticity_matrix(E, float(material.poisson_ratio))
     ue = u[sysm.dofs]
     strain = ue @ B0.T                                  # (Ne, 6)
-    s_el = (strain @ D.T) * sysm.scale[:, None]
+    s_el = (strain @ D.T) * material_scale[sysm.active][:, None]
     stress = np.zeros(grid.shape + (6,))
     stress[sysm.active] = s_el
     vm = np.full(grid.shape, np.nan)
@@ -596,13 +603,63 @@ def _solve(grid, loads, material, stiffness, tol, max_iter, x0, precondition, pr
                      time.perf_counter() - t0, unsupported=unsupported)
 
 
+# -- other solvers ------------------------------------------------------------------------
+
+def streamwise_solve(grid: VoxelGrid, loads: RasterisedLoads, material: MechanicalMaterial,
+                     stiffness: Optional[np.ndarray] = None, tol: float = 1e-6,
+                     x0: Optional[np.ndarray] = None) -> FEAResult:
+    """``solve`` on the GPU, by Streamwise (an optional dependency): the same
+    grid, loads, stiffness multipliers, fill fractions and warm start, and the
+    same ``FEAResult`` back. Its cubes carry bending modes, so walls two or
+    three voxels thick bend correctly where ``solve`` needs four or more; the
+    voxels must be cubes.
+
+    Raises:
+        ImportError: Streamwise isn't installed (or is too old to take a grid).
+    """
+    try:
+        import streamwise  # noqa: F401
+        from streamwise.easy import stress_grid
+    except ModuleNotFoundError as e:
+        if e.name != "streamwise":
+            raise
+        raise ImportError('solver="streamwise" needs the Streamwise solver (the streamwise package), '
+                          'which is not installed') from e
+    except ImportError as e:
+        raise ImportError('solver="streamwise" needs a newer Streamwise (one with streamwise.easy.stress_grid)') from e
+    return stress_grid(grid, loads, material, stiffness, tol, x0=x0)
+
+
+def get_solver(solver="cpu") -> Callable:
+    """The linear solver a name stands for: "cpu" (``solve``), "streamwise"
+    (``streamwise_solve``), or a callable with ``solve``'s signature
+    ``f(grid, loads, material, stiffness=, tol=, x0=) -> FEAResult``, returned as it is."""
+    if solver is None or solver == "cpu":
+        return solve
+    if solver == "streamwise":
+        return streamwise_solve
+    if callable(solver):
+        return solver
+    raise ValueError(f'solver must be "cpu", "streamwise" or a callable, got {solver!r}')
+
+
 # -- from parts ---------------------------------------------------------------------------
 
-def voxelise(parts, resolution: int = 96, cell: Optional[float] = None, padding: float = 0.0):
+#: with ``partial``, a voxel the part fills less than this share of is left out
+LEAST_FILL = 0.02
+
+
+def voxelise(parts, resolution: int = 96, cell: Optional[float] = None, padding: float = 0.0,
+             partial: bool = False, fine: int = 4):
     """A ``VoxelGrid`` of ``parts`` (an object, a list of them, or a Scene) and an
     (nx, ny, nz) array of which part owns each voxel (-1 for none). A voxel is
     solid where its centre is inside a part. ``cell`` (mm) sets the voxel size;
-    otherwise ``resolution`` voxels span the longest side of the parts' box."""
+    otherwise ``resolution`` voxels span the longest side of the parts' box.
+
+    ``partial``: also measure the share of each voxel the parts fill
+    (``grid.fraction``), from ``fine``^3 points in every voxel the surface may
+    cross; a voxel is then solid where that share is ``LEAST_FILL`` or more,
+    and the solvers scale its stiffness and weight by it."""
     from ..ir import analysis
     objs = list(getattr(parts, "objects", parts if isinstance(parts, (list, tuple)) else [parts]))
     objs = [o for o in objs if getattr(o, "enabled", True) and getattr(o, "printed", True)]
@@ -621,12 +678,28 @@ def voxelise(parts, resolution: int = 96, cell: Optional[float] = None, padding:
     pts = origin + (idx + 0.5) * h
     best = np.full(len(pts), np.inf)
     owner = np.full(len(pts), -1, np.int64)
+    nearest = np.full(len(pts), np.inf)                 # the union's distance, and whose it is
+    nearest_owner = np.zeros(len(pts), np.int64)
     for i, o in enumerate(objs):
         d = _distance(o, pts)
         take = (d < 0.0) & (d < best)
         best[take], owner[take] = d[take], i
-    owner = owner.reshape(shape)
-    return VoxelGrid(owner >= 0, origin, h), owner, objs
+        closer = d < nearest
+        nearest[closer], nearest_owner[closer] = d[closer], i
+    if not partial:
+        owner = owner.reshape(shape)
+        return VoxelGrid(owner >= 0, origin, h), owner, objs
+    fraction = (nearest < 0.0).astype(np.float64)
+    near = np.flatnonzero(np.abs(nearest) < h)          # the surface can cross a cube within sqrt(3)/2 h of its centre
+    if len(near):
+        t = (np.arange(fine) + 0.5) / fine - 0.5
+        off = np.stack(np.meshgrid(t, t, t, indexing="ij"), axis=-1).reshape(-1, 3) * h
+        sub = (pts[near][:, None, :] + off[None]).reshape(-1, 3)
+        g = np.min([_distance(o, sub) for o in objs], axis=0).reshape(len(near), -1)
+        fraction[near] = np.clip(0.5 - g / (h / fine), 0.0, 1.0).mean(axis=1)
+    fraction[fraction < LEAST_FILL] = 0.0
+    owner = np.where(fraction > 0.0, np.where(owner >= 0, owner, nearest_owner), -1).reshape(shape)
+    return VoxelGrid(owner >= 0, origin, h, fraction=fraction.reshape(shape)), owner, objs
 
 
 def _distance(obj, pts):
@@ -635,15 +708,16 @@ def _distance(obj, pts):
 
 
 def analyse(parts, case, material: Optional[MechanicalMaterial] = None, resolution: int = 96,
-            cell: Optional[float] = None, **solve_kw) -> FEAResult:
+            cell: Optional[float] = None, partial: bool = False, **solve_kw) -> FEAResult:
     """Voxelise ``parts`` (an object, a list, or a Scene), apply ``case`` (a
     ``LoadCase``) and solve. Each part's stiffness comes from its
     ``mechanical`` material (else ``material``): the solve uses the first
     part's material (or ``material``) for Poisson's ratio, and the others'
     Young's moduli as stiffness ratios; each voxel's safety factor uses its own
-    part's yield strength. ``solve_kw`` goes to ``solve``.
+    part's yield strength. ``partial``: voxels the surface crosses carry the
+    share of them the parts fill (``voxelise``). ``solve_kw`` goes to ``solve``.
     The result's ``owner`` array says which part each voxel belongs to."""
-    return prepare_analysis(parts, case, material, resolution, cell).run(**solve_kw)
+    return prepare_analysis(parts, case, material, resolution, cell, partial).run(**solve_kw)
 
 
 class PreparedAnalysis:
@@ -665,9 +739,9 @@ class PreparedAnalysis:
 
 
 def prepare_analysis(parts, case, material: Optional[MechanicalMaterial] = None, resolution: int = 96,
-                     cell: Optional[float] = None) -> PreparedAnalysis:
+                     cell: Optional[float] = None, partial: bool = False) -> PreparedAnalysis:
     """``analyse`` up to the solve: voxelise ``parts`` and rasterise ``case``."""
-    grid, owner, objs = voxelise(parts, resolution, cell)
+    grid, owner, objs = voxelise(parts, resolution, cell, partial=partial)
     mats = [getattr(o, "mechanical", None) or material for o in objs]
     if any(m is None for m in mats):
         raise ValueError("give each part a mechanical material (obj.mechanical = PLA) or pass material=")
