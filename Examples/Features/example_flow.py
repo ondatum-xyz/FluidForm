@@ -1,12 +1,14 @@
-"""Flow: coolant through a cooling passage, drawn on the passage's walls.
+"""Flow: coolant through a cooling passage, drawn on its walls or in the passage itself.
 
 A block with an S-shaped 5 mm passage is solved as it is modelled, with no mesh or
-export, and cut open to show the walls coloured by what the coolant does to them.
+export, and cut open to show what the coolant does: to the walls, as streamlines with
+moving pulses, on a slice, or as a cloud.
 It needs the flow solver: pip install "fluidform[flow]".
 
     python Examples/Features/example_flow.py                    # the viewer
     python Examples/Features/example_flow.py --heat             # heat instead of pressure
-    python Examples/Features/example_flow.py --render out.png
+    python Examples/Features/example_flow.py --lines            # streamlines; --slice and --volume too
+    python Examples/Features/example_flow.py --lines --render out.png
 
 The solve comes first and takes about a minute on an Apple M4.
 """
@@ -31,26 +33,30 @@ def block():
     return part
 
 
-def build_scene(quantity="pressure", **kw):
+def build_scene(show="pressure", **kw):
     part = block()
     # 1 m/s in at the bottom. The bends need the fine mesh: at the default 16 across, the film coefficient reads half.
     result = flow.analyse(part, 1.0, along="y", fluid=GLYCOL, across=48)
-    colours = flow.show_flow(part, result, quantity)
-    print(result)
-    print(colours)
     scene = Scene(name="Flow", objects=[part], camera=Camera(pos=(30, 16, 84), target=(0, -3, 0)), build_volume=None,
                   enable_slicing=True, **kw)
     scene.show_bbox = False
     cut = scene.slices[0]                                    # keep z <= 0: half the passage
     cut.data, cut.state, cut.visuals = (0.0, 0.0, 1.0, 0.0), 1, 0
+    if show in ("pressure", "heat"):
+        colours = flow.show_flow(part, result, show)
+        scene.sync_materials()
+    else:
+        colours = {"lines": flow.show_lines, "slice": flow.show_slice, "volume": flow.show_volume}[show](scene, result)
+    print(result)
+    print(colours)
     return scene, colours
 
 
-def render(path, quantity):
+def render(path, show):
     from PIL import Image, ImageDraw, ImageFont
     from fluidform.physics import stress_ramp
     font = os.path.join(os.path.dirname(fluidform.__file__), "assets", "Fonts", "IBMPlexMono-Regular.ttf")
-    scene, colours = build_scene(quantity, headless=True, res=(1200, 900), background_color=(0.93, 0.94, 0.95),
+    scene, colours = build_scene(show, headless=True, res=(1200, 900), background_color=(0.93, 0.94, 0.95),
                                  use_gradient=False)
     scene.save_image(path, samples=96)
     img = Image.open(path).convert("RGB")
@@ -63,8 +69,8 @@ def render(path, quantity):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    quantity = "heat" if "--heat" in args else "pressure"
+    show = next((k for k in ("heat", "lines", "slice", "volume") if f"--{k}" in args), "pressure")
     if "--render" in args:
-        render(args[args.index("--render") + 1], quantity)
+        render(args[args.index("--render") + 1], show)
     else:
-        build_scene(quantity, show_controls=True)[0].start()
+        build_scene(show, show_controls=True)[0].start()

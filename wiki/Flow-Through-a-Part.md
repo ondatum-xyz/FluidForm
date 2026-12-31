@@ -1,6 +1,6 @@
 # Flow through a part
 
-`fluidform.physics.flow` pushes a liquid through a part and draws the answer on the part's walls. The model's own distance field goes to the solver, so there is nothing to mesh or export.
+`fluidform.physics.flow` pushes a liquid through a part and draws the answer on the part's walls, as streamlines, on slices or as a cloud. The model's own distance field goes to the solver, so there is nothing to mesh or export.
 
 !!! warning "Experimental"
     This is a first version, and its API may change between minor releases.
@@ -30,7 +30,7 @@ print(flow.show_flow(part, result))           # colours the walls; prints the ra
 | `void` | `True` when `part` is the fluid's own shape instead of the metal. |
 | `across` | Cells to a passage's width, 16 unless given. That does for straight passages along an axis; bends and slants need 36 to 48 (see [Accuracy](#accuracy)). |
 
-## Reading the colours
+## Colours on the walls
 
 `show_flow(part, result, "pressure")` shows the pressure on the walls in Pa, above the outlet's. `show_flow(part, result, "heat")` shows the heat into the fluid in W/m²K: watts per square metre, for each degree between the walls and the fluid coming in. The heat drawn is averaged over about a quarter of the passage's width, because the solver's value for one wall face scatters by up to 30 % where the wall runs at a slant. Read it as where the heat goes, not as a value at a point; the film coefficient that `print(result)` gives is the mean and isn't affected.
 
@@ -41,7 +41,28 @@ print(flow.show_flow(part, result))           # colours the walls; prints the ra
 
 To see inside, cut the part with a [slice plane](Controls-Panel.md). If the window is already open, call `scene.sync_materials()` after `show_flow`. `clear_flow(part)` puts the part's own material back.
 
-`Examples/Features/example_flow.py` does all of this for an S-shaped cooling passage.
+## Inside the passage
+
+Three functions draw the fluid itself. Each takes the scene and the result, and returns the range of its colours:
+
+```python
+flow.show_lines(scene, result)                          # streamlines, with pulses moving along them
+flow.show_slice(scene, result, across="z")              # a flat slice; at=[-4, 0, 4] for several
+flow.show_volume(scene, result)                         # the whole field, thickest where the value is highest
+flow.show_volume(scene, result, between=(0, 0.25))      # only the fluid below 0.25 m/s
+flow.clear_view(scene)                                  # takes all three off
+```
+
+All three colour by `"speed"` (m/s) unless you ask for `"pressure"` (Pa, above the outlet's) or `"warm"` (0 at the inlet's temperature, 1 at the walls').
+
+- **Every line carries the same share of the flow**, so lines crowd together where the fluid runs fast. A pulse crosses the part in about 5 seconds and keeps the fluid's pace along the way; the range says how many times slower than the real flow that is. `start=` draws the lines through your own points instead.
+- **Metal hides them.** Cut the part with a slice plane, or make it of glass (`part.material.alpha = 0.15`). Lines behind metal show faintly; `behind=0` hides them completely.
+- **They are drawn over the picture, not in it.** They cast no shadows and show in no reflections, and changing them doesn't restart the render. They also appear in `scene.save_image`.
+- **A slice is no sharper than the solver's cells**, however many `pixels` you give it.
+
+They are made of `LineSet`, `FieldSlice` and `FieldVolume` objects in `scene.overlays`, which work for any data of your own as well ([Scene](api/scene.md)).
+
+`Examples/Features/example_flow.py` shows each of these for an S-shaped cooling passage (`--lines`, `--slice`, `--volume`, `--heat`).
 
 ## Accuracy
 

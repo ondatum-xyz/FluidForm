@@ -1,15 +1,18 @@
-"""Liquid flow through a part, and the answer drawn on its walls.
+"""Liquid flow through a part, and the answer drawn: on its walls, as streamlines, on slices and as a cloud.
 
     from fluidform.physics import flow
 
     result = flow.analyse(part, 3.0, along="y")      # water at 3 m/s in at the low end of y
     print(result)                                    # pressure drop, film coefficient, whether it settled
     print(flow.show_flow(part, result))              # paints the walls; the range and unit of the colours
+    print(flow.show_lines(scene, result))            # streamlines, with pulses that keep the flow's pace
+    print(flow.show_slice(scene, result, across="z"))          # the speed on a plane; "pressure" and "warm" too
+    print(flow.show_volume(scene, result))           # the whole field, thickest where it is fastest
 
 The solver is Streamwise, a package of its own that FluidForm doesn't install by
 default: ``pip install "fluidform[flow]"``. ``analyse`` is its ``flow`` under
-another name, and ``show_flow`` works from the result's ``walls()`` alone, so
-nothing else here knows the solver.
+another name, ``show_flow`` works from the result's ``walls()`` alone and the others
+from its ``near(points)``, so nothing else here knows the solver.
 
 Experimental, as the rest of ``fluidform.physics`` is.
 """
@@ -23,22 +26,32 @@ import numpy as np
 
 from .view import clear_stress, stress_ramp
 
-__all__ = ["FlowRange", "analyse", "show_flow", "clear_flow"]
+__all__ = ["FlowRange", "analyse", "show_flow", "clear_flow", "show_lines", "show_slice", "show_volume", "clear_view"]
 
 # quantity -> (column of the result's walls(), its name in words, unit)
 QUANTITIES = {"pressure": ("p", "wall pressure", "Pa"), "heat": ("heat", "wall heat", "W/m²K")}
 
+# what the fluid itself can be coloured by: its name in words, unit
+FIELDS = {"speed": ("speed", "m/s"), "pressure": ("pressure", "Pa"),
+                   "warm": ("warmth", "of the way from the inlet's temperature to the walls'")}
+SECONDS = 5.0           # on screen, for a pulse to go through at the typical line's pace
+
 
 class FlowRange(NamedTuple):
-    """What the colours of `show_flow` span: blue at ``low``, red at ``high``."""
+    """What the colours of a flow span: blue at ``low``, red at ``high``.
+    ``slower``: how many times slower than the flow the lines' pulses move (0: no pulses)."""
     low: float
     high: float
     unit: str
     quantity: str
     settled: bool = True
+    words: str = ""
+    slower: float = 0.0
 
     def __str__(self):
-        return (f"{QUANTITIES[self.quantity][1]}: blue {self.low:.4g} to red {self.high:.4g} {self.unit}"
+        return (f"{self.words or QUANTITIES[self.quantity][1]}: blue {self.low:.4g} to red {self.high:.4g} {self.unit}"
+                + (f"; pulses {self.slower:.3g} times slower than the flow" if self.slower > 1 else
+                   f"; pulses {1 / self.slower:.3g} times faster than the flow" if self.slower else "")
                 + ("" if self.settled else " (NOT settled: the flow was still changing)"))
 
 
@@ -202,3 +215,272 @@ def show_flow(part, result, quantity: str = "pressure", vmin: Optional[float] = 
 def clear_flow(part):
     """Take `show_flow`'s colours off ``part``: its own material draws it again."""
     clear_stress(part)
+
+
+def _field(result, quantity):
+    """The name in words and the unit of ``quantity``, and ``f(points)``: its values and how far each point is from the walls."""
+    if quantity not in FIELDS:
+        raise ValueError(f"unknown quantity {quantity!r}: " + ", ".join(map(repr, FIELDS)))
+    if not hasattr(result, "near"):
+        raise ValueError("this result can't say how the flow runs between the walls (it has no near()): update Streamwise")
+
+    def read(points):
+        q = result.near(points)
+        return {"speed": np.linalg.norm(q["v"], axis=1), "pressure": q["p"], "warm": q["warm"]}[quantity], q["gap"]
+    return *FIELDS[quantity], read
+
+
+def _span(value, quantity, vmin, vmax):
+    """The range to colour ``value`` by: what is asked for, else the 1st to 99th percentile, speed from 0."""
+    low = float((0.0 if quantity == "speed" else np.percentile(value, 1)) if vmin is None else vmin)
+    return low, float(np.percentile(value, 99) if vmax is None else vmax)
+
+
+def _settled(result, what):
+    ok = bool(getattr(result, "settled", True))
+    if not ok:
+        warnings.warn(f"this flow had not settled when it stopped: {what} of an unfinished answer", stacklevel=3)
+    return ok
+
+
+def _cover(P, gap, h, lo, hi):
+    """How much of a sample ``h`` wide at each point is fluid, 0 to 1, going by its distance to the wall. The box
+    ends a hair inside the part's own outer faces: what is nearest to those isn't fluid."""
+    side = np.minimum(P - lo, hi - P).min(-1)
+    return np.clip(0.5 + gap / h, 0, 1) * ((gap > 0) | (side > -gap))
+
+
+def _put(scene, kind, new):
+    """Swap the scene's overlays of one ``kind`` for ``new``."""
+    scene.overlays = [o for o in scene.overlays if not isinstance(o, kind)] + new
+
+
+def _seeds(near, lo, hi, axis, count):
+    """``count`` points just inside the inlet, placed so that each stands for an equal share of the flow."""
+    a, b = (d for d in range(3) if d != axis)
+    n = 256
+    u, v = (lo[d] + (np.arange(n) + 0.5) / n * (hi - lo)[d] for d in (a, b))
+    P = np.empty((n * n, 3))
+    P[:, a], P[:, b] = (g.ravel() for g in np.meshgrid(u, v, indexing="ij"))
+    P[:, axis] = lo[axis] + 0.002 * (hi - lo)[axis]
+    q = near(P)
+    into = np.where(q["gap"] > 0, np.maximum(q["v"][:, axis], 0.0), 0.0).reshape(n, n)
+    if not into.any():
+        raise ValueError("no flow comes in at the low end of the solved box")
+    # An even scatter of the unit square (the R2 sequence), stretched so that the flow through each strip,
+    # then through each piece of the strip, is what its share of the square is.
+    s = (0.5 + np.arange(count)[:, None] * np.array([0.7548776662466927, 0.5698402909980532])) % 1.0
+    strip = np.append(0.0, np.cumsum(into.sum(1)))
+    i = np.clip(np.searchsorted(strip, s[:, 0] * strip[-1], side="right") - 1, 0, n - 1)
+    piece = np.concatenate([np.zeros((count, 1)), np.cumsum(into[i], 1)], 1)
+    j = np.clip((piece <= s[:, 1:] * piece[:, -1:]).sum(1) - 1, 0, n - 1)
+    fa = (s[:, 0] * strip[-1] - strip[i]) / (strip[i + 1] - strip[i])
+    fb = (s[:, 1] * piece[:, -1] - piece[np.arange(count), j]) / into[i, j]
+    out = np.empty((count, 3))
+    out[:, a], out[:, b] = lo[a] + (i + fa) / n * (hi - lo)[a], lo[b] + (j + fb) / n * (hi - lo)[b]
+    out[:, axis] = P[0, axis]
+    return out
+
+
+def _trace(near, start, lo, hi, step, most, slow, way=1.0):
+    """Lines along the flow from each row of ``start``, in equal steps of length (fourth-order Runge-Kutta),
+    until each leaves the box, comes to a stop or has taken ``most`` steps. Returns the list of their points."""
+    def along(P):
+        v = near(P)["v"]
+        s = np.linalg.norm(v, axis=1)
+        return way * v / np.maximum(s, 1e-30)[:, None], s
+
+    at, live = start.copy(), np.arange(len(start))
+    seen = [[p] for p in start]
+    for _ in range(most):
+        p = at[live]
+        k1, s = along(p)
+        k2 = along(p + 0.5 * step * k1)[0]
+        k3 = along(p + 0.5 * step * k2)[0]
+        k4 = along(p + step * k3)[0]
+        p = p + step / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+        # The answer is in cells, so a line beside a wall can drift into it: put it back a hair off the wall.
+        off, hair = near(p)["gap"], 0.02 * step
+        hit = np.flatnonzero(off < hair)
+        if len(hit):
+            e = np.eye(3) * hair
+            up = np.stack([near(p[hit] + d)["gap"] - near(p[hit] - d)["gap"] for d in e], 1)
+            up /= np.maximum(np.linalg.norm(up, axis=1, keepdims=True), 1e-30)
+            p[hit] += up * np.minimum(hair - off[hit], step)[:, None]
+        go = (s > slow) & ((p > lo) & (p < hi)).all(1)
+        live, p = live[go], p[go]
+        if not len(live):
+            break
+        at[live] = p
+        for i, q in zip(live, p):
+            seen[i].append(q)
+    return [np.array(s) for s in seen]
+
+
+def show_lines(scene, result, quantity: str = "speed", count: int = 100, vmin: Optional[float] = None, vmax: Optional[float] = None,
+               start=None, radius: Optional[float] = None, behind: float = 0.12, pulses: bool = True) -> FlowRange:
+    """Draw streamlines of ``result`` in ``scene``, with pulses that run along them as fast as the fluid does.
+
+    The lines start at the inlet, spread so that each carries an equal share of the flow: where
+    they crowd, the flow is fast. That also means none starts in a pocket the flow goes round;
+    give ``start`` for those. A solid part hides them, so cut it with a slice plane or make it of
+    glass. They show in an open window at once, and in ``scene.save_image``. A second call
+    replaces the lines; `clear_view` takes them off.
+
+    Args:
+        scene: The Scene that shows the part.
+        result: What `analyse` returned.
+        quantity: Colour by "speed" (m/s), "pressure" (Pa, above the outlet's) or "warm" (0 at
+            the inlet's temperature, 1 at the walls').
+        count: How many lines.
+        vmin: Value drawn blue. Default: 0 for speed, else the 1st percentile along the lines.
+        vmax: Value drawn red. Default: the 99th percentile.
+        start: Points (n, 3) in mm to draw lines through instead, each traced both ways.
+        radius: Of the lines, mm. Default: 1/70 of the passage's width.
+        behind: How much of a line shows through a solid part in front of it, 0 to 1.
+        pulses: False for plain lines.
+
+    Returns:
+        The range the colours span, with its unit, and how much slower than the flow the
+        pulses move.
+    """
+    from ..overlays import LineSet
+    words, unit, read = _field(result, quantity)
+    lo, hi = (np.asarray(b, np.float64) for b in result.box)
+    axis, near = result.axis, result.near
+    step = float(min(result.width / 12, (hi - lo)[axis] / 50))
+    most, slow = int(6 * (hi - lo)[axis] / step), 1e-3 * float(result.speed)
+    if start is None:
+        lines = _trace(near, _seeds(near, lo, hi, axis, int(count)), lo, hi, step, most, slow)
+    else:
+        start = np.asarray(start, np.float64).reshape(-1, 3)
+        if not ((near(start)["gap"] > 0) & ((start > lo) & (start < hi)).all(1)).all():
+            raise ValueError("every start must lie in the fluid, inside the solved box")
+        lines = [np.concatenate([b[:0:-1], f]) for b, f in
+                 zip(*(_trace(near, start, lo, hi, step, most, slow, way) for way in (-1.0, 1.0)))]
+    lines = [q for q in lines if len(q) > 1]
+    if not lines:
+        raise ValueError("no line gets anywhere: is there flow where they start?")
+    points = np.concatenate(lines)
+    starts = np.append(0, np.cumsum([len(q) for q in lines])[:-1])
+    speed = np.linalg.norm(near(points)["v"], axis=1)
+    value = read(points)[0]
+    low, high = _span(value, quantity, vmin, vmax)
+
+    # When the fluid passes each point, slowed so that the typical line takes SECONDS.
+    taken = np.append(0.0, 1e-3 * np.linalg.norm(np.diff(points, axis=0), axis=1) * 2 / np.maximum(speed[1:] + speed[:-1], 2 * slow))
+    taken[starts] = 0.0
+    time = np.cumsum(taken)
+    time -= np.repeat(time[starts], np.diff(np.append(starts, len(points))))
+    slower = SECONDS / float(np.median(time[np.append(starts[1:], len(points)) - 1]))
+    _put(scene, LineSet, [LineSet(points, starts, stress_ramp((value - low) / max(high - low, 1e-30)), time * slower if pulses else None,
+                                  period=SECONDS / 3, radius=result.width / 70 if radius is None else float(radius), behind=float(behind))])
+    return FlowRange(low, high, unit, quantity, _settled(result, "the lines are"), words, slower if pulses else 0.0)
+
+
+def show_slice(scene, result, quantity: str = "speed", across="z", at=None, vmin: Optional[float] = None, vmax: Optional[float] = None,
+               pixels: int = 90) -> FlowRange:
+    """Colour the fluid on one or more flat slices through ``result``, in ``scene``.
+
+    The metal stays as it is, so a slice shows wherever the camera can see into the passage:
+    cut the part with a slice plane at or in front of it, or make it of glass. A second call
+    replaces the slices; `clear_view` takes them off.
+
+    Args:
+        scene: The Scene that shows the part.
+        result: What `analyse` returned.
+        quantity: "speed" (m/s), "pressure" (Pa, above the outlet's) or "warm" (0 at the inlet's
+            temperature, 1 at the walls').
+        across: The axis the slices stand across, "x", "y" or "z", or any direction (3 numbers).
+        at: Where along it, mm: a number or several. Default: the middle of the solved box.
+        vmin: Value drawn blue. Default: 0 for speed, else the 1st percentile over the slices.
+        vmax: Value drawn red. Default: the 99th percentile.
+        pixels: Across the passage's width. The picture is no finer than the solver's cells.
+
+    Returns:
+        The range the colours span, with its unit.
+    """
+    from ..overlays import FieldSlice
+    words, unit, read = _field(result, quantity)
+    lo, hi = (np.asarray(b, np.float64) for b in result.box)
+    n = np.eye(3)["xyz".index(across)] if isinstance(across, str) else np.asarray(across, np.float64)
+    n = n / np.linalg.norm(n)
+    u = np.cross(np.eye(3)[int(np.argmin(np.abs(n)))], n)
+    u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    mid, corners = 0.5 * (lo + hi), np.stack(np.meshgrid(*zip(lo, hi), indexing="ij"), -1).reshape(-1, 3)
+    spots = np.atleast_1d(np.asarray(mid @ n if at is None else at, np.float64))
+    made = []
+    for spot in spots:
+        a, b = (np.array([(corners @ d).min(), (corners @ d).max()]) for d in (u, v))
+        size = max(result.width / pixels, float(np.sqrt(np.ptp(a) * np.ptp(b) / 4e6)))
+        for _ in range(2):                                   # once coarsely to find the fluid, then on the piece that holds it
+            many = [max(int(np.ceil(np.ptp(d) / size)), 1) + 1 for d in (a, b)]
+            if _ == 0:
+                many = [min(k, 400) for k in many]
+            s, t = (np.linspace(*d, k) for d, k in zip((a, b), many))
+            P = spot * n + (s[None, :, None] * u + t[:, None, None] * v)
+            inside = ((P >= lo - 1e-9) & (P <= hi + 1e-9)).all(-1)
+            value, gap = (w.reshape(P.shape[:2]) for w in read(P.reshape(-1, 3)))
+            pitch = max(s[1] - s[0], t[1] - t[0])
+            wet = inside & (gap > (-pitch if _ == 0 else 0))
+            if not wet.any():
+                raise ValueError(f"no fluid on the slice at {spot:g} mm")
+            if _ == 0:
+                i, j = np.flatnonzero(wet.any(0)), np.flatnonzero(wet.any(1))
+                a, b = (np.clip([d[k[0]] - pitch, d[k[-1]] + pitch], *e) for d, k, e in ((s, i, a), (t, j, b)))
+        made.append((spot * n + a[0] * u + b[0] * v, np.ptp(a) * u, np.ptp(b) * v, value, _cover(P, gap, pitch, lo, hi) * inside, value[wet]))
+    low, high = _span(np.concatenate([m[5] for m in made]), quantity, vmin, vmax)
+    paint = lambda q: stress_ramp((q - low) / max(high - low, 1e-30)).reshape(*q.shape, 3)
+    _put(scene, FieldSlice, [FieldSlice(c, x, y, np.concatenate([paint(q), a[..., None]], -1)) for c, x, y, q, a, _ in made])
+    return FlowRange(low, high, unit, quantity, _settled(result, "the slice is"), words)
+
+
+def show_volume(scene, result, quantity: str = "speed", between=None, vmin: Optional[float] = None, vmax: Optional[float] = None,
+                strength: float = 0.85, cells: int = 1_000_000) -> FlowRange:
+    """Draw the whole field of ``result`` in ``scene`` as a cloud, coloured and thicker the higher the value.
+
+    Low values are nearly clear, so what stands out is the fast core, the high pressure or the
+    warm fluid. ``between`` draws one band of values instead and leaves the rest out: the slow
+    pockets, say. The part hides it as it does the lines (see `show_lines`), and lines and
+    slices are drawn over it. A second call replaces it; `clear_view` takes it off.
+
+    Args:
+        scene: The Scene that shows the part.
+        result: What `analyse` returned.
+        quantity: "speed" (m/s), "pressure" (Pa, above the outlet's) or "warm" (0 at the inlet's
+            temperature, 1 at the walls').
+        between: (low, high): draw only the fluid between these two values, all of it equally thick.
+        vmin: Value drawn blue. Default: 0 for speed, else the 1st percentile over the fluid.
+        vmax: Value drawn red. Default: the 99th percentile.
+        strength: How much of what lies behind a passage's width of red fluid is hidden, 0 to 1.
+        cells: Samples over the solved box, the metal included (8 bytes each).
+
+    Returns:
+        The range the colours span, with its unit.
+    """
+    from ..overlays import FieldVolume
+    words, unit, read = _field(result, quantity)
+    lo, hi = (np.asarray(b, np.float64) for b in result.box)
+    if not 0 < strength < 1:
+        raise ValueError("strength must lie between 0 and 1")
+    h = max(float(((hi - lo).prod() / cells) ** (1 / 3)), result.width / 60)
+    shape = np.maximum(np.ceil((hi - lo) / h).astype(int), 1) + 1
+    axes = [np.linspace(a, b, k) for a, b, k in zip(lo, hi, shape)]
+    P = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
+    value, gap = (np.concatenate(w) for w in zip(*(read(P[i:i + 500_000]) for i in range(0, len(P), 500_000))))
+    wet = gap > 0
+    if not wet.any():
+        raise ValueError("no fluid found in the solved box: raise cells")
+    low, high = _span(value[wet], quantity, vmin, vmax)
+    t = np.clip((value - low) / max(high - low, 1e-30), 0, 1)
+    thick = t if between is None else ((value >= between[0]) & (value <= between[1])).astype(float)
+    thick = thick * _cover(P, gap, h, lo, hi) * -np.log(1 - strength) / result.width
+    _put(scene, FieldVolume, [FieldVolume(tuple(lo), tuple(hi), t.reshape(shape), thick.reshape(shape), stress_ramp(np.linspace(0, 1, 33)))])
+    return FlowRange(low, high, unit, quantity, _settled(result, "the cloud is"), words)
+
+
+def clear_view(scene):
+    """Take the lines, slices and cloud of a flow off ``scene``. (`clear_flow` takes the colours off a part's walls.)"""
+    from ..overlays import FieldSlice, FieldVolume, LineSet
+    _put(scene, (LineSet, FieldSlice, FieldVolume), [])

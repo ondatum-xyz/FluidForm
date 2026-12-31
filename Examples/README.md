@@ -421,7 +421,8 @@ optimisation runs on the CPU first; `--quick` runs coarser, in about 40 s).
 **Flow** — water-glycol through an S-shaped cooling passage in a block, solved from the
 model itself and drawn on the passage's walls, the block cut open to show them
 (`fluidform.physics.flow`, which needs the `flow` extra). `--heat` colours by heat
-instead of pressure, `--render PATH` saves a picture with its colour scale.
+instead of pressure; `--lines` draws streamlines with moving pulses, `--slice` the
+speed on the cut and `--volume` the whole field. `--render PATH` saves a picture with its colour scale.
 Startup: under a minute on an Apple M4 (the solve comes first).
 
 ### `Features/example_production_finishes.py`

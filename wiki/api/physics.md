@@ -87,4 +87,12 @@ Imported on its own: `from fluidform.physics import flow`. It needs the `flow` e
 
 ::: fluidform.physics.flow.clear_flow
 
+::: fluidform.physics.flow.show_lines
+
+::: fluidform.physics.flow.show_slice
+
+::: fluidform.physics.flow.show_volume
+
+::: fluidform.physics.flow.clear_view
+
 ::: fluidform.physics.flow.FlowRange

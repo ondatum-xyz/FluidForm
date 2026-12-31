@@ -23,8 +23,11 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   and dark pages.
 - **Liquid flow through a part** (`fluidform.physics.flow`, experimental, suite `flow`): `flow.analyse(part, 3.0, along="y")`
   solves it with the Streamwise solver, straight from the model, and `flow.show_flow(part, result)` colours the walls the
-  fluid touched by pressure or heat. The solver is the optional extra `fluidform[flow]`; nothing else imports it.
+  fluid touched by pressure or heat. `flow.show_lines` draws streamlines with pulses that keep the flow's pace,
+  `flow.show_slice` the speed, pressure or warmth on flat slices, and `flow.show_volume` the whole field as a cloud. The solver is the optional extra `fluidform[flow]`; nothing else imports it.
   `Examples/Features/example_flow.py`; manual page Flow Through a Part.
+- **Overlays** (`scene.overlays`): `LineSet`, `FieldSlice` and `FieldVolume` objects drawn over the render, in the window
+  and in saved images. Solid parts hide them and glass doesn't; animating them doesn't restart the path tracer.
 - **Auto-orbit has a speed**: hold `O` and turn the wheel, use the Render tab's Orbit Speed slider, or set
   `camera.orbit_speed` (a multiple of the default, 0.1 to 10 from the window). A tap on `O` still toggles it.
 
