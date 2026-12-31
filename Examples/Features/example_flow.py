@@ -10,7 +10,7 @@ It needs the flow solver: pip install "fluidform[flow]".
     python Examples/Features/example_flow.py --lines            # streamlines; --slice and --volume too
     python Examples/Features/example_flow.py --lines --render out.png
 
-The solve comes first and takes about a minute on an Apple M4.
+The window's Flow tab switches between them and moves the slice. The solve comes first and takes about a minute on an Apple M4.
 """
 
 import os
@@ -49,6 +49,8 @@ def build_scene(show="pressure", **kw):
         colours = {"lines": flow.show_lines, "slice": flow.show_slice, "volume": flow.show_volume}[show](scene, result)
     print(result)
     print(colours)
+    if not kw.get("headless"):                               # the Flow tab, to change all this in the window
+        flow.show_panel(scene, result, lines=show == "lines", slices=show == "slice", volume=show == "volume")
     return scene, colours
 
 

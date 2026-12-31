@@ -18,12 +18,14 @@ test_flow.py — fluidform.physics.flow: liquid flow through a part, drawn on it
    share of the flow, pulses keep the fluid's pace, starts of one's own, refusals
 8  show_slice and show_volume on the same swirl: colours in their places, the metal left
    alone, no film on the part's outer faces, one band of values, clear_view
-9  All three on screen (needs a GPU): on the pixels the renderer's own rays meet, hidden by
+9  The Flow tab: each control reaches the picture, only the slice follows a drag, the part
+   cut at the slice
+10 All three on screen (needs a GPU): on the pixels the renderer's own rays meet, hidden by
    metal, not by glass, a slice hiding the line behind it, a cloud as thick as the way
    through it, pulses moving with the clock and nothing else in the picture changed, alike in
    a still, a transparent still and a window, and following an edit to the part
 
-1 to 5, 7 and 8 need neither Streamwise nor a GPU.
+1 to 5 and 7 to 9 need neither Streamwise nor a GPU.
 
 Run:
     python Tests/run_tests.py flow
@@ -355,8 +357,94 @@ def test_fields():
     check("clear_view takes everything off", s.overlays == [])
 
 
+class Clicks:
+    """A stand-in for the panel: each control gives back what ``set`` holds under its label, else what it had."""
+    def __init__(self, dragging=False, **set_):
+        self.set, self.seen, self.dragging = {k.replace("_", " "): v for k, v in set_.items()}, [], dragging
+
+    def _give(self, label, value):
+        self.seen.append(label)
+        return self.set.get(label, value)
+
+    def checkbox(self, label, value): return self._give(label, value)
+    def slider_float(self, label, value, lo, hi): return self._give(label, value)
+    def slider_int(self, label, value, lo, hi): return self._give(label, value)
+    def button(self, label): return self._give(label.split(": ")[0], False)
+    def text(self, text, color=None): self.seen.append(text)
+    def capture(self): return self.dragging
+
+
+def test_panel():
+    print("\n9  the Flow tab")
+    from fluidform import FieldSlice, FieldVolume, LineSet
+    from fluidform.physics.flow_panel import Sampled, draw_flow
+    grid = Sampled.of(Swirl())
+    P = np.random.default_rng(1).uniform((-0.6, -7, -0.6), (0.6, 7, 0.6), (4000, 3))
+    a, b = Swirl().near(P), grid.near(P)
+    e = max(np.abs(a["v"] - b["v"]).max(), np.abs(a["p"] - b["p"]).max() / 100, np.abs(a["gap"] - b["gap"]).max() / 10)
+    check("the grid gives back the flow", e < 0.01 and grid.axis == 1, f"{e:.4f}")
+    s = types.SimpleNamespace(overlays=[], extra_tabs=[], camera=types.SimpleNamespace(pos=(0, 0, 20)), _scene_dirty=False,
+                              slices=[types.SimpleNamespace(data=None, state=0, visuals=1)])
+    view = flow.show_panel(s, grid)
+    get = lambda kind: next((o for o in s.overlays if isinstance(o, kind)), None)
+    check("show_panel adds the tab and draws the lines", s.extra_tabs == ["Flow"] and get(LineSet) is not None and get(FieldSlice) is None)
+    kept, state = list(s.overlays), {}
+    draw_flow(Clicks(), s, state)
+    check("drawing the tab changes nothing by itself", len(kept) == len(s.overlays) and all(p is q for p, q in zip(kept, s.overlays)))
+    draw_flow(Clicks(Show_Slice=True, Show_Field=True, Lines=20), s, state)
+    check("switches and sliders reach the picture", get(FieldSlice) is not None and get(FieldVolume) is not None and len(get(LineSet).starts) == 20)
+    lines, cloud = get(LineSet), get(FieldVolume)
+    draw_flow(Clicks(dragging=True, Position=0.3, Lines=50, Strength=0.5), s, state)
+    q = get(FieldSlice)
+    check("while dragging only the slice follows, coarsely", get(LineSet) is lines and get(FieldVolume) is cloud and abs(q.corner[2] - 0.3) < 1e-6)
+    draw_flow(Clicks(), s, state)
+    check("and on release all is sharp", get(FieldSlice).image.shape[1] > 1.5 * q.image.shape[1] and len(get(LineSet).starts) == 50 and get(FieldVolume) is not cloud)
+    draw_flow(Clicks(Cut_Part_Here=True), s, state)
+    c = s.slices[0]
+    check("the part is cut at the slice, on the camera's side", c.state == 1 and np.allclose(c.data, (0, 0, 1, 0.3)) and s._scene_dirty)
+    view.across, view.at[0] = 0, 0.99
+    draw_flow(Clicks(), s, state)
+    view.at[0] = 5.0
+    draw_flow(Clicks(), s, state)
+    gui = Clicks()                                            # the message comes with the panel's next pass
+    draw_flow(gui, s, state)
+    check("a slice that misses the fluid says so", get(FieldSlice) is None and any("no fluid" in t for t in gui.seen))
+    draw_flow(Clicks(Show_Lines=False, Show_Slice=False, Show_Field=False), s, state)
+    check("all off", s.overlays == [])
+    draw_flow(Clicks(Speed=True), s, state)
+    check("another quantity brings its own range", view.quantity == "pressure" and view.high > 50)
+    view.quantity = "warm"
+    view.auto_range()
+    draw_flow(Clicks(Red_At=40.0), s, state)
+    gui = Clicks()
+    draw_flow(gui, s, state)
+    check("temperature is set in % and says of what", abs(view.high - 0.4) < 1e-6 and any("comes in at" in t for t in gui.seen))
+
+    class Gas(Swirl):                                         # a result that names what it has
+        fields = {"mach": ("Mach", ""), "pressure": ("pressure", "bar"), "temperature": ("temperature", "K")}
+
+        def near(self, P):
+            q = super().near(P)
+            return dict(v=q["v"], gap=q["gap"], p=q["p"], mach=2 * np.linalg.norm(q["v"], axis=1), temperature=600 - 100 * q["warm"])
+    s.overlays = []
+    span = flow.show_slice(s, Gas(), "mach", at=0.0)
+    check("a gas is coloured by its Mach number", span.low == 0 and 1.8 < span.high < 2.1 and str(span) == f"Mach: blue 0 to red {span.high:.4g}", span)
+    check("by speed as well, and not by what it hasn't got", flow.show_slice(s, Gas()).unit == "m/s"
+          and raises(ValueError, ["'warm'", "'temperature'"], lambda: flow.show_slice(s, Gas(), "warm")))
+    view = flow.show_panel(s, Gas(), lines=False, slices=True)
+    a, b = Gas().near(P), view.flow.near(P)
+    first, state = view.quantity, {}
+    draw_flow(Clicks(Mach=True), s, state)
+    draw_flow(Clicks(Pressure=True), s, state)
+    check("and the tab offers what it names", first == "mach" and view.quantity == "temperature" and view.low > 490
+          and np.abs(a["temperature"] - b["temperature"]).max() < 1 and not view.error)
+    gui = Clicks()
+    draw_flow(gui, types.SimpleNamespace(), {})
+    check("without a flow it says how to get one", any("show_panel" in t for t in gui.seen))
+
+
 def test_drawn():
-    print("\n9  on screen")
+    print("\n10  on screen")
     from fluidform.ir import wgsl_run
     if not wgsl_run.available():
         print("  [SKIP] no GPU (wgpu)")
@@ -479,5 +567,6 @@ if __name__ == "__main__":
     test_solve()
     test_lines()
     test_fields()
+    test_panel()
     test_drawn()
     sys.exit(finish())

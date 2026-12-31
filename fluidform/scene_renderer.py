@@ -837,6 +837,7 @@ class Scene:
         self.ref_image_scale   = 1.0
         self.ref_image_opacity = 0.9
         self.overlays = []              # overlays.LineSet, FieldSlice and FieldVolume objects drawn over the picture
+        self.extra_tabs = []            # tabs of the controls panel that a library draws (see `extensions`)
         self.overlay_clock = None       # seconds the lines' pulses have run; None: a window's own clock, 0 in an image
         self.ref_image_offset  = [0.0, 0.0]  # pixels, from the bottom-left margin
 

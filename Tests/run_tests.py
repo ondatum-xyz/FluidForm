@@ -804,7 +804,7 @@ SUITES: list[dict] = [
     {
         "name":    "flow",
         "file":    "test_flow.py",
-        "desc":    "Liquid flow (fluidform.physics.flow): the missing-solver error names the extra and importing fluidform or physics loads no solver; analyse passes its arguments and result straight through; show_flow paints the wetted walls in the ramp's colours and leaves the outside and unsolved walls their own, with the range, unit and NOT settled; paint too coarse for a thin wall says so; streamlines, slices and clouds against a made-up swirl, and on screen where the renderer's own rays meet them, hidden by metal and not by glass, without restarting the render; refusals; a real solve against f Re = 64 where Streamwise is installed",
+        "desc":    "Liquid flow (fluidform.physics.flow): the missing-solver error names the extra and importing fluidform or physics loads no solver; analyse passes its arguments and result straight through; show_flow paints the wetted walls in the ramp's colours and leaves the outside and unsolved walls their own, with the range, unit and NOT settled; paint too coarse for a thin wall says so; streamlines, slices and clouds against a made-up swirl, the Flow tab's controls, and on screen where the renderer's own rays meet them, hidden by metal and not by glass, without restarting the render; refusals; a real solve against f Re = 64 where Streamwise is installed",
         "timeout": 600,
     },
     {

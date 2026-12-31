@@ -26,14 +26,16 @@ import numpy as np
 
 from .view import clear_stress, stress_ramp
 
-__all__ = ["FlowRange", "analyse", "show_flow", "clear_flow", "show_lines", "show_slice", "show_volume", "clear_view"]
+__all__ = ["FlowRange", "analyse", "show_flow", "clear_flow", "show_lines", "show_slice", "show_volume", "clear_view", "show_panel"]
 
 # quantity -> (column of the result's walls(), its name in words, unit)
 QUANTITIES = {"pressure": ("p", "wall pressure", "Pa"), "heat": ("heat", "wall heat", "W/m²K")}
 
 # what the fluid itself can be coloured by: its name in words, unit
 FIELDS = {"speed": ("speed", "m/s"), "pressure": ("pressure", "Pa"),
-                   "warm": ("warmth", "of the way from the inlet's temperature to the walls'")}
+          "warm": ("temperature", "of the way from the inlet's temperature to the walls'")}
+KEYS = {"pressure": "p"}                  # what near() calls a quantity, where that isn't its own name
+ZERO = ("speed", "mach")                  # coloured from 0
 SECONDS = 5.0           # on screen, for a pulse to go through at the typical line's pace
 
 
@@ -49,8 +51,8 @@ class FlowRange(NamedTuple):
     slower: float = 0.0
 
     def __str__(self):
-        return (f"{self.words or QUANTITIES[self.quantity][1]}: blue {self.low:.4g} to red {self.high:.4g} {self.unit}"
-                + (f"; pulses {self.slower:.3g} times slower than the flow" if self.slower > 1 else
+        return (f"{self.words or QUANTITIES[self.quantity][1]}: blue {self.low:.4g} to red {self.high:.4g} {self.unit}".rstrip()
+                + (f"; pulses {float(f'{self.slower:.3g}'):,g} times slower than the flow" if self.slower > 1 else
                    f"; pulses {1 / self.slower:.3g} times faster than the flow" if self.slower else "")
                 + ("" if self.settled else " (NOT settled: the flow was still changing)"))
 
@@ -217,22 +219,28 @@ def clear_flow(part):
     clear_stress(part)
 
 
+def fields_of(result):
+    """What ``result`` can be coloured by, {quantity: (its name in words, unit)}: its own ``fields`` (a gas has a Mach number, say), else a liquid's."""
+    return getattr(result, "fields", None) or FIELDS
+
+
 def _field(result, quantity):
     """The name in words and the unit of ``quantity``, and ``f(points)``: its values and how far each point is from the walls."""
-    if quantity not in FIELDS:
-        raise ValueError(f"unknown quantity {quantity!r}: " + ", ".join(map(repr, FIELDS)))
+    fields = {"speed": FIELDS["speed"], **fields_of(result)}
+    if quantity not in fields:
+        raise ValueError(f"unknown quantity {quantity!r}: " + ", ".join(map(repr, fields)))
     if not hasattr(result, "near"):
         raise ValueError("this result can't say how the flow runs between the walls (it has no near()): update Streamwise")
 
     def read(points):
         q = result.near(points)
-        return {"speed": np.linalg.norm(q["v"], axis=1), "pressure": q["p"], "warm": q["warm"]}[quantity], q["gap"]
-    return *FIELDS[quantity], read
+        return np.linalg.norm(q["v"], axis=1) if quantity == "speed" else q[KEYS.get(quantity, quantity)], q["gap"]
+    return *fields[quantity], read
 
 
 def _span(value, quantity, vmin, vmax):
-    """The range to colour ``value`` by: what is asked for, else the 1st to 99th percentile, speed from 0."""
-    low = float((0.0 if quantity == "speed" else np.percentile(value, 1)) if vmin is None else vmin)
+    """The range to colour ``value`` by: what is asked for, else the 1st to 99th percentile, speed and Mach number from 0."""
+    low = float((0.0 if quantity in ZERO else np.percentile(value, 1)) if vmin is None else vmin)
     return low, float(np.percentile(value, 99) if vmax is None else vmax)
 
 
@@ -417,18 +425,18 @@ def show_slice(scene, result, quantity: str = "speed", across="z", at=None, vmin
         for _ in range(2):                                   # once coarsely to find the fluid, then on the piece that holds it
             many = [max(int(np.ceil(np.ptp(d) / size)), 1) + 1 for d in (a, b)]
             if _ == 0:
-                many = [min(k, 400) for k in many]
+                many = [min(k, 200) for k in many]
             s, t = (np.linspace(*d, k) for d, k in zip((a, b), many))
             P = spot * n + (s[None, :, None] * u + t[:, None, None] * v)
             inside = ((P >= lo - 1e-9) & (P <= hi + 1e-9)).all(-1)
             value, gap = (w.reshape(P.shape[:2]) for w in read(P.reshape(-1, 3)))
             pitch = max(s[1] - s[0], t[1] - t[0])
-            wet = inside & (gap > (-pitch if _ == 0 else 0))
+            wet = inside & (gap > (-0.71 * pitch if _ == 0 else 0))        # any fluid is within half a pitch of a sample, each way
             if not wet.any():
                 raise ValueError(f"no fluid on the slice at {spot:g} mm")
             if _ == 0:
                 i, j = np.flatnonzero(wet.any(0)), np.flatnonzero(wet.any(1))
-                a, b = (np.clip([d[k[0]] - pitch, d[k[-1]] + pitch], *e) for d, k, e in ((s, i, a), (t, j, b)))
+                a, b = (np.clip([d[k[0]] - 0.5 * pitch, d[k[-1]] + 0.5 * pitch], *e) for d, k, e in ((s, i, a), (t, j, b)))
         made.append((spot * n + a[0] * u + b[0] * v, np.ptp(a) * u, np.ptp(b) * v, value, _cover(P, gap, pitch, lo, hi) * inside, value[wet]))
     low, high = _span(np.concatenate([m[5] for m in made]), quantity, vmin, vmax)
     paint = lambda q: stress_ramp((q - low) / max(high - low, 1e-30)).reshape(*q.shape, 3)
@@ -484,3 +492,31 @@ def clear_view(scene):
     """Take the lines, slices and cloud of a flow off ``scene``. (`clear_flow` takes the colours off a part's walls.)"""
     from ..overlays import FieldSlice, FieldVolume, LineSet
     _put(scene, (LineSet, FieldSlice, FieldVolume), [])
+
+
+def show_panel(scene, result, lines: bool = True, slices: bool = False, volume: bool = False,
+               quantity: Optional[str] = None):
+    """Put a Flow tab in the controls panel, to change what is drawn of ``result`` while the window is open.
+
+    It turns the streamlines, a slice and the cloud on and off and sets what they are coloured
+    by, the colours' range, how many lines, where the slice lies (and the part's cut with it)
+    and which band of values the cloud shows. The result is read once onto a fine grid first,
+    so that the controls answer at once; that can take half a minute.
+
+    Args:
+        scene: The Scene that shows the part, with ``show_controls=True``.
+        result: What `analyse` returned.
+        lines: Start with the streamlines on.
+        slices: Start with the slice on.
+        volume: Start with the cloud on.
+        quantity: What to colour by at first. Default: the first the result offers, speed for a liquid.
+
+    Returns:
+        The view: its attributes are what the tab sets, and its ``apply(scene)`` draws them.
+    """
+    from .flow_panel import FlowView
+    view = scene.flow_view = FlowView(result, lines, slices, volume, quantity)
+    if "Flow" not in scene.extra_tabs:
+        scene.extra_tabs.append("Flow")
+    view.apply(scene)
+    return view

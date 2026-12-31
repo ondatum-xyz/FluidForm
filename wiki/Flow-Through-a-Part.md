@@ -60,9 +60,17 @@ All three colour by `"speed"` (m/s) unless you ask for `"pressure"` (Pa, above t
 - **They are drawn over the picture, not in it.** They cast no shadows and show in no reflections, and changing them doesn't restart the render. They also appear in `scene.save_image`.
 - **A slice is no sharper than the solver's cells**, however many `pixels` you give it.
 
-They are made of `LineSet`, `FieldSlice` and `FieldVolume` objects in `scene.overlays`, which work for any data of your own as well ([Scene](api/scene.md)).
+### The Flow tab
+
+`flow.show_panel(scene, result)` puts a Flow tab in the controls panel of a scene made with `show_controls=True`. It turns the three views on and off, picks what they are coloured by and between which values, and moves the slice, cutting the part along with it if you like. It first reads the result onto a fine grid, which can take half a minute. While you drag a slider only the slice follows, coarsely; the rest is redrawn when you let go.
+
+The views are made of `LineSet`, `FieldSlice` and `FieldVolume` objects in `scene.overlays`, which work for any data of your own as well ([Scene](api/scene.md)).
 
 `Examples/Features/example_flow.py` shows each of these for an S-shaped cooling passage (`--lines`, `--slice`, `--volume`, `--heat`).
+
+### Supersonic flow
+
+`Examples/Features/example_nozzle_flow.py` solves air through a converging-diverging nozzle with Streamwise's own nozzle solver and draws it here: the choked throat, Mach 2 at the exit and the shock pattern in the jet. The solver takes the bore's outline, so this works for round nozzles, not for any part. A result names what it can be coloured by, here `"mach"`, `"pressure"` (bar) and `"temperature"` (K).
 
 ## Accuracy
 
@@ -88,7 +96,7 @@ Checked against published values, mostly for the channels in a combustion chambe
 
 ## Limits
 
-- One liquid, in a steady state, with constant properties. No gas flow or nozzles, no boiling, no free surfaces.
+- One liquid, in a steady state, with constant properties. `flow.analyse` solves no gas flow (see [Supersonic flow](#supersonic-flow)), no boiling, no free surfaces.
 - Every wall is held at one temperature, so heat through the metal, or between two fluids, isn't solved. For two fluids with a wall between them use `export_cht_case` ([Flow and Thermal Validation](Flow-and-Thermal-Validation.md)).
 - It needs a GPU, and has only been tried on an Apple M4.
 - A run that stops before the flow settles raises a warning, and both `print(result)` and the colour range then say `NOT settled`. Don't use its numbers. Some flows never settle, because they aren't steady: water at 2 m/s through the example's 5 mm bends (Reynolds number 13,000) is one. Slower or thicker fluids settle more readily.

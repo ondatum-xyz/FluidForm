@@ -95,4 +95,6 @@ Imported on its own: `from fluidform.physics import flow`. It needs the `flow` e
 
 ::: fluidform.physics.flow.clear_view
 
+::: fluidform.physics.flow.show_panel
+
 ::: fluidform.physics.flow.FlowRange
