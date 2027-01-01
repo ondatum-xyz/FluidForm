@@ -2,7 +2,7 @@
 
 Air at 12 bar and 600 K speeds up to the speed of sound at the throat and to about twice that at the
 exit. It leaves a little above the pressure outside, so the jet swells and pinches in turn.
-The half in front is cut away. It needs the flow solver: pip install "fluidform[flow]".
+The half in front is cut away. It needs the flow solver, Streamwise, which isn't published yet.
 
     python Examples/Features/example_nozzle_flow.py                    # the viewer
     python Examples/Features/example_nozzle_flow.py --render out.png   # a picture

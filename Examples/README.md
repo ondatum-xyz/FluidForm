@@ -420,7 +420,7 @@ optimisation runs on the CPU first; `--quick` runs coarser, in about 40 s).
 ### `Features/example_flow.py`
 **Flow** — water-glycol through an S-shaped cooling passage in a block, solved from the
 model itself and drawn on the passage's walls, the block cut open to show them
-(`fluidform.physics.flow`, which needs the `flow` extra). `--heat` colours by heat
+(`fluidform.physics.flow`, which needs the Streamwise solver, not published yet). `--heat` colours by heat
 instead of pressure; `--lines` draws streamlines with moving pulses, `--slice` the
 speed on the cut and `--volume` the whole field. `--render PATH` saves a picture with its colour scale.
 Startup: under a minute on an Apple M4 (the solve comes first).
@@ -428,7 +428,7 @@ Startup: under a minute on an Apple M4 (the solve comes first).
 ### `Features/example_nozzle_flow.py`
 **Nozzle Flow** — air at 12 bar through a converging-diverging nozzle, cut open: the
 speed of sound at the throat, Mach 2 at the exit and the shock pattern in the jet. The
-Flow tab switches between Mach number, pressure and temperature. Needs the `flow` extra.
+Flow tab switches between Mach number, pressure and temperature. Needs the Streamwise solver too.
 `--render PATH` saves a picture. Startup: about a minute on an Apple M4 (the solve comes first).
 
 ### `Features/example_production_finishes.py`

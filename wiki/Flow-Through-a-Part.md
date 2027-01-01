@@ -5,11 +5,7 @@
 !!! warning "Experimental"
     This is a first version, and its API may change between minor releases.
 
-The solver, Streamwise, is a separate package that FluidForm doesn't install by default:
-
-```bash
-pip install "fluidform[flow]"
-```
+The solver, Streamwise, is a separate package that isn't published yet. Without it `flow.analyse` raises an `ImportError`; the functions that draw a flow still work on results of your own.
 
 ```python
 from fluidform.physics import flow

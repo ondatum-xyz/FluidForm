@@ -25,7 +25,7 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   solves it with the Streamwise solver, straight from the model, and `flow.show_flow(part, result)` colours the walls the
   fluid touched by pressure or heat. `flow.show_lines` draws streamlines with pulses that keep the flow's pace,
   `flow.show_slice` the speed, pressure or temperature on flat slices, and `flow.show_volume` the whole field as a cloud;
-  `flow.show_panel` adds a Flow tab to the controls panel for all three. The solver is the optional extra `fluidform[flow]`; nothing else imports it.
+  `flow.show_panel` adds a Flow tab to the controls panel for all three. The solver is a package of its own that isn't published yet; nothing else imports it.
   `Examples/Features/example_flow.py`; manual page Flow Through a Part. `example_nozzle_flow.py` draws supersonic air through a
   nozzle: a result can name what it is coloured by, such as Mach number.
 - **`RevolutionSolid` is made in seconds, not hours, at a fine `grid_res`** (224: 3 s), with the same grid.

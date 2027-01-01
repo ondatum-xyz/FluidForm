@@ -79,7 +79,7 @@ AlSi10Mg datasheet sets) are `MechanicalMaterial` instances; `list_materials()` 
 
 ## Flow
 
-Imported on its own: `from fluidform.physics import flow`. It needs the `flow` extra.
+Imported on its own: `from fluidform.physics import flow`. It needs the Streamwise solver, which isn't published yet.
 
 ::: fluidform.physics.flow.analyse
 

@@ -3,7 +3,7 @@
 A block with an S-shaped 5 mm passage is solved as it is modelled, with no mesh or
 export, and cut open to show what the coolant does: to the walls, as streamlines with
 moving pulses, on a slice, or as a cloud.
-It needs the flow solver: pip install "fluidform[flow]".
+It needs the flow solver, Streamwise, which isn't published yet.
 
     python Examples/Features/example_flow.py                    # the viewer
     python Examples/Features/example_flow.py --heat             # heat instead of pressure
