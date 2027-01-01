@@ -29,6 +29,8 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   `Examples/Features/example_flow.py`; manual page Flow Through a Part. `example_nozzle_flow.py` draws supersonic air through a
   nozzle: a result can name what it is coloured by, such as Mach number.
 - **`RevolutionSolid` is made in seconds, not hours, at a fine `grid_res`** (224: 3 s), with the same grid.
+- **Topology-optimised shapes no longer fill the memory.** Every GPU evaluation of one compiled it again and kept another
+  copy of its grid, about 12 MB a call on the generative bracket: gigabytes in seconds. The same for a milled part's leftover material.
 - **Overlays** (`scene.overlays`): `LineSet`, `FieldSlice` and `FieldVolume` objects drawn over the render, in the window
   and in saved images. Solid parts hide them and glass doesn't; animating them doesn't restart the path tracer.
 - **Auto-orbit has a speed**: hold `O` and turn the wheel, use the Render tab's Orbit Speed slider, or set
