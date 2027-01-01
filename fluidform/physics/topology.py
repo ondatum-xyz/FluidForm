@@ -583,16 +583,19 @@ def _topology_class():
             self._values = np.ascontiguousarray(values, dtype=np.float32)
             self._origin = np.asarray(origin, np.float64)
             self._spacing = np.asarray(spacing, np.float64)
+            self._ir_grid = None
 
         def custom_ir(self):
             from ..ir import grids, nodes as n
+            if self._ir_grid is None:       # one Grid per shape: a new one is a new structure, compiled and kept again
+                self._ir_grid = grids.Grid(array=self._values)
             v = self._values
             lo = tuple(float(a) for a in self._origin)
             hi = tuple(float(a + s * (k - 1)) for a, s, k in zip(self._origin, self._spacing, v.shape))
             scale = tuple(float(1.0 / s) for s in self._spacing)
             border = np.concatenate([v[[0, -1]].ravel(), v[:, [0, -1]].ravel(), v[:, :, [0, -1]].ravel()])
             margin = max(float(border.min()), 0.0)
-            return n.GridSDF(lo, scale, hi, grids.Grid(array=v), 2, margin)
+            return n.GridSDF(lo, scale, hi, self._ir_grid, 2, margin)
 
         def aabb_hint(self):
             v = self._values

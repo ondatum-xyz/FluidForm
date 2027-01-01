@@ -15,7 +15,7 @@ import logging
 import sys
 import warnings
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 logging.getLogger("fluidform").addHandler(logging.NullHandler())
 
@@ -23,6 +23,7 @@ logging.getLogger("fluidform").addHandler(logging.NullHandler())
 _EXPORTS = {
     # Scene
     "Scene": "scene_renderer", "Camera": "scene_renderer", "BuildVolume": "scene_renderer",
+    "LineSet": "overlays", "FieldSlice": "overlays", "FieldVolume": "overlays",
     # Base classes and materials
     "GeometryObject": "geometry_object", "Material": "geometry_object",
     "CustomSDF": "custom_sdf",

@@ -814,6 +814,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "flow",
+        "file":    "test_flow.py",
+        "desc":    "Liquid flow (fluidform.physics.flow): the missing-solver error says what is missing and importing fluidform or physics loads no solver; analyse passes its arguments and result straight through; show_flow paints the wetted walls in the ramp's colours and leaves the outside and unsolved walls their own, with the range, unit and NOT settled; paint too coarse for a thin wall says so; streamlines, slices and clouds against a made-up swirl, the Flow tab's controls, and on screen where the renderer's own rays meet them, hidden by metal and not by glass, without restarting the render; refusals; a real solve against f Re = 64 where Streamwise is installed",
+        "timeout": 600,
+    },
+    {
         "name":    "example_basic_new",
         "file":    "test_example_basic_new.py",
         "desc":    "New Basic examples: grid edits (shelled base has top and bottom walls, holes open and walled, gusset survives the fillet), printability (overhangs found, a small fraction), export (watertight STL at the analytic volume, three exact STEP solids, JSON reloads)",

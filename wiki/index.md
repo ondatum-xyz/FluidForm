@@ -38,6 +38,7 @@ The [README](https://github.com/ondatum-xyz/FluidForm#readme) is the overview. T
 | [Grid Edits](Grid-Edits.md) | Offset, shell, smoothing and booleans on the baked SDF grid |
 | [Printability](Printability.md) | Overhang analysis and minimum feature size checks |
 | [Structural Optimisation](Structural-Optimisation.md) | FEA, stress-graded lattices and topology optimisation (experimental) |
+| [Flow Through a Part](Flow-Through-a-Part.md) | Liquid flow solved from the model and drawn on its walls (experimental, optional) |
 | [Fields & Point Clouds](Fields-and-Point-Clouds.md) | Point clouds and the fields that drive lattice thickness |
 | [Fluid Simulation](Fluid-Simulation.md) | The particle system, and what it does not model |
 | [Scene Files](Scene-Files.md) | Saving and loading scenes, and undo |
@@ -61,4 +62,4 @@ The [README](https://github.com/ondatum-xyz/FluidForm#readme) is the overview. T
 
 ## Accuracy
 
-These pages describe version 0.6.0. Signatures and defaults were read from the source, and every Python snippet was run. Where a page and the code disagree, the code is right; please open an issue.
+These pages describe version 0.7.0. Signatures and defaults were read from the source, and every Python snippet was run. Where a page and the code disagree, the code is right; please open an issue.

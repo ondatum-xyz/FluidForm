@@ -168,6 +168,9 @@ def test_object():
         space, case = cantilever()
         r = optimise_topology(space, case, PLA, volume_fraction=0.4, cell=1.0, filter_radius=2.0, iterations=150)
     obj = r.to_object()
+    from fluidform.ir import nodes
+    check("the same structure each time it is asked for, so it compiles once",
+          nodes.structural_key(obj.to_ir()) == nodes.structural_key(obj.to_ir()))
     from fluidform.ir import numpy_eval
     c = r.grid.centres().reshape(-1, 3)
     dist = numpy_eval.evaluate(obj.to_ir(), c).reshape(r.grid.shape)

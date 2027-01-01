@@ -36,11 +36,13 @@ env:
   # Nothing may skip where there is an adapter, except for a package no job
   # here installs: MkDocs (docs_site's build; docs.yml runs it), Open Image
   # Denoise (denoise; gpu-metal.yml installs it), OpenCascade
-  # (issue202_step_merge's read-back) and the CT sample issue312_medical
-  # downloads only when its example is run.
+  # (issue202_step_merge's read-back), the CT sample issue312_medical
+  # downloads only when its example is run, and Streamwise (flow's one real
+  # solve; the rest of that suite runs).
   NO_SKIPS: >-
     --no-skips --allow-skip docs_site --allow-skip denoise
     --allow-skip issue202_step_merge --allow-skip issue312_medical
+    --allow-skip flow
 
 jobs:
   package:

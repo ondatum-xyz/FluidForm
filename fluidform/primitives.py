@@ -913,18 +913,31 @@ class RevolutionSolid(Primitives):
         nz = grid_res + 1
         sdf_np = np.zeros((nx, ny, nz), dtype=np.float32)
 
-        for ix in range(nx):
-            wx = -r_max + ix * dx
-            for iz in range(nz):
-                wz = -r_max + iz * dz
-                # Radial distance from Y axis
-                r_cyl = math.sqrt(wx * wx + wz * wz)
-                for iy in range(ny):
-                    wy = z_min + iy * dy
-                    sdf_np[ix, iy, iz] = _poly2d_sdf(r_cyl, wy, rs, zs)
+        # The distance depends only on the radius and the height: work out each pair once.
+        wx, wz = -r_max + np.arange(nx) * dx, -r_max + np.arange(nz) * dz
+        radii, which = np.unique(np.sqrt(wx[:, None] ** 2 + wz[None, :] ** 2), return_inverse=True)
+        section = _poly2d_sdf_grid(radii, z_min + np.arange(ny) * dy, rs, zs)
+        sdf_np[:] = section[which.reshape(nx, nz)].transpose(0, 2, 1)
 
         self.sdf_field = sdf_np   # (nx, ny, nz) vertex samples, float32
         self.valid = True
+def _poly2d_sdf_grid(r, z, rs, zs):
+    """`_poly2d_sdf` at every pair of the radii ``r`` and heights ``z``: (len(r), len(z))."""
+    r, z = np.asarray(r, np.float64)[:, None], np.asarray(z, np.float64)[None, :]
+    rs, zs = np.asarray(rs, np.float64), np.asarray(zs, np.float64)
+    best = np.full((r.shape[0], z.shape[1]), np.inf)
+    inside = np.zeros(best.shape, bool)
+    for r0, z0, r1, z1 in zip(rs, zs, np.roll(rs, -1), np.roll(zs, -1)):
+        dr, dz = r1 - r0, z1 - z0
+        long = dr * dr + dz * dz
+        t = np.clip(((r - r0) * dr + (z - z0) * dz) / long, 0.0, 1.0) if long >= 1e-20 else 0.0
+        np.minimum(best, (r - r0 - t * dr) ** 2 + (z - z0 - t * dz) ** 2, out=best)
+        up = ((z0 <= z) & (z < z1)) | ((z1 <= z) & (z < z0))
+        if up.any():
+            inside ^= up & (r < r0 + (z - z0) / (z1 - z0) * dr)
+    return np.where(inside, -1.0, 1.0) * np.sqrt(best)
+
+
 def _poly2d_sdf(r: float, z: float, rs: np.ndarray, zs: np.ndarray) -> float:
     """
     Signed distance from point (r, z) to a closed 2D polygon in the r-z plane.

@@ -1098,9 +1098,12 @@ class PathSession:
                 self._feat = self.scene._storage(self._ws.print_data(ed, len(self.scene.layout.trees)))
                 self._feat_key = key
 
+    version = 0         # goes up with every edit to the scene, for a layer that follows it (overlays)
+
     def mark_scene_dirty(self) -> None:
         """The scene was edited: the next frame restarts (and may animate, see Progressive)."""
         self._dirty = True
+        self.version += 1
 
     def _clear(self) -> None:
         enc = self.device.create_command_encoder()

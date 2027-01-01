@@ -87,6 +87,7 @@ nav:
   - Libraries:
       - Medical-Imaging.md
       - Structural-Optimisation.md
+      - Flow-Through-a-Part.md
   - Rendering:
       - Rendering-Modes.md
       - Production-Finishes.md

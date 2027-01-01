@@ -19,6 +19,8 @@ def register():
     """Register the Structure section with the extension hook."""
     from .. import extensions
     extensions.register_panel_section("build", "structure", draw_structure)
+    from .flow_panel import draw_flow
+    extensions.register_panel_section("flow", "flow", draw_flow)          # a tab of its own, once a scene has a flow
 
 
 # Voxels along a part's longest side for the Structure analysis.

@@ -30,6 +30,13 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   `optimise_topology(min_frequency=, frequency_every=)` reports the design's first mode
   (`TopologyResult.frequency`) and warns below the floor; it does not enforce it (optimality criteria carry one
   constraint), but `TopologyProblem.frequency` returns the value and its gradient for an optimiser that does.
+
+## 0.7.0 (1 January 2027)
+
+A minor release. Liquid flow through a part is solved and shown on the live model, lines, slices and clouds can be
+drawn over any render, the window has its own name, icon and light mode, and a memory leak with topology-optimised
+shapes is fixed. Nothing was removed; the one default that changed is the name of an unnamed `Scene`, below.
+
 - **The window has FluidForm's name and icon** (`fluidform/app_identity.py`, suite `app_identity`). On macOS
   that is the Dock icon and the menu bar; the label over the Dock icon still says Python, as do Activity Monitor
   and `ps`, because the process is Python's own app. On Windows it is the window icon and the taskbar group; on
@@ -44,6 +51,18 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
   sky blue and orange, not teal and amber. The scene's own `theme` is separate and unchanged.
 - **A long logo** in the panel's header, on the loading screen and at the top of the README, drawn by `Docs/brand/make_wordmark.py` in the icon's colours, for light
   and dark pages.
+- **Liquid flow through a part** (`fluidform.physics.flow`, experimental, suite `flow`): `flow.analyse(part, 3.0, along="y")`
+  solves it with the Streamwise solver, straight from the model, and `flow.show_flow(part, result)` colours the walls the
+  fluid touched by pressure or heat. `flow.show_lines` draws streamlines with pulses that keep the flow's pace,
+  `flow.show_slice` the speed, pressure or temperature on flat slices, and `flow.show_volume` the whole field as a cloud;
+  `flow.show_panel` adds a Flow tab to the controls panel for all three. The solver, [Streamwise](https://github.com/ondatum-xyz/Streamwise), is a package of its own, installed separately; nothing else imports it.
+  `Examples/Features/example_flow.py`; manual page Flow Through a Part. `example_nozzle_flow.py` draws supersonic air through a
+  nozzle: a result can name what it is coloured by, such as Mach number.
+- **`RevolutionSolid` is made in seconds, not hours, at a fine `grid_res`** (224: 3 s), with the same grid.
+- **Topology-optimised shapes no longer fill the memory.** Every GPU evaluation of one compiled it again and kept another
+  copy of its grid, about 12 MB a call on the generative bracket: gigabytes in seconds. The same for a milled part's leftover material.
+- **Overlays** (`scene.overlays`): `LineSet`, `FieldSlice` and `FieldVolume` objects drawn over the render, in the window
+  and in saved images. Solid parts hide them and glass doesn't; animating them doesn't restart the path tracer.
 - **Auto-orbit has a speed**: hold `O` and turn the wheel, use the Render tab's Orbit Speed slider, or set
   `camera.orbit_speed` (a multiple of the default, 0.1 to 10 from the window). A tap on `O` still toggles it.
 
