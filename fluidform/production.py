@@ -97,6 +97,7 @@ class ProductionReport:
     finish: object = None           # the finish checked against (its origin on the part, when the optimiser set it)
     _paint_cache: object = None
     _state: dict | None = None
+    _left_grid: object = None
 
     @property
     def ok(self) -> bool:
@@ -139,7 +140,9 @@ class ProductionReport:
         # outside the box the node reads the distance to the box plus this margin:
         # the smallest boundary sample keeps the field continuous and off zero there
         margin = float(min(L[[0, -1]].min(), L[:, [0, -1]].min(), L[:, :, [0, -1]].min()))
-        g = n.GridSDF(lo, scale, hi, grids.Grid(array=L), 2, max(margin, 0.0))
+        if self._left_grid is None or self._left_grid[0] is not L:       # one Grid per result: a new one would be a new structure to compile
+            self._left_grid = L, grids.Grid(array=L)
+        g = n.GridSDF(lo, scale, hi, self._left_grid[1], 2, max(margin, 0.0))
         return n.Transform(g, (0.0, 0.0, 0.0), _quat_from_matrix(self.axes.T))
 
     def made(self, tree):

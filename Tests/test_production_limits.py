@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fluidform import Box, Cylinder, FDMFinish, MachinedFinish, PowderBedFinish, ResinFinish, Scene, Sphere
 from fluidform.finishes import finish_from_dict
-from fluidform.ir import analysis, numpy_eval
+from fluidform.ir import analysis, nodes, numpy_eval
 from Tests._checks import check, finish
 
 RNG = np.random.default_rng(2210)
@@ -130,6 +130,7 @@ def test_mill():
     solid_d, solid_m = dq < 0, mq < 0
     check("the design's solid stays solid", np.all(solid_m[solid_d]))
     node = r.leftover_node()
+    check("the leftover is the same structure each time", nodes.structural_key(node) == nodes.structural_key(r.leftover_node()))
     g = node.child
     face = np.array(g.gmin) + 0.5 * (np.array(g.gmax) - np.array(g.gmin))
     face[0] = g.gmin[0]

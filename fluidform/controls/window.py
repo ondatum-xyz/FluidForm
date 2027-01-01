@@ -18,6 +18,7 @@ import time
 
 from . import (build_tab, field_tab, fluid_tab, lighting_tab, material_tab, object_tab, reference_tab,
                render_tab, slicing_tab)
+from .. import extensions
 from . import style as S
 from .widgets import f32_eq
 
@@ -223,6 +224,10 @@ class ControlsWindow:
                 p.scroll_by((-1 if k == "Up" else 1) * 48 * m.scale)
         p.begin(inp, now, x, y, max_h, (W, H))
         p.header(self._stats())
+        for name in getattr(self.renderer, "extra_tabs", ()):        # a library's own tab, opened when it comes
+            if name not in self.tabs:
+                self.tabs.append(name)
+                self.current_tab = name
         new_tab = p.tab_bar(self.tabs, self.current_tab)
         if p.begin_content(fade_key=self.current_tab):
             self._draw_tab(p)
@@ -256,3 +261,6 @@ class ControlsWindow:
             material_tab.draw(w, self.renderer, self._section_open)
         elif tab == "Fluid":
             fluid_tab.draw(w, self.renderer, self._section_open, self._fluid_spawn_state)
+        else:
+            for s in extensions.panel_sections(tab):
+                s.draw(w, self.renderer, self._section_open)

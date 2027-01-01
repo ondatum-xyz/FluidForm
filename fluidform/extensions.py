@@ -24,8 +24,9 @@ group, which is read the first time anything is looked up::
 What can be registered:
 
 * **Panel sections** (`register_panel_section`): a collapsible section drawn in
-  one of the controls panel's tabs, ``draw(gui, renderer, state)``. Only the
-  Build tab draws extension sections today, after Minimum Feature.
+  one of the controls panel's tabs, ``draw(gui, renderer, state)``. The Build
+  tab draws them after Minimum Feature; a tab of a library's own, named in
+  ``scene.extra_tabs``, consists of them.
 * **Scene-file object types** (`register_object_type`): a geometry class that
   ``save_scene`` writes and ``load_scene`` rebuilds, by its class name, the
   attributes saved and a factory that makes the object from them.

@@ -836,6 +836,9 @@ class Scene:
         self.show_ref_image    = False
         self.ref_image_scale   = 1.0
         self.ref_image_opacity = 0.9
+        self.overlays = []              # overlays.LineSet, FieldSlice and FieldVolume objects drawn over the picture
+        self.extra_tabs = []            # tabs of the controls panel that a library draws (see `extensions`)
+        self.overlay_clock = None       # seconds the lines' pulses have run; None: a window's own clock, 0 in an image
         self.ref_image_offset  = [0.0, 0.0]  # pixels, from the bottom-left margin
 
         # Overhang overlay: 1 for objects that aren't part of the print (an
@@ -2555,7 +2558,28 @@ class Scene:
         img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
                             max_bounces=bounces, seed=int(seed), low=self.render_mode == "low",
                             denoise=quality, alpha=bool(alpha))
-        return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
+        img = np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
+        return self._with_overlays(img, ws, pos, target)
+
+    def _glass_parts(self):
+        """For each object, whether overlays behind it show at full strength."""
+        return tuple(float(getattr(getattr(o, "material", None), "alpha", 1.0)) < 0.99 for o in self.objects)
+
+    def _with_overlays(self, img, ws, pos, target):
+        """An image (H, W, 3 or 4) of ``ws`` seen from ``pos``, with ``overlays`` over it."""
+        if not self.overlays:
+            return img
+        from .overlays import OverlayLayer
+        res = (img.shape[1], img.shape[0])
+        layer = OverlayLayer(ws.device)
+        layer.draw(self.overlays, ws, pos, target, res, res, self.overlay_clock or 0.0, self._glass_parts())
+        over = layer.image()
+        a = over[..., 3:]
+        if img.shape[2] == 3:
+            return over[..., :3] + img * (1 - a)
+        alpha = a + img[..., 3:] * (1 - a)                      # straight alpha in and out
+        col = (over[..., :3] + img[..., :3] * img[..., 3:] * (1 - a)) / np.maximum(alpha, 1e-6)
+        return np.concatenate([col, alpha], axis=2)
 
     def save_image(self, path, quality=None, **kw):
         """``render_image(**kw)`` saved as an 8-bit image (PNG, JPEG, WebP, ... by extension).
@@ -2659,7 +2683,9 @@ class Scene:
             img = self._viewer.session.image()
         else:
             img = np.zeros((int(self.res[0]), int(self.res[1]), 3), np.float32)      # nothing drawn yet
-        return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
+        img = np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
+        seen = self._viewer.session._cam if self._viewer is not None and self._viewer.session is not None else None
+        return img if seen is None else self._with_overlays(img, self._viewer.sync.ws, *seen)
 
     def _window_backend(self, backend):
         """The renderer (see ``backend`` in ``__init__``): always "wgsl". A window raises for a

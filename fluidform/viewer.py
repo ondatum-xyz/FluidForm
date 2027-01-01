@@ -270,12 +270,13 @@ PRESENT_WGSL = """
 // res (the render's size), phys (the surface's), layer row length, then whether DISP is read;
 // rbox: the reference image's box (x0, y0, w, h in render pixels, y up); rimg: its size,
 // opacity and whether there is one
-struct U { res: vec2<f32>, phys: vec2<f32>, lw: f32, has_disp: f32, pad: vec2<f32>,
+struct U { res: vec2<f32>, phys: vec2<f32>, lw: f32, has_disp: f32, has_over: f32, pad: f32,
            rbox: vec4<f32>, rimg: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> LAYER: array<u32>;
 @group(0) @binding(2) var<storage, read> DISP: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> REF: array<vec4<f32>>;
+@group(0) @binding(4) var OVER: texture_2d<f32>;       // Scene.overlays, premultiplied, at the surface's size
 struct VOut { @builtin(position) pos: vec4<f32> };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
     var p = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -288,6 +289,10 @@ struct VOut { @builtin(position) pos: vec4<f32> };
     var c = vec3<f32>(0.0);
     // the session indexes i * h + j with j up; the window's y runs down
     if (u.has_disp > 0.5) { c = clamp(DISP[px.x * h + (h - 1u - px.y)].xyz, vec3(0.0), vec3(1.0)); }
+    if (u.has_over > 0.5) {
+        let l = textureLoad(OVER, vec2<i32>(v.pos.xy), 0);
+        c = l.xyz + c * (1.0 - l.w);
+    }
     // the reference image (Scene.import_reference_image): a box over the picture, under the panel
     if (u.rimg.w > 0.5) {
         let fx = f32(px.x) + 0.5;
@@ -324,7 +329,8 @@ class Presenter:
             {"binding": 0, "visibility": S.FRAGMENT, "buffer": {"type": "uniform"}},
             {"binding": 1, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}},
             {"binding": 2, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}},
-            {"binding": 3, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}}])
+            {"binding": 3, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}},
+            {"binding": 4, "visibility": S.FRAGMENT, "texture": {"sample_type": "float"}}])
         layout = device.create_pipeline_layout(bind_group_layouts=[self.bgl])
         self._pipes = {}
         self._mk = lambda f: device.create_render_pipeline(
@@ -334,6 +340,8 @@ class Presenter:
         self._group = None
         self._group_key = None
         self._dummy = device.create_buffer(size=16, usage=B.STORAGE)
+        self._no_over = device.create_texture(size=(1, 1, 1), format="rgba8unorm",
+                                               usage=wgpu.TextureUsage.TEXTURE_BINDING).create_view()
         self._off = None
 
     def _pipe(self, fmt):
@@ -341,8 +349,8 @@ class Presenter:
             self._pipes[fmt] = self._mk(fmt)
         return self._pipes[fmt]
 
-    def _bind(self, layer, display, ref):
-        key = (id(layer), id(display), id(ref))
+    def _bind(self, layer, display, ref, over=None):
+        key = (id(layer), id(display), id(ref), id(over))
         if key != self._group_key:
             disp = display if display is not None else self._dummy
             img = ref if ref is not None else self._dummy
@@ -350,19 +358,21 @@ class Presenter:
                 {"binding": 0, "resource": {"buffer": self.ub, "offset": 0, "size": 64}},
                 {"binding": 1, "resource": {"buffer": layer, "offset": 0, "size": layer.size}},
                 {"binding": 2, "resource": {"buffer": disp, "offset": 0, "size": disp.size}},
-                {"binding": 3, "resource": {"buffer": img, "offset": 0, "size": img.size}}])
+                {"binding": 3, "resource": {"buffer": img, "offset": 0, "size": img.size}},
+                {"binding": 4, "resource": self._no_over if over is None else over}])
+            self._held = over               # an id is only its own while the view is alive
             self._group_key = key
         return self._group
 
-    def draw(self, view, phys, res, layer, display, fmt=None, ref=None):
+    def draw(self, view, phys, res, layer, display, fmt=None, ref=None, over=None):
         """One full-screen pass into ``view`` (``phys`` pixels): ``display`` (a session's, at
         ``res``; None for black) under ``layer`` (packed RGBA8 rows of ``res[0]``). ``ref`` is
         the reference image, ``(buffer of RGBA f32 rows, (w, h), box, opacity)``, drawn between
-        the two (see ``Viewer._reference``)."""
+        the two (see ``Viewer._reference``). ``over``: a `OverlayLayer`'s view, ``phys`` pixels, over ``display``."""
         buf, size, box, opacity = ref if ref is not None else (None, (1, 1), (0, 0, 0, 0), 0.0)
-        group = self._bind(layer, display, buf)
+        group = self._bind(layer, display, buf, over)
         self.device.queue.write_buffer(self.ub, 0, np.array(
-            [res[0], res[1], phys[0], phys[1], res[0], display is not None, 0, 0,
+            [res[0], res[1], phys[0], phys[1], res[0], display is not None, over is not None, 0,
              *box, size[0], size[1], opacity, ref is not None], np.float32).tobytes())
         enc = self.device.create_command_encoder()
         rp = enc.begin_render_pass(color_attachments=[{"view": view, "load_op": "clear", "store_op": "store",
@@ -373,14 +383,14 @@ class Presenter:
         rp.end()
         self.device.queue.submit([enc.finish()])
 
-    def snapshot(self, res, layer, display, ref=None):
+    def snapshot(self, res, layer, display, ref=None, over=None):
         """The presented picture at ``res`` as an (H, W, 3) uint8 array, top row first."""
         W, H = int(res[0]), int(res[1])
         T = self._wgpu.TextureUsage
         if self._off is None or self._off.size[:2] != (W, H):
             self._off = self.device.create_texture(size=(W, H, 1), format="rgba8unorm",
                                                    usage=T.RENDER_ATTACHMENT | T.COPY_SRC)
-        self.draw(self._off.create_view(), (W, H), (W, H), layer, display, fmt="rgba8unorm", ref=ref)
+        self.draw(self._off.create_view(), (W, H), (W, H), layer, display, fmt="rgba8unorm", ref=ref, over=over)
         data = self.device.queue.read_texture({"texture": self._off}, {"bytes_per_row": W * 4, "rows_per_image": H},
                                               (W, H, 1))
         return np.frombuffer(data, np.uint8).reshape(H, W, 4)[..., :3].copy()
@@ -410,6 +420,7 @@ class Viewer:
         self._frame_layer = None
         self._ref_buf, self._ref_key = None, None
         self._fluid_versions = ()
+        self._over_layer, self._over_t0 = None, time.perf_counter()
 
     # ---- set-up ----------------------------------------------------------------------
     @property
@@ -575,7 +586,19 @@ class Viewer:
         ov.flush()
         disp = self.session.display if self.session is not None else None
         ref = self._reference()
-        self.window.present(lambda view, phys: self.presenter.draw(view, phys, sc.res, ov.layer, disp, ref=ref))
+        self.window.present(lambda view, phys: self.presenter.draw(view, phys, sc.res, ov.layer, disp, ref=ref,
+                                                                   over=self.overlays(phys)))
+
+    def overlays(self, size):
+        """``Scene.overlays`` as the last frame's camera sees them, on a texture of ``size``; None without any."""
+        sc, s = self.scene, self.session
+        if not sc.overlays or s is None or s._cam is None:
+            return None
+        if self._over_layer is None:
+            from .overlays import OverlayLayer
+            self._over_layer = OverlayLayer(self.device)
+        clock = time.perf_counter() - self._over_t0 if sc.overlay_clock is None else sc.overlay_clock
+        return self._over_layer.draw(sc.overlays, self.sync.ws, *s._cam, s.res, size, clock, sc._glass_parts(), s.version)
 
     def _reference(self):
         """The scene's reference image for the presenter, or None while it is hidden or unset.
@@ -625,7 +648,7 @@ class Viewer:
         ov = sc._ui_context().overlay
         ov.flush()
         disp = self.session.display if self.session is not None else None
-        return self.presenter.snapshot(sc.res, ov.layer, disp, ref=self._reference())
+        return self.presenter.snapshot(sc.res, ov.layer, disp, ref=self._reference(), over=self.overlays(sc.res))
 
 
 def attach(scene, window):

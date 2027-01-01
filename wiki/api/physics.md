@@ -76,3 +76,25 @@ AlSi10Mg datasheet sets) are `MechanicalMaterial` instances; `list_materials()` 
 ::: fluidform.physics.view.field_at
 
 ::: fluidform.physics.view.stress_ramp
+
+## Flow
+
+Imported on its own: `from fluidform.physics import flow`. It needs the [Streamwise](https://github.com/ondatum-xyz/Streamwise) solver.
+
+::: fluidform.physics.flow.analyse
+
+::: fluidform.physics.flow.show_flow
+
+::: fluidform.physics.flow.clear_flow
+
+::: fluidform.physics.flow.show_lines
+
+::: fluidform.physics.flow.show_slice
+
+::: fluidform.physics.flow.show_volume
+
+::: fluidform.physics.flow.clear_view
+
+::: fluidform.physics.flow.show_panel
+
+::: fluidform.physics.flow.FlowRange

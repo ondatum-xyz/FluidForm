@@ -61,7 +61,7 @@ Domain libraries are subpackages beside the core, listed once in `fluidform/_lib
 | Package | Holds |
 |---|---|
 | `medical/` | CT and MRI scans as shapes: `readers.py` (NIfTI, DICOM), `volume.py` (`ImageVolume`), `scan.py` (`ScanObject`, `volume_sdf`). |
-| `physics/` | Experimental. Mechanical materials, load cases, voxel FEA, stress-graded lattices, topology optimisation, the stress overlay, and `panel.py`, the Build tab's Structure section. |
+| `physics/` | Experimental. Mechanical materials, load cases, voxel FEA, stress-graded lattices, topology optimisation, the stress overlay, `flow.py` (liquid flow through the optional Streamwise solver, drawn on the walls), and `panel.py`, the Build tab's Structure section. |
 | `flow/` | Planned: CFD export and checks. |
 
 **The rule: core never imports a domain library. A library may import core.** Core is everything else
