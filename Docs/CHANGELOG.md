@@ -7,6 +7,12 @@ Most recent work at the top. Dates are approximate (derived from git log). The p
 
 ## Unreleased
 
+## 0.7.0 (1 January 2027)
+
+A minor release. Liquid flow through a part is solved and shown on the live model, lines, slices and clouds can be
+drawn over any render, the window has its own name, icon and light mode, and a memory leak with topology-optimised
+shapes is fixed. Nothing was removed; the one default that changed is the name of an unnamed `Scene`, below.
+
 - **The window has FluidForm's name and icon** (`fluidform/app_identity.py`, suite `app_identity`). On macOS
   that is the Dock icon and the menu bar; the label over the Dock icon still says Python, as do Activity Monitor
   and `ps`, because the process is Python's own app. On Windows it is the window icon and the taskbar group; on
