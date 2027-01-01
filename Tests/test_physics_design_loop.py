@@ -96,6 +96,23 @@ def test_modes():
     exact = 1.87510407 ** 2 * unit
     check("a bare cantilever", bare.converged and abs(bare.frequency / exact - 1) < 0.01,
           f"{bare.frequency:.1f} Hz against {exact:.1f} ({bare.frequency / exact - 1:+.2%}), {bare.seconds:.1f} s")
+    # its two first modes are equal, and rounding alone can then break the eigensolver down (about one
+    # start in sixteen): break the first try, and the second has to give the answer
+    import scipy.sparse.linalg as sla
+    real, widths = sla.lobpcg, []
+
+    def broken_once(A, X, **kw):
+        widths.append(X.shape[1])
+        mu, V, *rest = real(A, X, **kw)
+        return (mu * 9, V[::-1], *rest) if len(widths) == 1 else (mu, V, *rest)
+
+    sla.lobpcg = broken_once
+    try:
+        again = natural_frequencies(grid, LoadCase().add(FixedSupport(WALL)).rasterise(grid), MAT)
+    finally:
+        sla.lobpcg = real
+    check("a breakdown is tried again with a wider block", len(widths) == 2 and widths[1] > widths[0]
+          and again.converged and abs(again.frequency / exact - 1) < 0.01, f"{again.frequency:.1f} Hz, blocks of {widths}")
     held = LoadCase().add(FixedSupport(WALL), RemoteMass(TIP, m, (L, 0, 0))).rasterise(grid)
     check("a mass with no acceleration loads nothing", not held.force.any() and len(held.remote) == 1)
     modes = natural_frequencies(grid, held, MAT, n=2)

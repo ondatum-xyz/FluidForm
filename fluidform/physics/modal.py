@@ -103,10 +103,15 @@ def natural_frequencies(grid: VoxelGrid, loads: RasterisedLoads, material: Mecha
                 error is about the square of it.
     """
     with np.errstate(**_QUIET):
-        return _modes(grid, loads, material, stiffness, mass, int(n), tol, max_iter)
+        out = _modes(grid, loads, material, stiffness, mass, int(n), tol, max_iter)
+        if not out.converged:        # a block that breaks down (two equal first modes can do it): once more, wider
+            wider = _modes(grid, loads, material, stiffness, mass, int(n), tol, max_iter, extra=2)
+            if wider.converged or wider.frequency < out.frequency:
+                out = wider
+        return out
 
 
-def _modes(grid, loads, material, stiffness, mass, n, tol, max_iter):
+def _modes(grid, loads, material, stiffness, mass, n, tol, max_iter, extra=0):
     from scipy.sparse.linalg import LinearOperator, lobpcg
     t0 = time.perf_counter()
     solid = grid.solid.astype(np.float64)
@@ -161,7 +166,7 @@ def _modes(grid, loads, material, stiffness, mass, n, tol, max_iter):
         return np.stack([mg(expand(x))[free] for x in X.T], axis=1)
 
     N = len(free)
-    k = min(max(n + 2, 3), N)
+    k = min(max(n + 2, 3) + extra, N)
     # start from the sag under the part's own inertia along each axis (one
     # V-cycle of K^-1 M e), which is close to the first bending modes
     X = np.zeros((N, k))
