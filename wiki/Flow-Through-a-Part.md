@@ -5,7 +5,7 @@
 !!! warning "Experimental"
     This is a first version, and its API may change between minor releases.
 
-The solver, Streamwise, is a separate package that isn't published yet. Without it `flow.analyse` raises an `ImportError`; the functions that draw a flow still work on results of your own.
+The solver, [Streamwise](https://github.com/ondatum-xyz/Streamwise), is a separate package: clone it and run `pip install -e .` in its folder (it needs a Rust toolchain). Without it `flow.analyse` raises an `ImportError`; the functions that draw a flow still work on results of your own.
 
 ```python
 from fluidform.physics import flow

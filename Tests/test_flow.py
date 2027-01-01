@@ -118,7 +118,7 @@ except ImportError as e: print(e)
     out += [""] * 3
     check("import fluidform loads neither physics nor the solver", out[0] == "[]", out[0])
     check("import fluidform.physics leaves flow unloaded", out[1] == "False", out[1])
-    check("one clear error, naming the solver and no install command", "needs the Streamwise solver" in out[2] and "pip" not in out[2], out[2])
+    check("one clear error, naming the solver and where it is", "needs the Streamwise solver" in out[2] and "https://github.com/ondatum-xyz/Streamwise" in out[2], out[2])
 
 
 def test_pass_through():

@@ -10,7 +10,7 @@
     print(flow.show_volume(scene, result))           # the whole field, thickest where it is fastest
 
 The solver is Streamwise, a package of its own that FluidForm doesn't install by
-default and that isn't published yet. ``analyse`` is its ``flow`` under
+default: https://github.com/ondatum-xyz/Streamwise. ``analyse`` is its ``flow`` under
 another name, ``show_flow`` works from the result's ``walls()`` alone and the others
 from its ``near(points)``, so nothing else here knows the solver.
 
@@ -81,7 +81,7 @@ def analyse(part, speed=None, **kw):
     except ModuleNotFoundError as e:
         if e.name != "streamwise":
             raise
-        raise ImportError('fluidform.physics.flow needs the Streamwise solver, which isn\'t published yet') from e
+        raise ImportError('fluidform.physics.flow needs the Streamwise solver: https://github.com/ondatum-xyz/Streamwise') from e
     return streamwise.flow(part, speed, **kw)
 
 
