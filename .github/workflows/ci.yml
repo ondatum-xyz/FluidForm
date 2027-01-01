@@ -92,12 +92,11 @@ jobs:
           cp Tests/ci_smoke.py "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP" && python ci_smoke.py
 
-  # The full suite takes 35-45 min and the runner takes one job at a time, so
-  # it runs at most twice per PR push:
-  #   py3.11 with every dependency pinned to its lower bound (oldest + oldest),
-  #   py3.14 with the latest dependencies (newest + newest).
-  # A push to main runs py3.14 only (the PR already ran both; weekly.yml runs
-  # everything). Draft PRs skip it; package and smoke still run.
+  # The full suite takes 15-30 min and the runner takes one job at a time, so
+  # a PR runs it once, on py3.14 with the latest dependencies. A release PR (a
+  # release/* branch) also runs py3.11 with every dependency pinned to its lower
+  # bound; weekly.yml does that every week. Draft PRs skip it; package and smoke
+  # still run.
   tests:
     name: Tests (py${{ matrix.python }}${{ matrix.python == '3.11' && ', minimum dependency versions' || '' }})
     if: >-
@@ -108,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ${{ github.event_name == 'push' && fromJSON('["3.14"]') || fromJSON('["3.11", "3.14"]') }}
+        python: ${{ startsWith(github.head_ref, 'release/') && fromJSON('["3.11", "3.14"]') || fromJSON('["3.14"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mac-venv
@@ -140,10 +139,14 @@ jobs:
   # Linux runner has no adapter; FLUIDFORM_NO_GPU makes sure of it, and is how
   # to run this job's configuration on a machine that has one.
   no-gpu:
-    name: Tests without a GPU adapter (py3.12)
+    name: Tests without a GPU adapter (py3.12, ${{ matrix.half }}/2)
     if: github.event_name == 'push' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     env:
       FLUIDFORM_NO_GPU: "1"
     steps:
@@ -154,7 +157,7 @@ jobs:
           cache: pip
       - run: pip install -e . "pytest<9.2"
       - name: Run suites
-        run: python Tests/run_tests.py $SKIP_TAGS --exclude-tag needs_gpu
+        run: python Tests/run_tests.py $SKIP_TAGS --exclude-tag needs_gpu --shard ${{ matrix.half }}/2
 
   # Pull requests from forks: GitHub-hosted, so nothing from a fork runs on
   # the maintainer's machine. One Python, latest dependencies. The hosted

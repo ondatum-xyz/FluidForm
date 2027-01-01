@@ -48,7 +48,7 @@ It is alpha software: the API can change between minor versions, and the [change
 
 **Requirements:** Python 3.11–3.14 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/3MF/STEP export run on NumPy and need no GPU; with one, their grid sampling runs on it.
 
-**What's tested where:** CI runs the test suite on macOS (Python 3.11 at the minimum dependency versions, Python 3.14 at the latest) and an install-and-export smoke test on Python 3.11 and 3.14. The GPU path (wgpu) is tested on Metal on a self-hosted Mac, and on Vulkan and Direct3D 12 through the software adapters (lavapipe, WARP) of GitHub's hosted runners. Reports from real Vulkan and Direct3D 12 GPUs are welcome.
+**What's tested where:** CI runs the test suite on macOS (Python 3.14 at the latest dependency versions on every pull request, Python 3.11 at the minimum ones weekly and before each release) and an install-and-export smoke test on Python 3.11 and 3.14. The GPU path (wgpu) is tested on Metal on a self-hosted Mac, and on Vulkan and Direct3D 12 through the software adapters (lavapipe, WARP) of GitHub's hosted runners. Reports from real Vulkan and Direct3D 12 GPUs are welcome.
 
 ---
 

@@ -99,8 +99,21 @@ def test_registry():
     check("K6 each suite that exits 77 for want of an adapter is tagged needs_gpu", not untagged, str(untagged))
 
 
+def test_shards():
+    print("\nK7 --shard")
+    names = [s["name"] for s in run_tests.SUITES]
+    for n in (1, 2, 4):
+        parts = [[s["name"] for s in run_tests._shard(run_tests.SUITES, k, n)] for k in range(1, n + 1)]
+        check(f"K7 {n} part(s) hold every suite once", sorted(sum(parts, [])) == sorted(names))
+        check(f"K7 each of {n} keeps the suites' order", all(p == [x for x in names if x in set(p)] for p in parts))
+    limits = {s["name"]: s.get("timeout", 300) for s in run_tests.SUITES}
+    a, b = (sum(limits[x] for x in [s["name"] for s in run_tests._shard(run_tests.SUITES, k, 2)]) for k in (1, 2))
+    check("K7 halves are even by time limit", abs(a - b) <= max(limits.values()), f"{a} s and {b} s")
+
+
 if __name__ == "__main__":
     test_statuses()
     test_no_skips()
     test_registry()
+    test_shards()
     sys.exit(finish())

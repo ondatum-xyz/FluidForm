@@ -29,3 +29,26 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: >
           python Tests/run_tests.py --shard ${{ matrix.shard }}/4
+
+  # The oldest Python and dependencies setup.cfg allows. Pull requests only run
+  # this when they are releases (ci.yml, `tests`, which says why one thread).
+  minimum:
+    name: Tests (py3.11, minimum dependency versions)
+    runs-on: [self-hosted, macOS, ARM64, ci]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mac-venv
+        with:
+          python-version: "3.11"
+      - name: Pin every dependency to its lower bound
+        run: |
+          python Tests/ci_min_constraints.py > min-constraints.txt
+          cat min-constraints.txt
+          pip install -c min-constraints.txt -e . "pytest<9.2"
+          pip list
+      - name: Run suites
+        env:
+          PYTHONUNBUFFERED: "1"
+          OPENBLAS_NUM_THREADS: "1"
+        run: python Tests/run_tests.py --exclude-tag slow

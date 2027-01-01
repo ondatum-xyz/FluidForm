@@ -1053,6 +1053,18 @@ def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
         return "fail", 0
 
 
+def _shard(suites: list[dict], k: int, n: int) -> list[dict]:
+    """The ``k``-th of ``n`` parts of ``suites`` (1-based), in their order.
+    The longest time limits are dealt out first, each to the part with the least
+    so far: taking every n-th suite put both long ones in the same part."""
+    load, part = [0] * n, {}
+    for s in sorted(suites, key=lambda s: -s.get("timeout", 300)):
+        i = load.index(min(load))
+        load[i] += s.get("timeout", 300)
+        part[s["name"]] = i
+    return [s for s in suites if part[s["name"]] == k - 1]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -1109,7 +1121,7 @@ def main() -> int:
         "--shard",
         default=None,
         metavar="K/N",
-        help="Run only the K-th of N interleaved slices of the selected suites (1-based).",
+        help="Run only the K-th of N parts of the selected suites (1-based), evened out by the suites' time limits.",
     )
     parser.add_argument(
         "--timeout",
@@ -1153,7 +1165,7 @@ def main() -> int:
         k, n = (int(x) for x in args.shard.split("/"))
         if not 1 <= k <= n:
             parser.error("--shard must be K/N with 1 <= K <= N")
-        targets = targets[k - 1::n]
+        targets = _shard(targets, k, n)
 
     if not targets:
         print("No suites to run.")
