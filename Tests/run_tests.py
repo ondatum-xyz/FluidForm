@@ -723,6 +723,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "dual_contouring",
+        "file":    "test_dual_contouring.py",
+        "desc":    "method=\"dual_contouring\": sharp edges of a rotated box on the mesh, manifold on random fields, blocks weld to the one-piece mesh, tolerance keeps edges, exports and build record, marching cubes still the default",
+        "timeout": 300,
+    },
+    {
         "name":    "issue310_build_record",
         "file":    "test_issue310_build_record.py",
         "desc":    "Issue #310: record=True on every export writes a build record (software and commit, settings, scene, file hashes, mesh stats); verify and rebuild match for STL, multi-material STL, analytic and tessellated STEP (FILE_NAME left out of STEP hashes); a changed file fails verify; a CustomSDF or grid edit makes it not rebuildable, named; record=path; the CLI exit codes; the geometry hash ignores the camera",
@@ -794,6 +800,12 @@ SUITES: list[dict] = [
         "file":    "test_issue114_s5_topology.py",
         "desc":    "SIMP topology optimisation (#114 S5): sensitivities vs finite differences through the filter, projection and overhang filter; the classic cantilever converges crisp, symmetric and on volume; keep/avoid regions; the overhang filter leaves no unsupported voxel; the result as a 1-Lipschitz distance-field shape with the design's stiffness; self-weight scaled by the design density; several weighted load cases (gradient, case_weights); the shape's one-piece and printable clean-ups",
         "timeout": 900,
+    },
+    {
+        "name":    "physics_design_loop",
+        "file":    "test_physics_design_loop.py",
+        "desc":    "The structural design loop's pieces: RemoteMass on a distributing coupling (forces sum to m a, no moment about the centre of gravity, a cantilever's deflection vs Timoshenko); natural_frequencies vs a cantilever's exact first frequency, bare and with a tip mass; the frequency's gradient vs finite differences; fill fractions (a sphere's volume, a round bar in bending); the topology solver choice (callable, warm start, a clear ImportError without Streamwise, agreement with it when installed)",
+        "timeout": 300,
     },
     {
         "name":    "issue114_s6_overlay",

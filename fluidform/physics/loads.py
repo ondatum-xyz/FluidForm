@@ -21,6 +21,13 @@ Loads
     pushing into the part.
 ``Gravity(g=(0, -9810, 0))``
     Self-weight in mm/s², from each voxel's density.
+``RemoteMass(region, mass, point, acceleration)``
+    A mass in kg at ``point`` (a carried component's centre of gravity),
+    hung from the part's surface in the region (its fastener holes) by a
+    coupling that spreads its force and moment over the surface's nodes and
+    adds no stiffness (an RBE3). ``acceleration`` in mm/s², as ``Gravity``'s
+    ``g``; ``modal.natural_frequencies`` counts the mass through the same
+    coupling.
 
 A support or surface load selects the boundary faces whose *centres* lie in
 the region, within a quarter of a cell (so the region ``x <= -10`` picks
@@ -55,12 +62,16 @@ Region = Union[object, Callable[[np.ndarray], np.ndarray]]
 class VoxelGrid:
     """A solid voxel grid: ``solid[i, j, k]`` is voxel (i, j, k), its centre
     at ``origin + (i + 0.5, j + 0.5, k + 0.5) * cell``. ``density`` (g/cm³
-    per voxel) is only needed for gravity."""
+    per voxel) is only needed for gravity. ``fraction`` (0..1 per voxel,
+    from ``voxelise(..., partial=True)``) is the share of each voxel the part
+    fills: the solvers scale the voxel's stiffness and weight by it, so a
+    curved surface is not a staircase to them. None: every solid voxel is full."""
 
     solid: np.ndarray
     origin: np.ndarray
     cell: np.ndarray
     density: Optional[np.ndarray] = None
+    fraction: Optional[np.ndarray] = None
 
     def __post_init__(self):
         self.solid = np.asarray(self.solid, dtype=bool)
@@ -72,6 +83,10 @@ class VoxelGrid:
             self.density = np.asarray(self.density, dtype=np.float64)
             if self.density.shape != self.solid.shape:
                 raise ValueError("density must have the same shape as solid")
+        if self.fraction is not None:
+            self.fraction = np.where(self.solid, np.asarray(self.fraction, dtype=np.float64), 0.0)
+            if self.fraction.shape != self.solid.shape:
+                raise ValueError("fraction must have the same shape as solid")
 
     @property
     def shape(self):
@@ -84,6 +99,11 @@ class VoxelGrid:
     @property
     def voxel_volume(self) -> float:
         return float(np.prod(self.cell))
+
+    @property
+    def fill(self) -> np.ndarray:
+        """(nx, ny, nz) the share of each voxel the part fills: ``fraction``, else 1 on the solid."""
+        return self.solid.astype(np.float64) if self.fraction is None else self.fraction
 
     def centres(self) -> np.ndarray:
         """(nx, ny, nz, 3) voxel centres."""
@@ -213,14 +233,91 @@ class Gravity:
 
 
 @dataclass
+class RemoteMass:
+    """A point mass carried by the part's surface in ``region`` (a region or a
+    list of them: a component's fastener hole faces) through a coupling that
+    distributes load and adds no stiffness.
+
+    mass         : kg.
+    point        : where the mass is (the component's centre of gravity), mm.
+    acceleration : mm/s², the direction the mass is pulled (as ``Gravity``'s
+                   ``g``: (0, -9810, 0) is its weight under 1 g down -y). None:
+                   no static load, but the mass still counts in a modal analysis.
+
+    Statics: the force m a at ``point`` is the same force at the centroid of
+    the region's nodes plus the moment (point - centroid) x m a, and the nodes
+    take f_i = w_i (F / W + b x r_i), w_i each node's share of the surface
+    area, r_i its place from the centroid, b = J^-1 M with
+    J = sum w_i (|r_i|^2 I - r_i r_i^T): the least-squares (RBE3) spread. The
+    nodal forces sum to m a and have no moment about ``point``.
+    """
+    region: Union[Region, Sequence[Region]]
+    mass: float
+    point: Sequence[float]
+    acceleration: Optional[Sequence[float]] = None
+    name: str = "remote mass"
+
+
+def _cross_matrices(r: np.ndarray) -> np.ndarray:
+    """[r]x for each row of r (n, 3): (n, 3, 3), [r]x v = r x v."""
+    out = np.zeros(r.shape[:-1] + (3, 3))
+    out[..., 0, 1], out[..., 0, 2] = -r[..., 2], r[..., 1]
+    out[..., 1, 0], out[..., 1, 2] = r[..., 2], -r[..., 0]
+    out[..., 2, 0], out[..., 2, 1] = -r[..., 1], r[..., 0]
+    return out
+
+
+@dataclass
+class Coupling:
+    """A point tied to nodes by a distributing coupling (an RBE3): the point
+    moves as the nodes' weighted mean motion, u_point = sum_i G[i] @ u[i], and
+    a force F on it reaches node i as G[i].T @ F. It adds no stiffness.
+
+    nodes : (n,) flat indices into the grid's nodes.
+    G     : (n, 3, 3).
+    mass  : carried at the point, in tonnes (N s²/mm), for a modal analysis.
+    """
+    nodes: np.ndarray
+    G: np.ndarray
+    mass: float
+    point: np.ndarray
+    name: str = "remote mass"
+
+    @classmethod
+    def build(cls, nodes, positions, weights, point, mass, name="remote mass") -> "Coupling":
+        w = np.asarray(weights, float)
+        W = float(w.sum())
+        centroid = (w[:, None] * positions).sum(0) / W
+        r = positions - centroid
+        point = np.asarray(point, float).reshape(3)
+        J = np.einsum("n,nij->ij", w, (r * r).sum(1)[:, None, None] * np.eye(3) - r[:, :, None] * r[:, None, :])
+        # u_point = mean u + theta x d, theta = J^-1 sum w_i r_i x u_i, d = point - centroid
+        # (pinv: nodes all on one line cannot turn about it, nor carry a moment about it)
+        D = _cross_matrices(point - centroid)
+        G = (w / W)[:, None, None] * np.eye(3) - w[:, None, None] * (D @ np.linalg.pinv(J) @ _cross_matrices(r))
+        return cls(np.asarray(nodes, np.int64), G, float(mass), point, name)
+
+    def forces(self, F) -> np.ndarray:
+        """(n, 3) nodal forces from the force ``F`` at the point."""
+        return np.einsum("nij,i->nj", self.G, np.asarray(F, float))
+
+    def motion(self, u: np.ndarray) -> np.ndarray:
+        """The point's displacement from nodal displacements ``u`` (..., 3) over the whole grid."""
+        return np.einsum("nij,nj->i", self.G, u.reshape(-1, 3)[self.nodes])
+
+
+@dataclass
 class RasterisedLoads:
     """Nodal loads for the solver: ``force`` (nx+1, ny+1, nz+1, 3) in N,
     ``fixed`` the same shape, True where a displacement component is held
-    at zero. ``report`` has the per-load totals."""
+    at zero. ``report`` has the per-load totals. ``remote`` lists the
+    ``Coupling`` of each ``RemoteMass``: their static forces are already in
+    ``force``; a modal analysis reads their masses."""
 
     force: np.ndarray
     fixed: np.ndarray
     report: List[Dict]
+    remote: List["Coupling"] = field(default_factory=list)
 
     @property
     def total_force(self) -> np.ndarray:
@@ -236,7 +333,7 @@ class RasterisedLoads:
 def _gravity_per_voxel(item: "Gravity", grid: VoxelGrid, density: np.ndarray) -> np.ndarray:
     """(nx, ny, nz, 3) self-weight per voxel in N, from ``density`` in g/cm³."""
     rho = np.where(grid.solid, density, 0.0) * 1e-9                     # t/mm³
-    w = rho * grid.voxel_volume                                         # t per voxel
+    w = rho * grid.voxel_volume * grid.fill                                        # t per voxel
     return w[..., None] * np.asarray(item.g, dtype=np.float64)          # N per voxel
 
 
@@ -265,7 +362,7 @@ class ScaledLoads:
         report = list(self.base.report)
         report.append({"name": "+".join(g.name for g in self.gravity), "kind": "gravity",
                        "total": per.reshape(-1, 3).sum(axis=0)})
-        return RasterisedLoads(force, self.base.fixed, report)
+        return RasterisedLoads(force, self.base.fixed, report, self.base.remote)
 
     def work_gradient(self, displacement: np.ndarray) -> np.ndarray:
         """d(f . u) / d scale per voxel at fixed u: each voxel's full-density
@@ -295,7 +392,7 @@ class LoadCase:
     def rasterise(self, grid: VoxelGrid) -> RasterisedLoads:
         force = np.zeros(grid.node_shape + (3,))
         fixed = np.zeros(grid.node_shape + (3,), dtype=bool)
-        report = []
+        report, remote = [], []
         faces = list(_boundary_faces(grid.solid))
         cell = grid.cell
         for item in self.items:
@@ -330,6 +427,27 @@ class LoadCase:
                 report.append({"name": item.name, "kind": "support", "nodes": n, "dofs": item.dofs})
                 continue
 
+            if isinstance(item, RemoteMass):
+                share = np.zeros(grid.node_shape)        # each node's share of the regions' surface area
+                for region in (item.region if isinstance(item.region, (list, tuple)) else [item.region]):
+                    for axis, sign, m in self._in_region(region, grid, faces):
+                        a = float(np.prod([cell[d] for d in range(3) if d != axis]))
+                        _scatter(share, m.astype(np.float64), _face_corners(axis, sign), 0.25 * a)
+                nodes = np.flatnonzero(share.ravel() > 0)
+                if len(nodes) == 0:
+                    raise ValueError(f"{item.name}: region touches no part surface")
+                ijk = np.stack(np.unravel_index(nodes, grid.node_shape), axis=1)
+                c = Coupling.build(nodes, grid.origin + ijk * cell, share.ravel()[nodes], item.point,
+                                   float(item.mass) * 1e-3, item.name)
+                total = np.zeros(3)
+                if item.acceleration is not None:
+                    total = c.mass * np.asarray(item.acceleration, dtype=np.float64).reshape(3)
+                    np.add.at(force.reshape(-1, 3), nodes, c.forces(total))
+                remote.append(c)
+                report.append({"name": item.name, "kind": "remote mass", "total": total, "nodes": len(nodes),
+                               "mass_kg": float(item.mass), "area_mm2": float(share.sum())})
+                continue
+
             # Surface loads: per boundary face, area and outward normal.
             sel_faces = self._in_region(item.region, grid, faces)
             area = [float(np.prod([cell[d] for d in range(3) if d != axis])) for axis, _, _ in sel_faces]
@@ -353,7 +471,7 @@ class LoadCase:
                 total += f_face * int(m.sum())
             kind = "force" if isinstance(item, Force) else "pressure"
             report.append({"name": item.name, "kind": kind, "total": total, "area_mm2": total_area})
-        return RasterisedLoads(force, fixed, report)
+        return RasterisedLoads(force, fixed, report, remote)
 
     @staticmethod
     def _in_region(region, grid: VoxelGrid, faces):

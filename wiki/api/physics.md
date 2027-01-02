@@ -31,6 +31,8 @@ AlSi10Mg datasheet sets) are `MechanicalMaterial` instances; `list_materials()` 
 
 ::: fluidform.physics.loads.Gravity
 
+::: fluidform.physics.loads.RemoteMass
+
 ::: fluidform.physics.loads.VoxelGrid
 
 ::: fluidform.physics.loads.RasterisedLoads
@@ -45,7 +47,13 @@ AlSi10Mg datasheet sets) are `MechanicalMaterial` instances; `list_materials()` 
 
 ::: fluidform.physics.fea.solve
 
+::: fluidform.physics.fea.streamwise_solve
+
 ::: fluidform.physics.fea.FEAResult
+
+::: fluidform.physics.modal.natural_frequencies
+
+::: fluidform.physics.modal.ModalResult
 
 ## Stress-graded lattices
 

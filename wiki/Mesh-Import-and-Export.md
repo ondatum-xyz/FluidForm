@@ -74,16 +74,17 @@ Things to know:
 
 | Method | Returns |
 |---|---|
-| `MarchingCubes.mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None)` | A `trimesh.Trimesh`, or `None` when the scene has no surface. |
-| `MarchingCubes.export_sdf_to_stl(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | The same mesh, after writing it to `filename`. |
-| `MarchingCubes.export_multi_material_stl(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None)` | A list of the files written, one per material: `{path}_mat0.stl`, `_mat1.stl`, ... |
-| `MarchingCubes.export_3mf(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None, z_up=True)` | The path written: one 3MF file with an object per material. See [3MF](#3mf). |
+| `MarchingCubes.mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None, method="marching_cubes")` | A `trimesh.Trimesh`, or `None` when the scene has no surface. |
+| `MarchingCubes.export_sdf_to_stl(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None, method="marching_cubes")` | The same mesh, after writing it to `filename`. |
+| `MarchingCubes.export_multi_material_stl(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None, method="marching_cubes")` | A list of the files written, one per material: `{path}_mat0.stl`, `_mat1.stl`, ... |
+| `MarchingCubes.export_3mf(scene, path, resolution=128, printed_only=False, record=False, tolerance=None, voxel=None, z_up=True, method="marching_cubes")` | The path written: one 3MF file with an object per material. See [3MF](#3mf). |
 
 | Parameter | Meaning |
 |---|---|
 | `resolution` | Samples along the longest axis of the export box. Cells are cubes, so the other axes get fewer samples. |
 | `voxel` | The cell size in mm, instead of `resolution`: `voxel=0.05` samples every 0.05 mm, whatever the part's size. |
-| `tolerance` | Simplify the mesh: edges collapse while the surface stays within this many mm of the sampled SDF. See [Large and fine exports](#large-and-fine-exports). `None` keeps every marching-cubes triangle. |
+| `tolerance` | Simplify the mesh: edges collapse while the surface stays within this many mm of the sampled SDF. See [Large and fine exports](#large-and-fine-exports). `None` keeps every triangle. |
+| `method` | `"marching_cubes"`, or `"dual_contouring"` (experimental) to keep sharp edges and corners. See [Sharp edges](#sharp-edges). |
 | `printed_only` | `True` leaves out objects whose `printed` attribute is `False`. |
 | `record` | `True` also writes a [build record](#build-records) beside the file, or give a path. |
 
@@ -132,11 +133,33 @@ light = MarchingCubes.mesh_scene(scene, voxel=0.1, tolerance=0.01)
 print(len(fine.faces), "->", len(light.faces), "triangles; watertight:", light.is_watertight)
 ```
 
-The tolerance is measured against the sampled grid, not against the formula, so it adds to the grid's own error: marching cubes rounds a sharp edge by up to about a fifth of a cell, and a wall under about 1.5 samples across is partly lost before simplification starts. The mesher logs a warning when more than a tenth of the surface is on such walls or gaps, with a finer `voxel` to use. It cannot see a wall thinner than one sample that the grid missed altogether.
+The tolerance is measured against the sampled grid, not against the formula, so it adds to the grid's own error: marching cubes cuts a sharp edge off by about a third of a cell on average, and up to about three quarters (see [Sharp edges](#sharp-edges)), and a wall under about 1.5 samples across is partly lost before simplification starts. The mesher logs a warning when more than a tenth of the surface is on such walls or gaps, with a finer `voxel` to use. It cannot see a wall thinner than one sample that the grid missed altogether.
 
 The tolerance bounds distance, not surface area. A simplified mesh may zigzag inside the tolerance, and a coarse marching-cubes mesh measures a thin wall's area low to begin with. On a gyroid part at 96 samples, against a mesh at half the spacing: the unsimplified mesh has 2.0% less area, a quarter-cell tolerance 0.5% less (with 6% of the triangles), and a half-cell tolerance 0.8% more (3% of the triangles); a thinner-walled lattice reached 3% more at half a cell. Volume stayed within 1.5%. Where the area matters (a heat exchanger's surface, say), keep the tolerance to a quarter of a cell or less.
 
 Simplification is NumPy and takes about 9 µs per input triangle on an Apple M-series machine. It works in rounds, each sweeping the whole mesh, and stops after a round that removes under 1% of what is left: later rounds cost as much and remove less still. On the parts measured that leaves up to 4% more triangles, and saves most of the time on a lattice that barely simplifies at a fine tolerance. For the meshes from before this stop (at 0.2%), wrap the export in `fluidform.mesh_simplify.stopping(0.002)`; `stopping(0)` runs until no edge can collapse. Build records keep the value, so a record rebuilds the same mesh, and records from before rebuild with 0.002.
+
+### Sharp edges
+
+Marching cubes puts its vertices on the sampling grid's lines, so an edge or corner that lies between them is cut off. `method="dual_contouring"` puts a vertex inside each cell instead, where the surface's faces meet, so edges and corners stay sharp. It is experimental, and marching cubes stays the default.
+
+```python
+from fluidform import Scene, Box, Cylinder, MarchingCubes
+
+plate = Box(center=(0.0, 5.0, 0.0), bounds=(20.0, 5.0, 15.0))
+plate.subtraction(Cylinder(center=(3.0, 5.0, 2.0), radius=6.0, height=30.0), k=0.0)
+scene = Scene(objects=[plate], headless=True)
+
+mesh = MarchingCubes.export_sdf_to_stl(scene, "plate.stl", resolution=128, method="dual_contouring")
+print("watertight:", mesh.is_watertight)
+```
+
+On a box turned off the grid's axes, meshed at 48, the true edges are 0.34 cells from the marching cubes mesh on average and 0.77 at worst. With dual contouring they are 0.0002 and 0.02. With `tolerance=0.01` the same box comes down to 28 triangles.
+
+* **Cost.** It reads the SDF again around every surface crossing. Meshing takes a few times as long, about 3 s for a million triangles.
+* **The mesh** is closed, and every edge has two triangles. Where a wall or gap is about as thin as a cell, some triangles fold over (fewer than with marching cubes) and a few pass through each other, which marching cubes never does: up to 2% of them on thin-walled lattice parts at 128. A smaller `voxel` clears most of them.
+* **Shallow creases**, under about 25 degrees, are meshed as curved surfaces.
+* **Grid edits** (`shell`, `offset`, ...) exist only as samples, so the edges they make don't get sharper.
 
 ### 3MF
 
@@ -183,7 +206,7 @@ The saving is the sampling time of the second and later exports. Without a GPU t
 ## Exporting STEP
 
 ```text
-scene.export_step(path, resolution=128, analytic=None, record=False, tolerance=None, voxel=None) -> bool
+scene.export_step(path, resolution=128, analytic=None, record=False, tolerance=None, voxel=None, method="marching_cubes") -> bool
 ```
 
 There are three modes:
@@ -192,9 +215,9 @@ There are three modes:
 |---|---|---|
 | Analytic | Every object is an unmodified `Box`, `Sphere`, `Cylinder`, `Cone`, `Torus`, `Pipe` or `Capsule`. | Exact B-rep solids: planes, spheres, cylinders, cones and tori. |
 | Mixed (`analytic="mixed"`) | You ask for it. | Exact solids for the objects the analytic mode can write, and the rest (a lattice, a CSG body) as tessellated solids, in the same file. |
-| Tessellated | Anything else: other primitives, CSG, lattices, meshes, grid edits. | The marching cubes mesh written as a faceted solid, with coplanar triangles merged into larger faces. |
+| Tessellated | Anything else: other primitives, CSG, lattices, meshes, grid edits. | The mesh written as a faceted solid, with coplanar triangles merged into larger faces. |
 
-`analytic=None` picks the analytic mode when it is possible. `analytic=False` forces the tessellated mode. `resolution`, `voxel` and `tolerance` apply to the meshed part only and mean the same as for `MarchingCubes`. The method returns `True` when a file was written. `record=True` also writes a [build record](#build-records).
+`analytic=None` picks the analytic mode when it is possible. `analytic=False` forces the tessellated mode. `resolution`, `voxel`, `tolerance` and `method` apply to the meshed part only and mean the same as for `MarchingCubes`. The method returns `True` when a file was written. `record=True` also writes a [build record](#build-records).
 
 The analytic mode has no exact solid for a cone that comes to a point, a round cone with unequal ends (only the capsule is written), a torus whose tube reaches its axis, or a pipe with no bore. Those are skipped and named, like an unsupported type.
 

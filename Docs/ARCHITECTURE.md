@@ -291,7 +291,7 @@ Converts STL/3MF meshes to a voxel SDF grid via `trimesh` + signed distance baki
 
 ### `fluidform/marching_cubes.py`
 
-Exports any scene's SDF back to a polygon mesh (STL) using marching cubes. Useful for 3D-printing workflow: design in implicit form → export to slicer.
+Exports any scene's SDF back to a polygon mesh (STL) using marching cubes. Useful for 3D-printing workflow: design in implicit form → export to slicer. `method="dual_contouring"` meshes with `fluidform/dual_contouring.py` instead, which keeps sharp edges.
 
 ### `fluidform/voxelizer.py`
 
@@ -323,10 +323,11 @@ The API is experimental and may move to its own package.
 | Module | What it holds |
 |--------|---------------|
 | `materials.py` | `MechanicalMaterial` and presets (`PLA`, `SS316L`, ...), set as `obj.mechanical` |
-| `loads.py` | `LoadCase` with `FixedSupport`, `Force`, `Pressure`, `Gravity`, rasterised onto the grid's nodes |
+| `loads.py` | `LoadCase` with `FixedSupport`, `Force`, `Pressure`, `Gravity`, `RemoteMass` (a point mass on a distributing coupling), rasterised onto the grid's nodes |
 | `fea.py` | Linear-elastic hexahedral finite elements (`analyse`, `solve`): conjugate gradients with a geometric multigrid preconditioner; displacement, von Mises stress, safety factor, compliance |
 | `lattice.py` | `grade_lattice`: a TPMS infill sized from place to place by the stress it carries |
-| `topology.py` | `optimise_topology`: the stiffest part in a design space for a given amount of material |
+| `modal.py` | `natural_frequencies`: the lowest modes of the supported part with its own and its remote masses (LOBPCG, the static multigrid as preconditioner) |
+| `topology.py` | `optimise_topology`: the stiffest part in a design space for a given amount of material; `solver=` picks the CPU solver, Streamwise's GPU one (optional) or a callable |
 | `view.py`, `panel.py` | The stress overlay (`show_stress`) and the Build tab's analysis panel |
 
 The rocket-engine physics package that used this name until October 2026 was removed: nothing in the

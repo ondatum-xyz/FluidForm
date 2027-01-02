@@ -222,7 +222,100 @@ def _simplified(mesh, tolerance, grid, origin, step):
     return trimesh.Trimesh(vertices=v, faces=f, process=False)
 
 
-def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
+METHODS = ("marching_cubes", "dual_contouring")
+
+
+def _check_method(method):
+    if method not in METHODS:
+        raise ValueError(f"method must be one of {METHODS}, got {method!r}")
+    return method
+
+
+def _dual_contour(sample, count, origin, st, shape, tolerance, fields):
+    """`_mesh_fields` by dual contouring (`dual_contouring`): ``fields[k]``
+    is field k at any points, or None for the sampled grid's trilinear value.
+    Large grids go in blocks that overlap by two cells and weld by vertex key."""
+    from . import dual_contouring as dc
+    cells = np.array(shape) - 1
+    pieces = [[] for _ in range(count)]
+    thin = np.zeros((count, 2), np.int64)          # (thin, crossings) per field; blocks count their overlap twice
+
+    def add(k, grid, lo, own):
+        thin[k] += _thin_crossings(grid)
+        o = origin + lo * st
+        field = fields[k] or _trilinear(grid, o, st)
+        piece = dc.contour(grid, origin, st, field, lo, own, cells)
+        if piece is None:
+            return
+        v, f, key = piece
+        if tolerance:
+            from .mesh_simplify import simplify
+            # The blocks' borders are open here, so their vertices never move.
+            v, f, kept = simplify(v, f, tolerance, distance=field)
+            key = key[kept]
+        pieces[k].append((v, f, key))
+
+    if np.all(cells <= SINGLE_MAX):
+        for k, grid in enumerate(sample(origin, np.full(3, st, np.float32), shape)):
+            add(k, grid, np.zeros(3, np.int64), None)
+    else:
+        nb = -(-cells // BLOCK)
+        coarse = sample(origin, np.full(3, st * BLOCK, np.float32), tuple(int(n) + 1 for n in nb))
+        reach = BLOCK * st * math.sqrt(3.0)
+        for b in itertools.product(*(range(int(n)) for n in nb)):
+            near = [float(np.abs(c[tuple(slice(i, i + 2) for i in b)]).min()) <= reach for c in coarse]
+            if not any(near):
+                continue                           # no surface can reach this block (SDFs are lower bounds)
+            own = np.array(b) * BLOCK
+            end = np.minimum(own + BLOCK, cells + 1)
+            lo = np.maximum(own - 2, 0)
+            n = np.minimum(own + BLOCK + 2, cells + 1) - lo
+            grids = sample(origin + lo * st, np.full(3, st, np.float32), tuple(int(i) for i in n))
+            for k, grid in enumerate(grids):
+                if near[k]:
+                    add(k, grid, lo, (own, end))
+    for counts in thin:
+        _warn_thin(counts, st)
+    out = []
+    for parts in pieces:
+        if not parts:
+            out.append(None)
+            continue
+        v, f = parts[0][:2] if len(parts) == 1 else dc.weld(parts)
+        out.append(trimesh.Trimesh(vertices=v, faces=f, process=False))
+    return out
+
+
+def _scene_fields(scene, groups=(None,)):
+    """The field of each group of object indices (None: every object) at any
+    points; None where grid edits are pending, as those exist only sampled.
+    On the GPU whatever the batch size, where there is one: in NumPy a shape
+    of many parts takes minutes, and all blocks should get the same numbers."""
+    if scene.has_grid_edits:
+        return [None] * len(groups)
+    try:
+        from .ir import wgsl_run
+        backend = "wgsl" if wgsl_run.available() else "numpy"
+    except Exception:
+        backend = "numpy"
+
+    def make(only):
+        trees, idx = scene_sampling._trees(scene, only)
+
+        def field(p):
+            nonlocal backend
+            try:
+                return scene_sampling._evaluate_points(scene, trees, idx, p, backend, False)[0]
+            except Exception:
+                if backend == "numpy":
+                    raise
+                backend = "numpy"                  # a shape the GPU can't run
+                return field(p)
+        return field
+    return [make(g if g is None else set(g)) for g in groups]
+
+
+def _mesh_fields(sample, count, origin, step, shape, tolerance=None, method="marching_cubes", fields=None):
     """Mesh ``count`` fields over one grid: ``sample(origin, step, shape)``
     returns a list of ``count`` grids. One piece when the grid is small
     (exactly as before #309); otherwise in blocks of BLOCK cells, skipping
@@ -230,10 +323,14 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
     at their seams, so memory follows the block, not the part. With
     ``tolerance`` each piece is simplified against its own sampled grid
     (`mesh_simplify`), its seam vertices fixed so the blocks still meet.
+    ``method`` "dual_contouring" keeps sharp edges, reading ``fields`` (a
+    function of points per field, or None for the sampled one) between samples.
     Returns a list of ``count`` trimesh meshes (None where there's no surface)."""
     origin = np.asarray(origin, np.float64)
     st = float(np.asarray(step, np.float64).ravel()[0])
     shape = tuple(int(n) for n in shape)
+    if _check_method(method) == "dual_contouring":
+        return _dual_contour(sample, count, origin, st, shape, tolerance, fields or [None] * count)
     cells = np.array(shape) - 1
     if np.all(cells <= SINGLE_MAX):
         grids = sample(origin, np.full(3, st, np.float32), shape)
@@ -324,7 +421,7 @@ def _mesh_fields(sample, count, origin, step, shape, tolerance=None):
     return out
 
 
-def _mesh_settings(tolerance, voxel) -> dict:
+def _mesh_settings(tolerance, voxel, method="marching_cubes") -> dict:
     """The meshing settings a build record keeps, when they're set (records
     from before #309 stay as they were). With a tolerance, also where
     simplification stops (`mesh_simplify.stopping`), so the record rebuilds
@@ -336,6 +433,8 @@ def _mesh_settings(tolerance, voxel) -> dict:
         out["simplify_min_fraction"] = current_min_fraction()
     if voxel:
         out["voxel"] = float(voxel)
+    if method != "marching_cubes":
+        out["method"] = method
     return out
 
 
@@ -393,7 +492,8 @@ class MarchingCubes:
         ```
     """
     @staticmethod
-    def mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None, domain=None):
+    def mesh_scene(scene, resolution=128, printed_only=False, tolerance=None, voxel=None, domain=None,
+                   method="marching_cubes"):
         """The Scene's isosurface as a ``trimesh.Trimesh`` (outward normals),
         without writing a file; None if there is no surface in its bounds.
         Same sampling as export_sdf_to_stl, which writes this mesh.
@@ -405,16 +505,21 @@ class MarchingCubes:
         surface stays within it of the sampled SDF (`mesh_simplify`).
         ``domain`` (a ``SampledDomain`` of this scene) gives the grid and
         keeps the samples, so several exports sample once; ``resolution``
-        and ``voxel`` are then the domain's."""
+        and ``voxel`` are then the domain's.
+        ``method``: "marching_cubes", or "dual_contouring" (experimental) to
+        keep sharp edges and corners (`dual_contouring`)."""
+        _check_method(method)
         with scene.printed_only() if printed_only else contextlib.nullcontext():
             origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain)
             sample = lambda o, st, shp: [sample_grid(o, st, shp, rendered=True)]  # noqa: E731
-            return _mesh_fields(sample, 1, origin, step, shape, tolerance)[0]
+            return _mesh_fields(sample, 1, origin, step, shape, tolerance, method,
+                                _scene_fields(scene) if method == "dual_contouring" else None)[0]
 
     @staticmethod
     @renamed_argument("filename", "path")
     def export_sdf_to_stl(scene, path, resolution=128, printed_only=False, record=False,
-                          tolerance=None, voxel=None, domain=None):
+                          tolerance=None, voxel=None, domain=None,
+                          method="marching_cubes"):
         """Extract an isosurface from the Scene's SDF and save to STL.
 
         Parameters
@@ -442,6 +547,8 @@ class MarchingCubes:
                              Exports given the same domain sample the scene
                              once between them. ``resolution`` and ``voxel``
                              are then the domain's.
+        method     : str   — "marching_cubes" (default), or "dual_contouring"
+                             (experimental) to keep sharp edges and corners.
 
         Returns
         -------
@@ -457,7 +564,7 @@ class MarchingCubes:
         if domain is not None:
             resolution, voxel = domain.resolution, domain.voxel
         log.info(f"[MarchingCubes] Exporting '{path}' at resolution={resolution} …")
-        mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only, tolerance, voxel, domain)
+        mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only, tolerance, voxel, domain, method)
         if mesh is None:
             log.warning("[MarchingCubes] Nothing exported: no isosurface found at level 0.0.")
             return None
@@ -468,14 +575,15 @@ class MarchingCubes:
             import os
             record_export(scene, [path], dict({"kind": "stl", "file": os.path.basename(path),
                                                    "resolution": int(resolution), "printed_only": bool(printed_only)},
-                                                  **_mesh_settings(tolerance, voxel)),
+                                                  **_mesh_settings(tolerance, voxel, method)),
                           record)
         return mesh
 
     @staticmethod
     @renamed_argument("base_filename", "path")
     def export_multi_material_stl(scene, path, resolution=128, printed_only=False, record=False,
-                                  tolerance=None, voxel=None, domain=None):
+                                  tolerance=None, voxel=None, domain=None,
+                                  method="marching_cubes"):
         """Export one STL mesh per material in the scene.
 
         Each object's SDF is sampled individually and meshed separately,
@@ -495,7 +603,7 @@ class MarchingCubes:
         record        : bool or str — also write one build record for every
                                 file (``fluidform.build_record``): True for
                                 ``<path>.build.json``, or a path.
-        tolerance, voxel : as for ``export_sdf_to_stl``.
+        tolerance, voxel, domain, method : as for ``export_sdf_to_stl``.
 
         Notes
         -----
@@ -521,7 +629,8 @@ class MarchingCubes:
             log.info(f"[MarchingCubes] Multi-material export: {len(groups)} material group(s), "
                   f"resolution={resolution}")
             meshes = _mesh_fields(_group_sampler(scene, groups, sample_grid), len(groups), origin, step, shape,
-                                  tolerance)
+                                  tolerance, method,
+                                  _scene_fields(scene, groups.values()) if method == "dual_contouring" else None)
             written = []
             for mat_idx, (color_key, mesh) in enumerate(zip(groups, meshes)):
                 if mesh is None:
@@ -537,14 +646,14 @@ class MarchingCubes:
             from .build_record import record_export
             record_export(scene, written, dict({"kind": "stl-multi", "base": os.path.basename(str(path)),
                                                 "resolution": int(resolution), "printed_only": bool(printed_only)},
-                                               **_mesh_settings(tolerance, voxel)),
+                                               **_mesh_settings(tolerance, voxel, method)),
                           record)
         return written
 
     @staticmethod
     @renamed_argument("filename", "path")
     def export_3mf(scene, path, resolution=128, printed_only=False, record=False,
-                   tolerance=None, voxel=None, z_up=True, domain=None):
+                   tolerance=None, voxel=None, z_up=True, domain=None, method="marching_cubes"):
         """Export the scene as a 3MF file: one mesh object per material
         (objects sharing a colour, rounded to 2 dp, share one), each with its
         colour, in millimetres.
@@ -555,7 +664,7 @@ class MarchingCubes:
 
         Parameters
         ----------
-        scene, path, resolution, printed_only, tolerance, voxel, domain :
+        scene, path, resolution, printed_only, tolerance, voxel, domain, method :
             as for ``export_sdf_to_stl`` (``path`` e.g. ``"part.3mf"``).
         record : bool or str — also write a build record: True for
                  ``<path>.build.json``, or a path.
@@ -578,7 +687,8 @@ class MarchingCubes:
         with scene.printed_only() if printed_only else contextlib.nullcontext():
             origin, step, shape, sample_grid = _lattice(scene, resolution, voxel, printed_only, domain)
             meshes = _mesh_fields(_group_sampler(scene, groups, sample_grid), len(groups), origin, step, shape,
-                                  tolerance)
+                                  tolerance, method,
+                                  _scene_fields(scene, groups.values()) if method == "dual_contouring" else None)
         parts = []
         for k, ((color, idx), mesh) in enumerate(zip(groups.items(), meshes)):
             if mesh is None:
@@ -599,6 +709,6 @@ class MarchingCubes:
             import os
             record_export(scene, [path], dict({"kind": "3mf", "file": os.path.basename(path),
                                                    "resolution": int(resolution), "printed_only": bool(printed_only),
-                                                   "z_up": bool(z_up)}, **_mesh_settings(tolerance, voxel)),
+                                                   "z_up": bool(z_up)}, **_mesh_settings(tolerance, voxel, method)),
                           record)
         return str(path)
